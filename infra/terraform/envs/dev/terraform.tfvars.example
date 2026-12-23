@@ -1,0 +1,4 @@
+aws_region         = "ap-south-1"
+project            = "nivaran-ai"
+environment        = "dev"
+enable_compute_ec2 = false

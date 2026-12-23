@@ -1,0 +1,73 @@
+# Local Part 1 stack: Postgres 16 + pgvector, FastAPI, worker.
+# No AWS resources are required. WhatsApp adapter is not started here.
+
+name: nivaran-ai
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: nivaran-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nivaran}
+      POSTGRES_USER: ${POSTGRES_USER:-nivaran}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nivaran_dev_only}
+    ports:
+      # Host default 5433 avoids colliding with a local Postgres already bound to 5432.
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./packages/seed-data/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nivaran} -d ${POSTGRES_DB:-nivaran}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: nivaran-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: postgres
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nivaran}:${POSTGRES_PASSWORD:-nivaran_dev_only}@postgres:5432/${POSTGRES_DB:-nivaran}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./services/api:/app
+      - ./packages/contracts:/packages/contracts:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: ./services/workers
+      dockerfile: Dockerfile
+    container_name: nivaran-worker
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: postgres
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nivaran}:${POSTGRES_PASSWORD:-nivaran_dev_only}@postgres:5432/${POSTGRES_DB:-nivaran}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./services/workers:/app
+      - ./packages/contracts:/packages/contracts:ro
+
+volumes:
+  postgres-data:

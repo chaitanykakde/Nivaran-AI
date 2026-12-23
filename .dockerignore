@@ -1,0 +1,13 @@
+.git
+.github
+**/.env
+**/.env.*
+!**/.env.example
+**/.terraform
+**/*.tfstate*
+**/__pycache__
+**/.next
+**/build
+**/node_modules
+**/.dart_tool
+docs
