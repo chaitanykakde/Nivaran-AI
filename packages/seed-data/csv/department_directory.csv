@@ -1,0 +1,21 @@
+department_id,department_name,service_scope,jurisdiction_type,jurisdiction_mapping,contact_email_demo,contact_channel,mock_webhook_id,is_real_contact,notes
+D001,Public Works Department,Roads bridges and public buildings,District-wide,District:Sample;Taluka:ALL,dept-d001@demo.nivaran.local,EMAIL,mock-wh-d001,false,Handles road and civil infrastructure defects
+D002,Water Supply and Sewerage Board,Drinking water supply and sewerage,District-wide,District:Sample;Taluka:ALL,dept-d002@demo.nivaran.local,EMAIL,mock-wh-d002,false,Water distribution and pipeline network
+D003,Electricity Distribution Company,Power distribution and metering,District-wide,District:Sample;Taluka:ALL,dept-d003@demo.nivaran.local,EMAIL,mock-wh-d003,false,Outages streetlights and billing
+D004,Municipal Sanitation Department,Solid waste and public sanitation,District-wide,District:Sample;Taluka:ALL,dept-d004@demo.nivaran.local,EMAIL,mock-wh-d004,false,Garbage drains and public toilets
+D005,Health and Hospitals Department,Public health and government hospitals,District-wide,District:Sample;Taluka:ALL,dept-d005@demo.nivaran.local,EMAIL,mock-wh-d005,false,Hospital services and medicine supply
+D006,Education Department,Government schools and education,District-wide,District:Sample;Taluka:ALL,dept-d006@demo.nivaran.local,EMAIL,mock-wh-d006,false,School infrastructure and staffing
+D007,Police and Law Order,Law and order and public safety,District-wide,District:Sample;Taluka:ALL,dept-d007@demo.nivaran.local,EMAIL,mock-wh-d007,false,Street crime and public safety
+D008,Women and Child Welfare,Women safety and child welfare,District-wide,District:Sample;Taluka:ALL,dept-d008@demo.nivaran.local,EMAIL,mock-wh-d008,false,Sensitive women and child cases
+D009,Transport and RTO,Public transport and vehicle regulation,District-wide,District:Sample;Taluka:ALL,dept-d009@demo.nivaran.local,EMAIL,mock-wh-d009,false,Bus service and traffic regulation
+D010,Revenue and Land Records,Land records and property revenue,District-wide,District:Sample;Taluka:ALL,dept-d010@demo.nivaran.local,EMAIL,mock-wh-d010,false,Land mutation and property tax
+D011,Agriculture Department,Farming support and irrigation,District-wide,District:Sample;Taluka:ALL,dept-d011@demo.nivaran.local,EMAIL,mock-wh-d011,false,Crop compensation and canals
+D012,Vigilance and Anti Corruption,Anti corruption and vigilance,District-wide,District:Sample;Taluka:ALL,dept-d012@demo.nivaran.local,EMAIL,mock-wh-d012,false,Whistleblower and fund misuse cases
+D013,Urban Development Authority,Town planning and urban development,District-wide,District:Sample;Taluka:ALL,dept-d013@demo.nivaran.local,EMAIL,mock-wh-d013,false,Building approvals and encroachment
+D014,Rural Development and Panchayat,Village development and panchayat,District-wide,District:Sample;Taluka:ALL,dept-d014@demo.nivaran.local,EMAIL,mock-wh-d014,false,Rural works and panchayat services
+D015,Food and Civil Supplies,Public distribution system,District-wide,District:Sample;Taluka:ALL,dept-d015@demo.nivaran.local,EMAIL,mock-wh-d015,false,Ration cards and PDS quality
+D016,Forest and Environment,Forest protection and environment,District-wide,District:Sample;Taluka:ALL,dept-d016@demo.nivaran.local,EMAIL,mock-wh-d016,false,Tree felling and pollution
+D017,Labour and Employment,Worker welfare and employment,District-wide,District:Sample;Taluka:ALL,dept-d017@demo.nivaran.local,EMAIL,mock-wh-d017,false,Wage disputes and labour welfare
+D018,Housing Department,Public housing and slum rehab,District-wide,District:Sample;Taluka:ALL,dept-d018@demo.nivaran.local,EMAIL,mock-wh-d018,false,Housing schemes and rehabilitation
+D019,Disaster Management Cell,Disaster response and relief,District-wide,District:Sample;Taluka:ALL,dept-d019@demo.nivaran.local,EMAIL,mock-wh-d019,false,Flood and emergency relief
+D020,General Administration Unrouted,Generic fallback for unrouted grievances,District-wide,District:Sample;Taluka:ALL,dept-d020@demo.nivaran.local,EMAIL,mock-wh-d020,false,Routing fallback department when no owner is matched

@@ -65,3 +65,8 @@ Thumbs.db
 # Local compose volumes
 .docker-data/
 postgres-data/
+
+# Vishal's private progress tracker (never committed)
+vishal-docs/
+.local/
+.claude/

@@ -1,0 +1,89 @@
+"""In-process record dataclasses mirroring the Part 1 DB rows.
+
+These back the offline InMemoryRepository. The authoritative column definitions
+live in packages/seed-data/sql; a Postgres-backed repository is a later pass.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from nivaran_contracts import (
+    DraftStatus,
+    GrievanceStatus,
+    PrivacyMode,
+    Urgency,
+)
+
+
+@dataclass
+class DraftRecord:
+    draft_id: str
+    channel: str
+    idempotency_key: str
+    status: DraftStatus = DraftStatus.DRAFT
+    stream_token_hash: str | None = None
+    loop_round: int = 0
+    category_id: str | None = None
+    category_label: str | None = None
+    responsible_department_id: str | None = None
+    broad_location_taluka: str | None = None
+    broad_location_locality: str | None = None
+    urgency: Urgency = Urgency.MEDIUM
+    privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
+    anon_relay_token: str | None = None
+    sensitive: bool = False
+    identity_hiding: bool = False
+    scrubbed_summary: str | None = None
+    scrubbed_text: str | None = None
+    pending_questions: list[str] = field(default_factory=list)
+    missing_fields: list[str] = field(default_factory=list)
+    ext_metadata: dict = field(default_factory=dict)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+@dataclass
+class GrievanceRecord:
+    grievance_id: str
+    draft_id: str
+    category_id: str
+    responsible_department_id: str
+    category_label: str | None = None
+    broad_location_taluka: str | None = None
+    broad_location_locality: str | None = None
+    priority: Urgency = Urgency.MEDIUM
+    privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
+    anon_relay_token: str | None = None
+    sensitive: bool = False
+    identity_hiding: bool = False
+    scrubbed_summary: str | None = None
+    status: GrievanceStatus = GrievanceStatus.SUBMITTED
+    langfuse_trace_url: str | None = None  # Part 2 (nullable/unused in Part 1)
+    submitted_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass
+class ReceiptRecord:
+    grievance_id: str
+    token_hash: str
+    created_at: datetime
+    expires_at: datetime
+    revoked: bool = False
+
+
+@dataclass
+class AuditRecord:
+    actor: str
+    action: str
+    draft_id: str | None
+    grievance_id: str | None
+    scrubbed_input: str | None
+    model_meta: dict
+    created_at: datetime
+
+
+__all__ = ["DraftRecord", "GrievanceRecord", "ReceiptRecord", "AuditRecord"]

@@ -1,0 +1,34 @@
+"""Public grievance routes: read-only status lookup + Confirm/Dispute feedback."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Query
+
+from nivaran_contracts import (
+    FeedbackRequest,
+    FeedbackResponse,
+    GrievanceStatusResponse,
+)
+
+from deps import get_service
+
+router = APIRouter(prefix="/api/grievances", tags=["grievances"])
+
+
+@router.get("/{grievance_id}", response_model=GrievanceStatusResponse)
+def get_status(grievance_id: str) -> GrievanceStatusResponse:
+    """Public, read-only lookup by #GRV. No token, no identity exposed."""
+    return get_service().get_status(grievance_id)
+
+
+@router.post("/{grievance_id}/feedback", response_model=FeedbackResponse)
+def feedback(
+    grievance_id: str,
+    req: FeedbackRequest,
+    is_authenticated: bool = Query(default=False),
+) -> FeedbackResponse:
+    """Confirm/Dispute. Guests need a valid receipt_token; logged-in users bypass."""
+    return get_service().feedback(grievance_id, req, is_authenticated=is_authenticated)
+
+
+__all__ = ["router"]

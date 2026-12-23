@@ -1,0 +1,56 @@
+"""SQS handoff contract: ``grievance.submitted`` (Part 1 -> Part 2).
+
+Published immediately after the #GRV row and AI_SYSTEM audit log commit. The
+payload is a lightweight, PII-free pointer; Part 2 workers fetch full detail by
+``grievance_id``. ``sensitive`` / ``identity_hiding`` are hard-guard inputs for
+the Part 2 policy gate.
+"""
+
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timezone
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .enums import CategoryCode, DepartmentCode, Urgency
+
+EVENT_TYPE_GRIEVANCE_SUBMITTED = "grievance.submitted"
+MESSAGING_SCHEMA_VERSION = "1.0"
+
+
+def new_event_id() -> str:
+    return "evt_" + secrets.token_hex(12)
+
+
+class GrievanceSubmittedPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str
+    draft_id: str
+    category_id: CategoryCode
+    department_id: DepartmentCode
+    broad_location_taluka: str | None = None
+    priority: Urgency = Urgency.MEDIUM
+    sensitive: bool = False
+    identity_hiding: bool = False
+    langfuse_trace_url: str | None = None
+
+
+class GrievanceSubmittedEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str = Field(default_factory=new_event_id)
+    event_type: str = Field(default=EVENT_TYPE_GRIEVANCE_SUBMITTED)
+    schema_version: str = Field(default=MESSAGING_SCHEMA_VERSION)
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    payload: GrievanceSubmittedPayload
+
+
+__all__ = [
+    "EVENT_TYPE_GRIEVANCE_SUBMITTED",
+    "MESSAGING_SCHEMA_VERSION",
+    "new_event_id",
+    "GrievanceSubmittedPayload",
+    "GrievanceSubmittedEvent",
+]

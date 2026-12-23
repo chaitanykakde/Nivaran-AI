@@ -1,0 +1,31 @@
+category_id,category,subcategory,responsible_department_id,responsible_department,default_assignee,sla_days,sensitive,identity_hiding,default_priority,auto_resolution_allowed,policy_note
+C001,Roads and Footpaths,Pothole repair,D001,Public Works Department,PWD Grievance Desk,7,false,false,MEDIUM,true,Standard civil repair
+C002,Roads and Footpaths,Streetlight outage,D003,Electricity Distribution Company,Power Grievance Desk,3,false,false,MEDIUM,true,Restore lighting promptly
+C003,Water Supply,No water supply,D002,Water Supply and Sewerage Board,Water Grievance Desk,2,false,false,HIGH,true,Essential service disruption
+C004,Water Supply,Contaminated water,D002,Water Supply and Sewerage Board,Water Grievance Desk,1,false,false,CRITICAL,false,Public health risk needs review
+C005,Water Supply,Pipeline leakage,D002,Water Supply and Sewerage Board,Water Grievance Desk,3,false,false,MEDIUM,true,Prevent water loss
+C006,Sanitation,Garbage not collected,D004,Municipal Sanitation Department,Sanitation Grievance Desk,2,false,false,MEDIUM,true,Routine collection lapse
+C007,Sanitation,Open drain overflow,D004,Municipal Sanitation Department,Sanitation Grievance Desk,2,false,false,HIGH,true,Health and mosquito risk
+C008,Sanitation,Public toilet maintenance,D004,Municipal Sanitation Department,Sanitation Grievance Desk,5,false,false,LOW,true,Upkeep request
+C009,Electricity,Power outage,D003,Electricity Distribution Company,Power Grievance Desk,1,false,false,HIGH,true,Restore supply quickly
+C010,Electricity,Billing dispute,D003,Electricity Distribution Company,Power Grievance Desk,10,false,false,LOW,true,Verify meter reading
+C011,Health,Hospital negligence,D005,Health and Hospitals Department,Health Grievance Desk,5,true,false,HIGH,false,Sensitive medical complaint
+C012,Health,Medicine shortage,D005,Health and Hospitals Department,Health Grievance Desk,3,false,false,HIGH,true,Stock replenishment
+C013,Education,School infrastructure,D006,Education Department,Education Grievance Desk,15,false,false,LOW,true,Facility improvement
+C014,Education,Teacher absenteeism,D006,Education Department,Education Grievance Desk,7,false,false,MEDIUM,true,Staffing accountability
+C015,Public Safety,Street crime,D007,Police and Law Order,Police Grievance Desk,2,true,false,CRITICAL,false,Safety sensitive case
+C016,Public Safety,Traffic violation hotspot,D009,Transport and RTO,Transport Grievance Desk,7,false,false,MEDIUM,true,Traffic enforcement review
+C017,Women Safety,Domestic violence,D008,Women and Child Welfare,Women Safety Cell,1,true,true,CRITICAL,false,Identity must be hidden force masked relay
+C018,Women Safety,Workplace harassment,D008,Women and Child Welfare,Women Safety Cell,2,true,true,HIGH,false,Identity must be hidden force masked relay
+C019,Corruption,Bribery whistleblowing,D012,Vigilance and Anti Corruption,Vigilance Grievance Desk,5,true,true,HIGH,false,Whistleblower identity protected
+C020,Corruption,Misuse of public funds,D012,Vigilance and Anti Corruption,Vigilance Grievance Desk,10,true,false,HIGH,false,Sensitive financial probe
+C021,Revenue,Land record error,D010,Revenue and Land Records,Revenue Grievance Desk,15,false,false,LOW,true,Record correction
+C022,Revenue,Property tax dispute,D010,Revenue and Land Records,Revenue Grievance Desk,20,false,false,LOW,true,Assessment review
+C023,Agriculture,Crop damage compensation,D011,Agriculture Department,Agriculture Grievance Desk,30,false,false,MEDIUM,false,Field verification required
+C024,Agriculture,Irrigation canal issue,D011,Agriculture Department,Agriculture Grievance Desk,10,false,false,MEDIUM,true,Canal maintenance
+C025,Public Distribution,Ration card issue,D015,Food and Civil Supplies,PDS Grievance Desk,7,false,false,MEDIUM,true,Card correction or issuance
+C026,Public Distribution,Food grain quality,D015,Food and Civil Supplies,PDS Grievance Desk,5,false,false,HIGH,true,Quality complaint
+C027,Transport,Public bus service,D009,Transport and RTO,Transport Grievance Desk,7,false,false,LOW,true,Route and frequency
+C028,Environment,Illegal tree felling,D016,Forest and Environment,Forest Grievance Desk,3,false,false,HIGH,false,Environmental violation review
+C029,Housing,Slum rehabilitation,D018,Housing Department,Housing Grievance Desk,30,false,false,LOW,true,Scheme eligibility
+C030,General,Uncategorized grievance,D020,General Administration Unrouted,General Grievance Desk,10,false,false,MEDIUM,true,Fallback category routed to D020

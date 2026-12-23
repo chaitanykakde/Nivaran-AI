@@ -1,0 +1,152 @@
+"""FastAPI request/response contracts for the Part 1 intake lifecycle.
+
+Mirrors the blueprint's DraftSessionResponse and ConfirmCommitResponse. All
+citizen-facing fields are PII-scrubbed; system IDs are inferred, never entered.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .enums import (
+    CategoryCode,
+    Channel,
+    DepartmentCode,
+    DraftStatus,
+    FeedbackDecision,
+    GrievanceStatus,
+    PrivacyMode,
+    TranscriptSource,
+    Urgency,
+)
+
+
+# --- Draft card (editable summary shown to the citizen) -------------------
+
+
+class DraftCard(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: CategoryCode | None = None
+    category_label: str | None = None
+    responsible_department_id: DepartmentCode | None = None
+    broad_location_taluka: str | None = None
+    broad_location_locality: str | None = None
+    urgency: Urgency = Urgency.MEDIUM
+    privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
+    anon_relay_token: str | None = None  # ANON-xxx when masked/sensitive
+    scrubbed_summary: str | None = None
+
+
+# --- /start, /reply, /edit requests ---------------------------------------
+
+
+class StartSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel: Channel
+    message_id: str = Field(..., description="Client message id for idempotency.")
+    text: str
+    transcript_source: TranscriptSource = TranscriptSource.CLIENT_STT
+    language_code: str | None = None
+    privacy_requested: bool = False
+    is_authenticated: bool = False
+
+
+class ReplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: str = Field(..., description="Client message id for idempotency.")
+    text: str
+
+
+class EditRequest(BaseModel):
+    """Citizen edits to the draft card before confirming."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: CategoryCode | None = None
+    broad_location_locality: str | None = None
+    urgency: Urgency | None = None
+    scrubbed_summary: str | None = None
+
+
+# --- Responses ------------------------------------------------------------
+
+
+class DraftSessionResponse(BaseModel):
+    """Returned on /start, /reply, /edit (and future SSE events)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: str
+    status: DraftStatus
+    loop_round: int = Field(default=0, ge=0, le=3)
+    stream_token: str | None = Field(
+        default=None, description="Raw token returned ONLY on /start; client stores in memory."
+    )
+    draft_card: DraftCard = Field(default_factory=DraftCard)
+    questions: list[str] = Field(default_factory=list, description="2-3 grouped questions when NEEDS_INFO.")
+    missing_required_fields: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+
+
+class ConfirmCommitResponse(BaseModel):
+    """Returned ONLY when the citizen confirms the draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str = Field(..., description="Human-readable ticket, e.g. GRV-2026-000104.")
+    status: GrievanceStatus = GrievanceStatus.SUBMITTED
+    receipt_token: str = Field(..., description="Shown ONCE; needed for guest Confirm/Dispute.")
+    langfuse_trace_url: str | None = None
+    submitted_at: datetime
+
+
+class GrievanceStatusResponse(BaseModel):
+    """Public, read-only lookup by #GRV. No identity is exposed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str
+    status: GrievanceStatus
+    category_id: CategoryCode | None = None
+    category_label: str | None = None
+    responsible_department_id: DepartmentCode | None = None
+    broad_location_taluka: str | None = None
+    priority: Urgency | None = None
+    scrubbed_summary: str | None = None
+    submitted_at: datetime | None = None
+
+
+class FeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: FeedbackDecision
+    receipt_token: str | None = Field(
+        default=None, description="Required for guests; logged-in users may bypass."
+    )
+    note: str | None = None
+
+
+class FeedbackResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str
+    status: GrievanceStatus
+    accepted: bool = True
+
+
+__all__ = [
+    "DraftCard",
+    "StartSessionRequest",
+    "ReplyRequest",
+    "EditRequest",
+    "DraftSessionResponse",
+    "ConfirmCommitResponse",
+    "GrievanceStatusResponse",
+    "FeedbackRequest",
+    "FeedbackResponse",
+]
