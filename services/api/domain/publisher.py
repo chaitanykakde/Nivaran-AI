@@ -6,6 +6,7 @@ local/offline runs and tests. The real SQS-backed publisher (boto3) is deferred.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 
 from nivaran_contracts import GrievanceSubmittedEvent
@@ -32,16 +33,43 @@ class InMemoryPublisher(Publisher):
 
 
 class SqsPublisher(Publisher):
-    """Production AWS SQS publisher. Deferred to a later pass (needs boto3)."""
+    """Real AWS SQS publisher for ``grievance.submitted``.
 
-    def __init__(self, queue_url: str | None = None) -> None:
+    ``client`` is injectable so unit tests pass a fake (no boto3/network). In
+    production it lazily builds ``boto3.client('sqs')``. The DLQ is handled by the
+    queue's own redrive policy (maxReceiveCount), so publish just sends the body.
+    """
+
+    def __init__(self, queue_url: str, client=None, region: str | None = None) -> None:
         self._queue_url = queue_url
+        self._client = client
+        self._region = region or os.environ.get("AWS_REGION", "ap-south-1")
 
-    def publish(self, event: GrievanceSubmittedEvent) -> str:  # pragma: no cover
-        raise NotImplementedError("SQS publisher is deferred to a later pass")
+    def _get_client(self):
+        if self._client is None:
+            import boto3  # lazy; only needed for real sends
+
+            self._client = boto3.client("sqs", region_name=self._region)
+        return self._client
+
+    def publish(self, event: GrievanceSubmittedEvent) -> str:
+        resp = self._get_client().send_message(
+            QueueUrl=self._queue_url,
+            MessageBody=event.model_dump_json(),
+        )
+        return resp.get("MessageId", event.event_id)
 
 
 def build_default_publisher() -> Publisher:
+    """Real SQS when NIVARAN_SQS_URL is set (+ boto3 available), else in-memory."""
+    queue_url = os.environ.get("NIVARAN_SQS_URL") or os.environ.get("SQS_GRIEVANCE_SUBMITTED_URL")
+    if queue_url:
+        try:
+            import boto3  # noqa: F401  (presence check)
+
+            return SqsPublisher(queue_url)
+        except Exception:
+            pass
     return InMemoryPublisher()
 
 

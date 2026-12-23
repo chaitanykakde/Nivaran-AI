@@ -77,4 +77,17 @@ def extract_taluka(text: str | None) -> str | None:
     return None
 
 
+def match_taluka(text: str | None, talukas) -> str | None:
+    """Match against an explicit CLOSED taluka list (the catalog's list).
+
+    Used to unify the API and the intake agent on the exact same valid talukas.
+    Case-insensitive substring match; returns the catalog's canonical spelling.
+    """
+    low = (text or "").lower()
+    for t in talukas:
+        if t and t.lower() in low:
+            return t
+    return None
+
+
 __all__ = ["CategoryPolicy", "ClassifyResult", "classify", "extract_taluka"]

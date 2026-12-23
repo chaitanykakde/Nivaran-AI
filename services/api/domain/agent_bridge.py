@@ -13,7 +13,7 @@ import sys
 
 from nivaran_contracts import Urgency
 
-from .classify import CategoryPolicy
+from .classify import CategoryPolicy, match_taluka
 
 
 def _agent_app_dir() -> str:
@@ -56,4 +56,38 @@ def build_agent_classifier():
     return classify_text
 
 
-__all__ = ["build_agent_classifier"]
+def build_taluka_resolver():
+    """Return a resolver(text) -> taluka|None backed by the catalog's CLOSED list.
+
+    Unifies the API with the intake agent on the exact same valid talukas.
+    """
+    app_dir = _agent_app_dir()
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    from catalog import CatalogProvider
+
+    catalog = CatalogProvider()
+    catalog.reload()
+    talukas = catalog.list_talukas()
+
+    def resolve(text: str):
+        return match_taluka(text, talukas)
+
+    return resolve
+
+
+def build_intake_service():
+    """Build the full LangGraph IntakeService (live catalog + LLM) for the AI endpoint."""
+    app_dir = _agent_app_dir()
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    from catalog import CatalogProvider
+    from llm_client import build_llm_client
+    from service import IntakeService
+
+    catalog = CatalogProvider()
+    catalog.reload()  # fail fast if DB unreachable
+    return IntakeService(catalog, build_llm_client())
+
+
+__all__ = ["build_agent_classifier", "build_intake_service"]

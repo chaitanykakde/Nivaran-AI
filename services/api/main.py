@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from domain.draft_service import DraftServiceError
-from routers import grievances, intake
+from routers import admin, agent, grievances, intake
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
 
@@ -26,3 +26,5 @@ async def _draft_service_error_handler(request: Request, exc: DraftServiceError)
 
 app.include_router(intake.router)
 app.include_router(grievances.router)
+app.include_router(agent.router)
+app.include_router(admin.router)

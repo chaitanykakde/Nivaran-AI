@@ -58,6 +58,12 @@ class IntakeService:
             "audit_payload": {},
         }
         result = self.graph.invoke(state, self._config(draft_id))
+        try:
+            from observability import trace_intake
+
+            result["trace_url"] = trace_intake(draft_id, scrubbed_text, {"status": result.get("status")})
+        except Exception:
+            result["trace_url"] = None
         self._states[draft_id] = result
         return result
 

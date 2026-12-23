@@ -1,0 +1,41 @@
+"""Officer/Admin RBAC skeleton tests + dispute-reopen (guest flows intact)."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from main import app
+
+client = TestClient(app)
+
+
+def test_officer_endpoint_503_when_unconfigured(monkeypatch):
+    monkeypatch.delenv("OFFICER_API_TOKEN", raising=False)
+    r = client.get("/api/admin/grievances/GRV-2026-000001")
+    assert r.status_code == 503  # RBAC not configured (full JWT is Part 2)
+
+
+def test_officer_token_enforced_and_reopen_flow(monkeypatch):
+    monkeypatch.setenv("OFFICER_API_TOKEN", "secret-officer")
+
+    # missing / wrong token
+    assert client.get("/api/admin/grievances/GRV-X").status_code == 401
+    assert client.get("/api/admin/grievances/GRV-X",
+                      headers={"Authorization": "Bearer nope"}).status_code == 403
+
+    # Create a grievance via the guest flow, dispute it, then officer-reopen.
+    s = client.post("/api/intake/session/start", json={
+        "channel": "WEB", "message_id": "rbac-1", "text": "garbage dumping problem"}).json()
+    did, tok = s["draft_id"], s["stream_token"]
+    client.post(f"/api/intake/session/{did}/reply?stream_token={tok}",
+                json={"message_id": "rbac-1r", "text": "near Paithan"})
+    commit = client.post(f"/api/intake/session/{did}/confirm?stream_token={tok}").json()
+    grv = commit["grievance_id"]
+    client.post(f"/api/grievances/{grv}/feedback",
+                json={"decision": "DISPUTE", "receipt_token": commit["receipt_token"]})
+
+    hdr = {"Authorization": "Bearer secret-officer"}
+    assert client.get(f"/api/admin/grievances/{grv}", headers=hdr).json()["status"] == "DISPUTED"
+    reopened = client.post(f"/api/admin/grievances/{grv}/reopen", headers=hdr)
+    assert reopened.status_code == 200
+    assert reopened.json()["status"] == "IN_REVIEW"

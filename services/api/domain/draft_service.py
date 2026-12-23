@@ -58,6 +58,7 @@ class DraftService:
         publisher: Publisher,
         settings: Settings | None = None,
         classifier=None,
+        taluka_resolver=None,
     ) -> None:
         self._repo = repo
         self._publisher = publisher
@@ -65,6 +66,9 @@ class DraftService:
         # Optional LLM intake-agent classifier (text -> CategoryPolicy). When None,
         # the deterministic keyword classifier is used (offline default).
         self._classifier = classifier
+        # Optional catalog-backed taluka resolver (text -> taluka|None). Unifies
+        # the API with the agent on one closed taluka list; falls back to keywords.
+        self._taluka_resolver = taluka_resolver
         # Ephemeral idempotency cache for /confirm (raw receipt never hits the DB).
         self._confirm_cache: dict[str, ConfirmCommitResponse] = {}
 
@@ -145,7 +149,11 @@ class DraftService:
         if draft.urgency == Urgency.MEDIUM:
             draft.urgency = policy.default_priority
 
-        taluka = extract_taluka(draft.scrubbed_text)
+        taluka = (
+            self._taluka_resolver(draft.scrubbed_text)
+            if self._taluka_resolver
+            else extract_taluka(draft.scrubbed_text)
+        )
         if taluka:
             draft.broad_location_taluka = taluka
         return scrubbed
@@ -355,6 +363,16 @@ class DraftService:
         self._repo.save_grievance(g)
         self._audit(f"grievance.feedback.{req.decision.value.lower()}", grievance_id=grievance_id)
         return FeedbackResponse(grievance_id=grievance_id, status=g.status, accepted=True)
+
+    def officer_reopen(self, grievance_id: str):
+        """Officer action: move a grievance (e.g. DISPUTED) back to human review."""
+        g = self._repo.get_grievance(grievance_id)
+        if g is None:
+            raise DraftServiceError("Grievance not found", 404)
+        g.status = GrievanceStatus.IN_REVIEW
+        self._repo.save_grievance(g)
+        self._audit("grievance.reopened", grievance_id=grievance_id)
+        return g
 
 
 __all__ = ["DraftService", "DraftServiceError"]

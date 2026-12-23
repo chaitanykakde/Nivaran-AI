@@ -20,19 +20,34 @@ _publisher = build_default_publisher()
 # Opt-in: route classification through the LangGraph intake agent (real LLM +
 # live catalog) when NIVARAN_USE_AGENT=1. Default off keeps the API offline-safe.
 _classifier = None
+_taluka_resolver = None
+_intake_service = None
 if os.environ.get("NIVARAN_USE_AGENT") == "1":
     try:
-        from domain.agent_bridge import build_agent_classifier
+        from domain.agent_bridge import (
+            build_agent_classifier,
+            build_intake_service,
+            build_taluka_resolver,
+        )
 
         _classifier = build_agent_classifier()
+        _taluka_resolver = build_taluka_resolver()
+        _intake_service = build_intake_service()
     except Exception as exc:  # pragma: no cover - degrade gracefully to keywords
         import sys
 
         print(f"[deps] intake agent disabled ({exc}); using keyword classifier", file=sys.stderr)
         _classifier = None
+        _taluka_resolver = None
+        _intake_service = None
 
-_service = DraftService(_repo, _publisher, settings, classifier=_classifier)
+_service = DraftService(_repo, _publisher, settings, classifier=_classifier, taluka_resolver=_taluka_resolver)
 _idempotency = IdempotencyGuard()
+
+
+def get_intake_service():
+    """The LangGraph IntakeService when NIVARAN_USE_AGENT=1, else None (endpoint falls back)."""
+    return _intake_service
 
 
 def get_repo() -> Repository:
