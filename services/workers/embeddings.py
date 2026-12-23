@@ -78,25 +78,67 @@ class MockEmbeddingProvider:
         return [component / norm for component in vec]
 
 
+EMBED_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:embedContent"
+
+
 class GeminiEmbeddingProvider:
-    """Real provider stub. Vectors are computed only in this worker step."""
+    """Real neural provider via Google ``embedContent`` (for an embedding-capable key).
 
-    def __init__(self, dim: int = DEFAULT_DIM) -> None:
+    NOTE: the key currently provisioned for Nivaran only exposes generation models
+    (Interactions API) and NO embedding models, so ``embed`` raises a clear error
+    here; operational backfill/retrieval use the deterministic ``hashing`` provider
+    (same vector space as the live worker). This adapter is ready for a key that
+    does expose e.g. ``gemini-embedding-001`` / ``text-embedding-004``.
+    """
+
+    def __init__(self, dim: int = DEFAULT_DIM, model: str | None = None,
+                 timeout: float = 20.0, max_retries: int = 2) -> None:
         self.dim = dim
+        self.model = model or os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
+        self.timeout = timeout
+        self.max_retries = max_retries
 
-    def embed(self, text: str) -> list[float]:  # pragma: no cover - not offline
-        raise NotImplementedError(
-            "Gemini embedding provider is not wired yet; set EMBEDDING_PROVIDER=mock "
-            "for offline/deterministic runs."
+    def embed(self, text: str) -> list[float]:
+        import httpx
+
+        api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEY/GOOGLE_API_KEY not set for gemini embeddings")
+        url = EMBED_ENDPOINT.format(model=self.model)
+        body = {
+            "model": f"models/{self.model}",
+            "content": {"parts": [{"text": text or ""}]},
+            "outputDimensionality": self.dim,
+        }
+        headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
+        last: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = httpx.post(url, json=body, headers=headers, timeout=self.timeout)
+                resp.raise_for_status()
+                values = resp.json()["embedding"]["values"]
+                # Fit to the pgvector column width, then L2-normalize.
+                vec = (list(values) + [0.0] * self.dim)[: self.dim]
+                norm = sum(v * v for v in vec) ** 0.5 or 1.0
+                return [v / norm for v in vec]
+            except Exception as exc:  # noqa: BLE001 - retry transient, surface the rest
+                last = exc
+        raise RuntimeError(
+            f"Gemini embeddings unavailable for this key/model ({self.model}): {last}. "
+            "Use EMBEDDING_PROVIDER=hashing for the deterministic provider."
         )
 
 
 def get_embedding_provider(
     name: str | None = None, dim: int = DEFAULT_DIM
 ) -> EmbeddingProvider:
-    """Factory honoring ``EMBEDDING_PROVIDER`` (default ``mock``)."""
+    """Factory honoring ``EMBEDDING_PROVIDER`` (default ``mock``).
+
+    ``mock`` / ``hashing`` -> deterministic feature-hashing (offline + operational
+    backfill). ``gemini`` -> real neural embeddings via embedContent.
+    """
     name = (name or os.environ.get("EMBEDDING_PROVIDER", "mock")).strip().lower()
-    if name == "mock":
+    if name in ("mock", "hashing"):
         return MockEmbeddingProvider(dim=dim)
     if name == "gemini":
         return GeminiEmbeddingProvider(dim=dim)

@@ -12,6 +12,15 @@ if [ ! -f "${APP_DIR}/.env" ]; then
   exit 1
 fi
 
+# Fail fast on missing required vars (prevents the worker crash-loop seen when the
+# queue URL is absent). The worker reads SQS_GRIEVANCE_SUBMITTED_URL specifically.
+for v in DATABASE_URL SQS_GRIEVANCE_SUBMITTED_URL; do
+  if ! grep -q "^${v}=." "${APP_DIR}/.env"; then
+    echo "ERROR: ${v} is missing/empty in ${APP_DIR}/.env" >&2
+    exit 1
+  fi
+done
+
 echo "==> Building + starting containers"
 $COMPOSE up -d --build
 
