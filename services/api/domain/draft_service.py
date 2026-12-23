@@ -57,10 +57,14 @@ class DraftService:
         repo: Repository,
         publisher: Publisher,
         settings: Settings | None = None,
+        classifier=None,
     ) -> None:
         self._repo = repo
         self._publisher = publisher
         self._settings = settings or default_settings
+        # Optional LLM intake-agent classifier (text -> CategoryPolicy). When None,
+        # the deterministic keyword classifier is used (offline default).
+        self._classifier = classifier
         # Ephemeral idempotency cache for /confirm (raw receipt never hits the DB).
         self._confirm_cache: dict[str, ConfirmCommitResponse] = {}
 
@@ -131,7 +135,8 @@ class DraftService:
         )
         draft.scrubbed_summary = (draft.scrubbed_text or "")[:500]
 
-        policy = classify(draft.scrubbed_text)
+        # Intake-agent (LLM) classifier when configured, else deterministic keywords.
+        policy = self._classifier(draft.scrubbed_text) if self._classifier else classify(draft.scrubbed_text)
         draft.category_id = policy.category_id
         draft.category_label = policy.category_label
         draft.responsible_department_id = policy.department_id

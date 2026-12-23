@@ -75,3 +75,8 @@ vishal-docs/
 !packages/seed-data/fixtures/
 !packages/seed-data/fixtures/*.csv
 !packages/seed-data/csv/*.csv
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+.env.local
+.secrets/

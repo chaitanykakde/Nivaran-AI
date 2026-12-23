@@ -165,3 +165,27 @@ class CatalogProvider:
             "departments": len(self._departments),
             "talukas": len(self._talukas),
         }
+
+    def list_categories(self) -> list[CategoryRecord]:
+        self._ensure_loaded()
+        return list(self._categories.values())
+
+    def list_departments(self) -> list[DepartmentRecord]:
+        self._ensure_loaded()
+        return list(self._departments.values())
+
+    def projection(self) -> dict[str, Any]:
+        """Compact, ID-locked catalog projection handed to the LLM (no PII)."""
+        self._ensure_loaded()
+        return {
+            "categories": [
+                {
+                    "category_id": c.category_id,
+                    "label": f"{c.category} / {c.subcategory}",
+                    "sensitive": c.sensitive,
+                    "identity_hiding": c.identity_hiding,
+                }
+                for c in self._categories.values()
+            ],
+            "talukas": sorted(self._talukas),
+        }

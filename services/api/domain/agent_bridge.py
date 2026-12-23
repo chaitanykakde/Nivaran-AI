@@ -1,0 +1,59 @@
+"""Bridge: use the LangGraph intake agent as the API's classifier (opt-in).
+
+Enabled only when NIVARAN_USE_AGENT=1 (and a live catalog DB + LLM are available).
+Returns a callable(text) -> CategoryPolicy so DraftService can swap the keyword
+classifier for catalog-grounded LLM routing without any other change. PII is
+already scrubbed by the API before this is called.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+from nivaran_contracts import Urgency
+
+from .classify import CategoryPolicy
+
+
+def _agent_app_dir() -> str:
+    # services/api/domain/agent_bridge.py -> repo root -> services/intake-agent/app
+    root = pathlib.Path(__file__).resolve().parents[3]
+    return str(root / "services" / "intake-agent" / "app")
+
+
+def build_agent_classifier():
+    app_dir = _agent_app_dir()
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    from catalog import CatalogProvider  # live Postgres catalog
+    from llm_client import build_llm_client
+
+    catalog = CatalogProvider()
+    llm = build_llm_client()
+    catalog.reload()  # fail fast if the catalog DB is unreachable
+
+    def classify_text(text: str) -> CategoryPolicy:
+        projection = catalog.projection()
+        ext = llm.extract(text, projection)
+        category = catalog.get_category(ext.category_id)
+        if category is None:
+            return CategoryPolicy(
+                category_id="C030",
+                category_label="General / Unclassified",
+                department_id="D020",
+                default_priority=ext.urgency,
+            )
+        return CategoryPolicy(
+            category_id=category.category_id,
+            category_label=f"{category.category} / {category.subcategory}",
+            department_id=catalog.route_category(category.category_id),
+            default_priority=ext.urgency if isinstance(ext.urgency, Urgency) else Urgency(ext.urgency),
+            sensitive=bool(category.sensitive),
+            identity_hiding=bool(category.identity_hiding),
+        )
+
+    return classify_text
+
+
+__all__ = ["build_agent_classifier"]

@@ -6,6 +6,8 @@ behind the same interfaces; routers depend only on these accessors.
 
 from __future__ import annotations
 
+import os
+
 from config import settings
 from domain.draft_service import DraftService
 from domain.publisher import build_default_publisher
@@ -14,7 +16,22 @@ from guards.idempotency import IdempotencyGuard
 
 _repo: Repository = InMemoryRepository()
 _publisher = build_default_publisher()
-_service = DraftService(_repo, _publisher, settings)
+
+# Opt-in: route classification through the LangGraph intake agent (real LLM +
+# live catalog) when NIVARAN_USE_AGENT=1. Default off keeps the API offline-safe.
+_classifier = None
+if os.environ.get("NIVARAN_USE_AGENT") == "1":
+    try:
+        from domain.agent_bridge import build_agent_classifier
+
+        _classifier = build_agent_classifier()
+    except Exception as exc:  # pragma: no cover - degrade gracefully to keywords
+        import sys
+
+        print(f"[deps] intake agent disabled ({exc}); using keyword classifier", file=sys.stderr)
+        _classifier = None
+
+_service = DraftService(_repo, _publisher, settings, classifier=_classifier)
 _idempotency = IdempotencyGuard()
 
 
