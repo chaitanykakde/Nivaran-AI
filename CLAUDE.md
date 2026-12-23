@@ -14,10 +14,12 @@ Guidance for AI agents (Claude Code) working in this repository. Read before eac
 2. **Branch naming.** The collaborator working branch is named **`backend`**.
    Only create or switch branches when the user explicitly asks — never pre-emptively.
 
-3. **Part 1 scope discipline.** Reference spec: *Nivaran AI Part 1 System Design & Schemas*.
-   Deferred to Part 2 / Component 3+ and must NOT be implemented now:
-   LangGraph intake agent, SSE `/events` live push, SQS Part 2 workers,
-   officer/admin email RBAC, S3 pre-signed upload, Langfuse wiring.
+3. **Scope / status.** Reference spec: *Nivaran AI Part 1 System Design & Schemas*.
+   Implemented: Components 1–3 (contracts, schema, adapter, intake API, LangGraph agent),
+   Component 4 Part 2 SQS workers (`services/workers`), officer/admin RBAC skeleton,
+   env-gated Langfuse hook, real boto3 SQS publisher.
+   Still deferred: SSE `/events` live push, S3 pre-signed upload, full department-email JWT RBAC,
+   a real embedding provider (RAG backfill), cloud compute deploy, client apps (`apps/web`, `apps/mobile`).
 
 4. **Privacy & security invariants.**
    - Never store raw Web/App audio. Clients send transcript + metadata only.
