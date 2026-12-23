@@ -31,5 +31,5 @@ CREATE TABLE IF NOT EXISTS grievances (
 );
 
 -- Read-only status queries and officer worklists (Part 2).
-CREATE INDEX idx_grievances_status ON grievances(status);
-CREATE INDEX idx_grievances_dept_status ON grievances(responsible_department_id, status);
+CREATE INDEX IF NOT EXISTS idx_grievances_status ON grievances(status);
+CREATE INDEX IF NOT EXISTS idx_grievances_dept_status ON grievances(responsible_department_id, status);

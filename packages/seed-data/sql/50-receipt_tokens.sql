@@ -10,4 +10,4 @@ CREATE TABLE IF NOT EXISTS receipt_tokens (
 );
 
 -- Constant-time-ish lookup path for hashed receipt_token verification.
-CREATE INDEX idx_receipt_token_hash ON receipt_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_receipt_token_hash ON receipt_tokens(token_hash);

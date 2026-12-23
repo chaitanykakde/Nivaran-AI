@@ -2,16 +2,18 @@
 
 Single Part 1 intake agent.
 
-## Scope
+## Catalog grounding
 
-- One LangGraph agent for grievance intake
-- Clarification loop of 2–3 rounds (`INTAKE_AGENT_MAX_CLARIFICATION_ROUNDS`)
-- Postgres checkpointer hooks (same database as the API)
+`app/catalog.py` exposes `CatalogProvider`, which reads `category_master`, `department_directory`, and `talukas` from PostgreSQL, caches them in memory, and reloads on demand.
+
+Routing and policy gates use the live catalog:
+
+- unknown departments fall back to `D020`
+- `C010`, `C017`, `C018`, `C026`, `C030` stay locked from auto-close
+- `sensitive` or `identity_hiding` forces masked relay
 
 ## Boundaries
 
 - Consumes transcript and structured metadata from `services/api`
 - Does not receive or store raw Web/App audio
 - Does not depend on the WhatsApp adapter
-
-Checkpointer wiring and graph definition land in `app/` in a later pass.

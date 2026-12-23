@@ -11,4 +11,4 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 -- Trace all audit events for a given grievance.
-CREATE INDEX idx_audit_grievance ON audit_logs(grievance_id);
+CREATE INDEX IF NOT EXISTS idx_audit_grievance ON audit_logs(grievance_id);

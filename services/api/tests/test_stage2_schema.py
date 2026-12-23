@@ -65,8 +65,8 @@ def test_extensions_enabled():
 def test_core_tables_present():
     sql = _all_sql()
     for table in (
-        "department_directory", "category_master", "intake_drafts",
-        "grievances", "receipt_tokens", "identity_vault", "audit_logs",
+        "department_directory", "category_master", "talukas", "grievance_history",
+        "intake_drafts", "grievances", "receipt_tokens", "identity_vault", "audit_logs",
     ):
         assert f"create table {table}" in sql or f"create table if not exists {table}" in sql
 
@@ -82,6 +82,7 @@ def test_idempotency_unique_and_partial_index():
     sql = _all_sql()
     assert "unique (channel, idempotency_key)" in sql or "unique(channel, idempotency_key)" in sql
     assert "idx_drafts_active" in sql  # partial index on active drafts
+    assert "if not exists idx_drafts_active" in sql
 
 
 def test_grievances_embedding_and_part2_columns_are_nullable():

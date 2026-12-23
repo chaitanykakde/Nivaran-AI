@@ -18,4 +18,4 @@ CREATE TABLE IF NOT EXISTS category_master (
 );
 
 -- Routing lookups filter by owning department.
-CREATE INDEX idx_cat_dept ON category_master(responsible_department_id);
+CREATE INDEX IF NOT EXISTS idx_cat_dept ON category_master(responsible_department_id);

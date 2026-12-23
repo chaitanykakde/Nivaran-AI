@@ -12,7 +12,8 @@ This repository is a monorepo. Business logic is still thin: the folder layout, 
 | --- | --- |
 | Monorepo layout (`apps/`, `services/`, `packages/`, `infra/`) | Ready |
 | Local Docker stack (Postgres 16 + pgvector, API placeholder, worker placeholder) | Ready |
-| AWS bootstrap (S3 media bucket, SQS `grievance-submitted`, SQS `grievance-dlq`) | Ready to apply |
+| AWS bootstrap (S3 media bucket, SQS `grievance-submitted`, SQS `grievance-dlq`) | Applied in `nivaran-dev` |
+| Dev RDS Postgres 16 + pgvector, schema, and S3 seed | Applied in `nivaran-dev` |
 | FastAPI intake endpoints, LangGraph agent, Next.js PWA, Flutter app | Scaffold only |
 | WhatsApp adapter | Parked for Part 2+ |
 
@@ -109,6 +110,8 @@ Do not commit `.env`, `*.tfvars`, `*.tfstate*`, `tfplan`, or `.terraform/`.
 
 Full runbook: [docs/aws-bootstrap.md](docs/aws-bootstrap.md) and [infra/terraform/bootstrap/README.md](infra/terraform/bootstrap/README.md).
 
+Dev RDS, secret retrieval, and S3 seed: [docs/aws-rds.md](docs/aws-rds.md).
+
 ## Documentation
 
 | Document | Contents |
@@ -116,6 +119,7 @@ Full runbook: [docs/aws-bootstrap.md](docs/aws-bootstrap.md) and [infra/terrafor
 | [docs/architecture/part1-overview.md](docs/architecture/part1-overview.md) | Part 1 system shape and data flow |
 | [docs/local-development.md](docs/local-development.md) | Local setup, ports, and Compose |
 | [docs/aws-bootstrap.md](docs/aws-bootstrap.md) | AWS profile, plan, apply, verify, destroy |
+| [docs/aws-rds.md](docs/aws-rds.md) | Dev RDS, secret retrieval, and S3 seed |
 | [docs/security-and-privacy.md](docs/security-and-privacy.md) | Audio, tokens, PII, and secrets |
 | [docs/api/README.md](docs/api/README.md) | Planned Part 1 API surface |
 | [docs/adr/0001-part1-web-app-first.md](docs/adr/0001-part1-web-app-first.md) | Why Part 1 is Web/App-first |
@@ -135,5 +139,5 @@ WhatsApp adapter changes must not be required for Part 1 CI to pass.
 
 - API, worker, web, and mobile apps are placeholders.
 - Intake endpoints, token guards, and the LangGraph loop are not implemented yet.
-- `infra/terraform/envs/dev` and the Terraform modules are stubs.
-- RDS, KMS, EC2, and NAT are intentionally out of the bootstrap stack.
+- Dev RDS is public and CIDR-scoped; there is no NAT Gateway or bastion.
+- EC2 remains optional and off. NAT stays out of the low-credit stack.

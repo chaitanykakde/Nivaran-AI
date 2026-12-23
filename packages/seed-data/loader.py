@@ -1,35 +1,32 @@
 """Hot-swap, FK-safe seed loader for Nivaran AI Part 1 master data.
 
-Pure standard-library (csv, pathlib, dataclasses, datetime). NO live DB connection:
-this module parses and validates the shipped CSVs fully offline so teammates can verify
-referential integrity before any `docker-entrypoint-initdb` / COPY step.
+Pure standard-library (csv, pathlib, dataclasses, datetime). Offline parsing and
+validation live here; `seed.py` performs the idempotent Postgres upserts.
 
 Responsibilities
 ----------------
 * Parse department_directory, grievance_category_master, mock_grievance_history CSVs.
+* Default to packages/seed-data/fixtures/, with SEED_DATA_DIR / --csv-dir override.
 * Validate code format/ranges (C001..C030, D001..D020) and required columns.
 * Validate FK integrity: every category's responsible_department_id exists.
-* D020 fallback: unknown/missing department ids resolve to 'D020' (collected as a
-  warning) instead of raising -- this is the hot-swap safety behaviour.
-* Verify mock_grievance_history parity: every referenced category/department resolves
-  (via fallback) without breaking FKs.
-
-Run `python loader.py` (or `python -m loader`) for a printed validation report.
+* D020 fallback: unknown/missing department ids resolve to 'D020'.
+* Preserve sensitive, identity_hiding, and auto_resolution_allowed flags.
 """
 
 from __future__ import annotations
 
 import csv
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-# --- Canonical constants (kept in lockstep with nivaran_contracts enums / CLAUDE.md) ---
 FALLBACK_DEPARTMENT_CODE = "D020"
 DEPT_CODE_RE = re.compile(r"^D0(?:0[1-9]|1[0-9]|20)$")          # D001..D020
 CATEGORY_CODE_RE = re.compile(r"^C0(?:0[1-9]|[12][0-9]|30)$")   # C001..C030
 VALID_PRIORITIES = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+PROTECTED_CATEGORY_IDS = ("C010", "C017", "C018", "C026", "C030")
 
 DEPARTMENT_REQUIRED_COLS = (
     "department_id", "department_name", "service_scope", "jurisdiction_type",
@@ -42,23 +39,31 @@ CATEGORY_REQUIRED_COLS = (
     "identity_hiding", "default_priority", "auto_resolution_allowed",
 )
 HISTORY_REQUIRED_COLS = (
-    "grievance_id", "category_id", "department_id", "broad_location_taluka",
-    "priority", "status", "submitted_at",
+    "grievance_id", "complaint_text", "category_id", "category", "subcategory",
+    "department_id", "broad_location_taluka", "broad_location_locality",
+    "submission_date", "status", "priority", "sla_days", "sensitive",
+    "identity_hiding", "resolution_actor", "ai_auto_closed", "data_origin",
 )
 
-# Default CSV locations relative to this file.
 _BASE_DIR = Path(__file__).resolve().parent
+_FIXTURES_DIR = _BASE_DIR / "fixtures"
 _CSV_DIR = _BASE_DIR / "csv"
-DEPARTMENTS_CSV = _CSV_DIR / "department_directory.csv"
-CATEGORIES_CSV = _CSV_DIR / "grievance_category_master.csv"
-HISTORY_CSV = _CSV_DIR / "mock_grievance_history.csv"
 
 _TRUE_STRINGS = {"true", "t", "1", "yes", "y"}
 _FALSE_STRINGS = {"false", "f", "0", "no", "n"}
 
 
+def default_csv_dir() -> Path:
+    """Resolve the CSV directory: SEED_DATA_DIR, else fixtures/, else csv/."""
+    override = (os.environ.get("SEED_DATA_DIR") or "").strip()
+    if override:
+        return Path(override)
+    if (_FIXTURES_DIR / "department_directory.csv").exists():
+        return _FIXTURES_DIR
+    return _CSV_DIR
+
+
 def _to_bool(raw: str) -> bool:
-    """Parse a CSV boolean cell deterministically; raise on anything unexpected."""
     v = (raw or "").strip().lower()
     if v in _TRUE_STRINGS:
         return True
@@ -67,9 +72,11 @@ def _to_bool(raw: str) -> bool:
     raise ValueError(f"not a boolean: {raw!r}")
 
 
-# --------------------------------------------------------------------------- #
-# Dataclasses
-# --------------------------------------------------------------------------- #
+def _empty_to_none(raw: str | None) -> str | None:
+    value = (raw or "").strip()
+    return value or None
+
+
 @dataclass(frozen=True)
 class Department:
     department_id: str
@@ -103,26 +110,43 @@ class Category:
 @dataclass(frozen=True)
 class HistoryRow:
     grievance_id: str
+    complaint_text: str
     category_id: str
+    category: str
+    subcategory: str
     department_id: str
     broad_location_taluka: str
-    priority: str
+    broad_location_locality: str
+    submission_date: str
+    resolution_date: str | None
     status: str
-    submitted_at: str
+    resolution_text: str | None
+    citizen_feedback: str | None
+    priority: str
+    sla_days: int
+    sensitive: bool
+    identity_hiding: bool
+    resolution_actor: str
+    ai_auto_closed: bool
+    data_origin: str
+
+    @property
+    def submitted_at(self) -> str:
+        """Backward-compatible alias for older callers."""
+        return self.submission_date
 
 
 @dataclass
 class ValidationReport:
-    """Aggregated outcome of validate_all()."""
     department_count: int = 0
     category_count: int = 0
     history_count: int = 0
+    taluka_count: int = 0
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
-        """True when there are no hard errors (warnings are non-fatal/hot-swap)."""
         return not self.errors
 
     def render(self) -> str:
@@ -132,6 +156,7 @@ class ValidationReport:
             f"departments : {self.department_count}",
             f"categories  : {self.category_count}",
             f"history rows: {self.history_count}",
+            f"talukas     : {self.taluka_count}",
             f"status      : {'OK' if self.ok else 'FAILED'}",
             f"errors      : {len(self.errors)}",
             f"warnings    : {len(self.warnings)}",
@@ -143,15 +168,11 @@ class ValidationReport:
         return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------- #
-# Parsing helpers
-# --------------------------------------------------------------------------- #
 def _read_rows(path: Path) -> tuple[list[dict[str, str]], list[str]]:
-    """Read a CSV into dict rows; return (rows, header)."""
-    with Path(path).open(newline="", encoding="utf-8") as fh:
+    with Path(path).open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
-        header = reader.fieldnames or []
-        rows = [dict(r) for r in reader]
+        header = [h.strip() for h in (reader.fieldnames or [])]
+        rows = [{(k or "").strip(): (v or "") for k, v in r.items()} for r in reader]
     return rows, header
 
 
@@ -162,17 +183,18 @@ def _check_required(header: list[str], required: tuple[str, ...], label: str,
         errors.append(f"{label}: missing required columns: {', '.join(missing)}")
 
 
-def load_departments(path: Path | str = DEPARTMENTS_CSV) -> dict[str, Department]:
-    """Parse department_directory.csv into {department_id: Department}."""
-    rows, header = _read_rows(Path(path))
+def load_departments(path: Path | str | None = None) -> dict[str, Department]:
+    csv_path = Path(path) if path else default_csv_dir() / "department_directory.csv"
+    rows, header = _read_rows(csv_path)
     errors: list[str] = []
     _check_required(header, DEPARTMENT_REQUIRED_COLS, "department_directory", errors)
     if errors:
         raise ValueError("; ".join(errors))
     out: dict[str, Department] = {}
     for r in rows:
-        out[r["department_id"].strip()] = Department(
-            department_id=r["department_id"].strip(),
+        dept_id = r["department_id"].strip()
+        out[dept_id] = Department(
+            department_id=dept_id,
             department_name=r["department_name"].strip(),
             service_scope=r["service_scope"].strip(),
             jurisdiction_type=r["jurisdiction_type"].strip(),
@@ -186,17 +208,18 @@ def load_departments(path: Path | str = DEPARTMENTS_CSV) -> dict[str, Department
     return out
 
 
-def load_categories(path: Path | str = CATEGORIES_CSV) -> dict[str, Category]:
-    """Parse grievance_category_master.csv into {category_id: Category}."""
-    rows, header = _read_rows(Path(path))
+def load_categories(path: Path | str | None = None) -> dict[str, Category]:
+    csv_path = Path(path) if path else default_csv_dir() / "grievance_category_master.csv"
+    rows, header = _read_rows(csv_path)
     errors: list[str] = []
     _check_required(header, CATEGORY_REQUIRED_COLS, "grievance_category_master", errors)
     if errors:
         raise ValueError("; ".join(errors))
     out: dict[str, Category] = {}
     for r in rows:
-        out[r["category_id"].strip()] = Category(
-            category_id=r["category_id"].strip(),
+        cat_id = r["category_id"].strip()
+        out[cat_id] = Category(
+            category_id=cat_id,
             category=r["category"].strip(),
             subcategory=r["subcategory"].strip(),
             responsible_department_id=r["responsible_department_id"].strip(),
@@ -212,37 +235,43 @@ def load_categories(path: Path | str = CATEGORIES_CSV) -> dict[str, Category]:
     return out
 
 
-def load_history(path: Path | str = HISTORY_CSV) -> list[HistoryRow]:
-    """Parse mock_grievance_history.csv into a list of HistoryRow."""
-    rows, header = _read_rows(Path(path))
+def load_history(path: Path | str | None = None) -> list[HistoryRow]:
+    csv_path = Path(path) if path else default_csv_dir() / "mock_grievance_history.csv"
+    rows, header = _read_rows(csv_path)
     errors: list[str] = []
     _check_required(header, HISTORY_REQUIRED_COLS, "mock_grievance_history", errors)
     if errors:
         raise ValueError("; ".join(errors))
-    return [
-        HistoryRow(
-            grievance_id=r["grievance_id"].strip(),
-            category_id=r["category_id"].strip(),
-            department_id=r["department_id"].strip(),
-            broad_location_taluka=r["broad_location_taluka"].strip(),
-            priority=r["priority"].strip().upper(),
-            status=r["status"].strip().upper(),
-            submitted_at=r["submitted_at"].strip(),
+    history: list[HistoryRow] = []
+    for r in rows:
+        history.append(
+            HistoryRow(
+                grievance_id=r["grievance_id"].strip(),
+                complaint_text=r["complaint_text"].strip(),
+                category_id=r["category_id"].strip(),
+                category=r["category"].strip(),
+                subcategory=r["subcategory"].strip(),
+                department_id=r["department_id"].strip(),
+                broad_location_taluka=r["broad_location_taluka"].strip(),
+                broad_location_locality=r["broad_location_locality"].strip(),
+                submission_date=r["submission_date"].strip(),
+                resolution_date=_empty_to_none(r.get("resolution_date")),
+                status=r["status"].strip(),
+                resolution_text=_empty_to_none(r.get("resolution_text")),
+                citizen_feedback=_empty_to_none(r.get("citizen_feedback")),
+                priority=r["priority"].strip().upper(),
+                sla_days=int(r["sla_days"]),
+                sensitive=_to_bool(r["sensitive"]),
+                identity_hiding=_to_bool(r["identity_hiding"]),
+                resolution_actor=r["resolution_actor"].strip(),
+                ai_auto_closed=_to_bool(r["ai_auto_closed"]),
+                data_origin=r["data_origin"].strip(),
+            )
         )
-        for r in rows
-    ]
+    return history
 
 
-# --------------------------------------------------------------------------- #
-# Hot-swap resolution + TTL helper
-# --------------------------------------------------------------------------- #
 def resolve_department(dept_id: str | None, known: dict[str, Department] | set[str]) -> str:
-    """Return dept_id if it is a known department, else the D020 fallback.
-
-    `known` may be the department dict (keys are ids) or a set of valid ids.
-    Never raises -- this is the hot-swap safety valve so an unknown/missing routing
-    target degrades to D020 instead of breaking a foreign key.
-    """
     valid = known.keys() if isinstance(known, dict) else known
     if dept_id and dept_id in valid:
         return dept_id
@@ -250,26 +279,12 @@ def resolve_department(dept_id: str | None, known: dict[str, Department] | set[s
 
 
 def is_expired_draft(status: str, expires_at: datetime, now: datetime | None = None) -> bool:
-    """Pure predicate mirroring sql/99-ttl_cleanup.sql.
-
-    A draft is swept when its status is NOT 'SUBMITTED' and it is past expiry.
-    Submitted drafts are retained regardless of expiry.
-    """
     now = now or datetime.now(timezone.utc)
     return status != "SUBMITTED" and expires_at < now
 
 
-# --------------------------------------------------------------------------- #
-# Full validation
-# --------------------------------------------------------------------------- #
-def validate_all(base_dir: Path | str = _CSV_DIR) -> ValidationReport:
-    """Validate the three CSVs offline and return a ValidationReport.
-
-    Checks: required columns, code format/ranges, FK integrity (categories ->
-    departments), priority/sla sanity, and mock-history parity via D020 fallback.
-    FK/parity misses on history are warnings (resolved to D020), not errors.
-    """
-    base = Path(base_dir)
+def validate_all(base_dir: Path | str | None = None) -> ValidationReport:
+    base = Path(base_dir) if base_dir else default_csv_dir()
     report = ValidationReport()
 
     departments = load_departments(base / "department_directory.csv")
@@ -279,30 +294,42 @@ def validate_all(base_dir: Path | str = _CSV_DIR) -> ValidationReport:
     report.department_count = len(departments)
     report.category_count = len(categories)
     report.history_count = len(history)
+    report.taluka_count = len({h.broad_location_taluka for h in history if h.broad_location_taluka})
 
-    # --- department code format / fallback presence ---
-    for dept_id in departments:
-        if not DEPT_CODE_RE.match(dept_id):
-            report.errors.append(f"department id out of range/format: {dept_id}")
+    for dept in departments.values():
+        if not DEPT_CODE_RE.match(dept.department_id):
+            report.errors.append(f"department id out of range/format: {dept.department_id}")
+        if dept.is_real_contact:
+            report.errors.append(
+                f"{dept.department_id}: is_real_contact must stay False for synthetic fixtures")
     if FALLBACK_DEPARTMENT_CODE not in departments:
         report.errors.append(
             f"fallback department {FALLBACK_DEPARTMENT_CODE} missing from directory")
 
-    # --- category checks: code format, FK, priority, sla ---
     for cat in categories.values():
         if not CATEGORY_CODE_RE.match(cat.category_id):
             report.errors.append(f"category id out of range/format: {cat.category_id}")
+        resolved = resolve_department(cat.responsible_department_id, departments)
         if cat.responsible_department_id not in departments:
-            report.errors.append(
+            report.warnings.append(
                 f"{cat.category_id}: responsible_department_id "
-                f"{cat.responsible_department_id} not in department_directory (FK break)")
+                f"{cat.responsible_department_id!r} unknown -> fallback {resolved}")
         if cat.default_priority not in VALID_PRIORITIES:
             report.errors.append(
                 f"{cat.category_id}: invalid default_priority {cat.default_priority!r}")
         if cat.sla_days <= 0:
             report.errors.append(f"{cat.category_id}: sla_days must be > 0")
 
-    # --- mock history parity: resolve via fallback, warn on misses ---
+    for cat_id in PROTECTED_CATEGORY_IDS:
+        cat = categories.get(cat_id)
+        if cat is None:
+            report.errors.append(f"protected category {cat_id} missing from catalog")
+            continue
+        if not cat.sensitive or not cat.identity_hiding or cat.auto_resolution_allowed:
+            report.errors.append(
+                f"{cat_id}: expected sensitive=True, identity_hiding=True, "
+                f"auto_resolution_allowed=False")
+
     for h in history:
         if h.category_id not in categories:
             report.errors.append(
@@ -315,6 +342,8 @@ def validate_all(base_dir: Path | str = _CSV_DIR) -> ValidationReport:
         if h.priority not in VALID_PRIORITIES:
             report.errors.append(
                 f"{h.grievance_id}: invalid priority {h.priority!r}")
+        if h.sla_days <= 0:
+            report.errors.append(f"{h.grievance_id}: sla_days must be > 0")
 
     return report
 

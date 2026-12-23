@@ -23,7 +23,7 @@ if str(_PKG_DIR) not in sys.path:
 import loader  # noqa: E402
 
 SQL_DIR = _PKG_DIR / "sql"
-CSV_DIR = _PKG_DIR / "csv"
+CSV_DIR = _PKG_DIR / "fixtures"
 
 
 def _sql(name: str) -> str:
@@ -47,8 +47,8 @@ def test_extensions_enabled():
 
 
 @pytest.mark.parametrize("table", [
-    "department_directory", "category_master", "intake_drafts",
-    "grievances", "receipt_tokens", "identity_vault", "audit_logs",
+    "department_directory", "category_master", "talukas", "grievance_history",
+    "intake_drafts", "grievances", "receipt_tokens", "identity_vault", "audit_logs",
 ])
 def test_core_tables_exist(table):
     assert re.search(rf"create table if not exists {table}\b", _all_sql())
@@ -86,7 +86,7 @@ def test_unique_channel_idempotency_key():
 
 def test_partial_active_drafts_index():
     ddl = re.sub(r"\s+", " ", _sql("30-intake_drafts.sql").lower())
-    assert "create index idx_drafts_active on intake_drafts(expires_at)" in ddl
+    assert "create index if not exists idx_drafts_active on intake_drafts(expires_at)" in ddl
     # partial predicate excludes terminal states
     assert "where status not in ('submitted','expired')" in ddl
 
@@ -168,8 +168,8 @@ def test_broken_category_row_detected(tmp_path):
     hist_src = (CSV_DIR / "mock_grievance_history.csv").read_text(encoding="utf-8")
     # Repoint C001 to a non-existent department D099.
     broken = cat_src.replace(
-        "C001,Roads and Footpaths,Pothole repair,D001,",
-        "C001,Roads and Footpaths,Pothole repair,D099,",
+        "C001,Roads and Infrastructure,Potholes / damaged roads,D001,",
+        "C001,Roads and Infrastructure,Potholes / damaged roads,D099,",
     )
     assert broken != cat_src, "fixture replace did not apply"
     (tmp_path / "department_directory.csv").write_text(dept_src, encoding="utf-8")
@@ -177,8 +177,8 @@ def test_broken_category_row_detected(tmp_path):
     (tmp_path / "mock_grievance_history.csv").write_text(hist_src, encoding="utf-8")
 
     report = loader.validate_all(tmp_path)
-    assert not report.ok
-    assert any("D099" in e for e in report.errors)
+    assert report.ok, f"D020 fallback should keep validation passing: {report.errors}"
+    assert any("D099" in w for w in report.warnings)
 
 
 def test_history_unknown_dept_falls_back_as_warning(tmp_path):
@@ -186,8 +186,7 @@ def test_history_unknown_dept_falls_back_as_warning(tmp_path):
     cat_src = (CSV_DIR / "grievance_category_master.csv").read_text(encoding="utf-8")
     hist_src = (CSV_DIR / "mock_grievance_history.csv").read_text(encoding="utf-8")
     # Point a history row's department to an unknown code -> fallback warning, not error.
-    broken_hist = hist_src.replace(
-        "GRV-2024-000101,C001,D001,", "GRV-2024-000101,C001,D404,")
+    broken_hist = hist_src.replace(",D012,Bhokar,", ",D404,Bhokar,", 1)
     assert broken_hist != hist_src
     (tmp_path / "department_directory.csv").write_text(dept_src, encoding="utf-8")
     (tmp_path / "grievance_category_master.csv").write_text(cat_src, encoding="utf-8")

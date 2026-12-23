@@ -1,18 +1,19 @@
 # Module: part1_core
 
-Part 1 AWS core, sized for a low-credit account.
+Low-credit RDS Postgres 16 for Part 1.
 
-## Planned resources
+## Resources
 
-- KMS vault key
-- S3 bucket with lifecycle rules (transcripts, receipts, attachments — **no raw Web/App audio**)
-- SQS `grievance.submitted` + DLQ
-- RDS Postgres 16 with `pgvector`
+- Customer-managed KMS key
+- Secrets Manager secret with the RDS connection JSON
+- Security group scoped to `allowed_cidr`
+- Single-AZ `db.t4g.micro` Postgres 16, encrypted gp3 storage
+- Default VPC subnets; no NAT Gateway; no Multi-AZ
 
-## Constraints
+`publicly_accessible` is on in dev so a laptop can apply DDL and seed without a bastion. Access is still limited to `allowed_cidr`.
 
-- No NAT Gateway
-- RDS in a public-or-minimal network layout until a later, reviewed change
-- Token columns remain hashes; Terraform must not introduce secret material into state outputs
+Enable `pgvector` after the instance is available:
 
-Implementation (`main.tf`, `variables.tf`, `outputs.tf`) lands in a later pass.
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```

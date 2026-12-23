@@ -1,31 +1,31 @@
-category_id,category,subcategory,responsible_department_id,responsible_department,default_assignee,sla_days,sensitive,identity_hiding,default_priority,auto_resolution_allowed,policy_note
-C001,Roads and Footpaths,Pothole repair,D001,Public Works Department,PWD Grievance Desk,7,false,false,MEDIUM,true,Standard civil repair
-C002,Roads and Footpaths,Streetlight outage,D003,Electricity Distribution Company,Power Grievance Desk,3,false,false,MEDIUM,true,Restore lighting promptly
-C003,Water Supply,No water supply,D002,Water Supply and Sewerage Board,Water Grievance Desk,2,false,false,HIGH,true,Essential service disruption
-C004,Water Supply,Contaminated water,D002,Water Supply and Sewerage Board,Water Grievance Desk,1,false,false,CRITICAL,false,Public health risk needs review
-C005,Water Supply,Pipeline leakage,D002,Water Supply and Sewerage Board,Water Grievance Desk,3,false,false,MEDIUM,true,Prevent water loss
-C006,Sanitation,Garbage not collected,D004,Municipal Sanitation Department,Sanitation Grievance Desk,2,false,false,MEDIUM,true,Routine collection lapse
-C007,Sanitation,Open drain overflow,D004,Municipal Sanitation Department,Sanitation Grievance Desk,2,false,false,HIGH,true,Health and mosquito risk
-C008,Sanitation,Public toilet maintenance,D004,Municipal Sanitation Department,Sanitation Grievance Desk,5,false,false,LOW,true,Upkeep request
-C009,Electricity,Power outage,D003,Electricity Distribution Company,Power Grievance Desk,1,false,false,HIGH,true,Restore supply quickly
-C010,Electricity,Billing dispute,D003,Electricity Distribution Company,Power Grievance Desk,10,false,false,LOW,true,Verify meter reading
-C011,Health,Hospital negligence,D005,Health and Hospitals Department,Health Grievance Desk,5,true,false,HIGH,false,Sensitive medical complaint
-C012,Health,Medicine shortage,D005,Health and Hospitals Department,Health Grievance Desk,3,false,false,HIGH,true,Stock replenishment
-C013,Education,School infrastructure,D006,Education Department,Education Grievance Desk,15,false,false,LOW,true,Facility improvement
-C014,Education,Teacher absenteeism,D006,Education Department,Education Grievance Desk,7,false,false,MEDIUM,true,Staffing accountability
-C015,Public Safety,Street crime,D007,Police and Law Order,Police Grievance Desk,2,true,false,CRITICAL,false,Safety sensitive case
-C016,Public Safety,Traffic violation hotspot,D009,Transport and RTO,Transport Grievance Desk,7,false,false,MEDIUM,true,Traffic enforcement review
-C017,Women Safety,Domestic violence,D008,Women and Child Welfare,Women Safety Cell,1,true,true,CRITICAL,false,Identity must be hidden force masked relay
-C018,Women Safety,Workplace harassment,D008,Women and Child Welfare,Women Safety Cell,2,true,true,HIGH,false,Identity must be hidden force masked relay
-C019,Corruption,Bribery whistleblowing,D012,Vigilance and Anti Corruption,Vigilance Grievance Desk,5,true,true,HIGH,false,Whistleblower identity protected
-C020,Corruption,Misuse of public funds,D012,Vigilance and Anti Corruption,Vigilance Grievance Desk,10,true,false,HIGH,false,Sensitive financial probe
-C021,Revenue,Land record error,D010,Revenue and Land Records,Revenue Grievance Desk,15,false,false,LOW,true,Record correction
-C022,Revenue,Property tax dispute,D010,Revenue and Land Records,Revenue Grievance Desk,20,false,false,LOW,true,Assessment review
-C023,Agriculture,Crop damage compensation,D011,Agriculture Department,Agriculture Grievance Desk,30,false,false,MEDIUM,false,Field verification required
-C024,Agriculture,Irrigation canal issue,D011,Agriculture Department,Agriculture Grievance Desk,10,false,false,MEDIUM,true,Canal maintenance
-C025,Public Distribution,Ration card issue,D015,Food and Civil Supplies,PDS Grievance Desk,7,false,false,MEDIUM,true,Card correction or issuance
-C026,Public Distribution,Food grain quality,D015,Food and Civil Supplies,PDS Grievance Desk,5,false,false,HIGH,true,Quality complaint
-C027,Transport,Public bus service,D009,Transport and RTO,Transport Grievance Desk,7,false,false,LOW,true,Route and frequency
-C028,Environment,Illegal tree felling,D016,Forest and Environment,Forest Grievance Desk,3,false,false,HIGH,false,Environmental violation review
-C029,Housing,Slum rehabilitation,D018,Housing Department,Housing Grievance Desk,30,false,false,LOW,true,Scheme eligibility
-C030,General,Uncategorized grievance,D020,General Administration Unrouted,General Grievance Desk,10,false,false,MEDIUM,true,Fallback category routed to D020
+﻿category_id,category,subcategory,responsible_department_id,responsible_department,default_assignee,sla_days,sensitive,identity_hiding,default_priority,auto_resolution_allowed,policy_note
+C001,Roads and Infrastructure,Potholes / damaged roads,D001,Public Works Department,Public Works Department - Duty Officer (Demo),5,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C002,Roads and Infrastructure,Footpath / sidewalk damage,D001,Public Works Department,Public Works Department - Duty Officer (Demo),7,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C003,Water Supply,Pipeline leakage,D002,Water Supply Department,Water Supply Department - Duty Officer (Demo),3,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C004,Water Supply,Irregular water supply,D002,Water Supply Department,Water Supply Department - Duty Officer (Demo),5,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C005,Water Supply,Water quality concern,D002,Water Supply Department,Water Supply Department - Duty Officer (Demo),2,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C006,Sanitation and Waste,Missed waste collection,D003,Sanitation Department,Sanitation Department - Duty Officer (Demo),2,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C007,Sanitation and Waste,Open dumping / litter,D003,Sanitation Department,Sanitation Department - Duty Officer (Demo),4,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C008,Drainage and Flooding,Blocked drainage,D003,Sanitation Department,Sanitation Department - Duty Officer (Demo),2,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C009,Street Lighting and Electricity,Streetlight not working,D005,Electricity Distribution Department,Electricity Distribution Department - Duty Officer (Demo),5,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C010,Street Lighting and Electricity,Exposed wire / electrical hazard,D005,Electricity Distribution Department,Electricity Distribution Department - Duty Officer (Demo),1,True,True,CRITICAL,False,Mandatory human review; never auto-close.
+C011,Public Health Services,Public health centre facility issue,D004,Public Health Department,Public Health Department - Duty Officer (Demo),5,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C012,Public Health Services,Unsafe public sanitation condition,D004,Public Health Department,Public Health Department - Duty Officer (Demo),2,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C013,Revenue and Land Records,Delayed certificate / record service,D006,Revenue Department,Revenue Department - Duty Officer (Demo),10,False,False,LOW,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C014,Revenue and Land Records,Land record correction request,D006,Revenue Department,Revenue Department - Duty Officer (Demo),15,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C015,Rural Civic Services,Gram panchayat service issue,D007,Rural Development Department,Rural Development Department - Duty Officer (Demo),7,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C016,Municipal Civic Services,Public park / public space maintenance,D008,Municipal Administration,Municipal Administration - Duty Officer (Demo),7,False,False,LOW,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C017,Women and Child Welfare,Women safety / harassment concern,D017,District Women Support Cell,District Women Support Cell - Duty Officer (Demo),1,True,True,CRITICAL,False,Mandatory human review; never auto-close.
+C018,Women and Child Welfare,Child safety / protection concern,D018,District Child Protection Unit,District Child Protection Unit - Duty Officer (Demo),1,True,True,CRITICAL,False,Mandatory human review; never auto-close.
+C019,Social Welfare,Welfare scheme application delay,D010,Social Justice Department,Social Justice Department - Duty Officer (Demo),10,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C020,Education,Government school infrastructure issue,D011,Education Department,Education Department - Duty Officer (Demo),7,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C021,Transport,Bus stop / public transport facility issue,D012,Transport Department,Transport Department - Duty Officer (Demo),5,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C022,Agriculture,Agricultural extension service request,D013,Agriculture Department,Agriculture Department - Duty Officer (Demo),7,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C023,Agriculture,Irrigation support / canal maintenance,D013,Agriculture Department,Agriculture Department - Duty Officer (Demo),5,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C024,Animal Husbandry,Veterinary service access issue,D014,Animal Husbandry Department,Animal Husbandry Department - Duty Officer (Demo),3,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C025,Food and Civil Supplies,Ration shop service grievance,D015,Food and Civil Supplies Department,Food and Civil Supplies Department - Duty Officer (Demo),7,False,False,MEDIUM,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C026,Public Safety,Threat / immediate public safety concern,D016,Police / Public Safety Liaison,Police / Public Safety Liaison - Duty Officer (Demo),1,True,True,CRITICAL,False,Mandatory human review; never auto-close.
+C027,Disaster Management,Localised flooding / storm damage,D019,Disaster Management Cell,Disaster Management Cell - Duty Officer (Demo),1,False,False,CRITICAL,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C028,District Coordination,Complaint routed to wrong department,D020,District Grievance Coordination Cell,District Grievance Coordination Cell - Duty Officer (Demo),3,False,False,LOW,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C029,District Coordination,Repeated unresolved civic issue,D020,District Grievance Coordination Cell,District Grievance Coordination Cell - Duty Officer (Demo),5,False,False,HIGH,True,AI may recommend routing; closure must follow configured policy and human/customer confirmation.
+C030,Public Health Services,Confidential medical-service access concern,D004,Public Health Department,Public Health Department - Duty Officer (Demo),3,True,True,HIGH,False,Mandatory human review; never auto-close.

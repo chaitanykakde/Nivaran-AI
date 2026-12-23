@@ -70,3 +70,8 @@ postgres-data/
 vishal-docs/
 .local/
 .claude/
+
+# Keep synthetic seed fixtures available to every teammate/PC.
+!packages/seed-data/fixtures/
+!packages/seed-data/fixtures/*.csv
+!packages/seed-data/csv/*.csv

@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS intake_drafts (
 );
 
 -- Partial index to sweep/serve only live drafts cheaply (skips terminal rows).
-CREATE INDEX idx_drafts_active ON intake_drafts(expires_at)
+CREATE INDEX IF NOT EXISTS idx_drafts_active ON intake_drafts(expires_at)
     WHERE status NOT IN ('SUBMITTED','EXPIRED');
 
 -- Fast stream_token auth lookups.
-CREATE INDEX idx_drafts_stream_hash ON intake_drafts(stream_token_hash);
+CREATE INDEX IF NOT EXISTS idx_drafts_stream_hash ON intake_drafts(stream_token_hash);

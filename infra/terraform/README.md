@@ -7,7 +7,7 @@ infra/terraform/
 ├── bootstrap/          # S3 media bucket + SQS/DLQ starter; no NAT Gateway
 ├── envs/dev/           # main.tf, variables.tf, outputs.tf, terraform.tfvars.example
 └── modules/
-    ├── part1_core/     # KMS, S3 lifecycle, SQS+DLQ, RDS Postgres 16 + pgvector
+    ├── part1_core/     # KMS, Secrets Manager, RDS Postgres 16 + pgvector
     └── compute_ec2/    # Optional single EC2/Docker host
 ```
 
