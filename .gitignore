@@ -80,3 +80,6 @@ vishal-docs/
 .terraform.tfstate.lock.info
 .env.local
 .secrets/
+
+# Terraform var files (may hold IPs/keys)
+terraform.tfvars

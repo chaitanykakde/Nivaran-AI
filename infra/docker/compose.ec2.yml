@@ -1,0 +1,36 @@
+# Production compose for the EC2 Docker host.
+# api builds the shared image; worker reuses it with a different command.
+# Secrets/config come from /opt/nivaran/.env (never committed). Raw audio is
+# never stored; LANGFUSE_ENABLED stays env-gated.
+
+name: nivaran-ec2
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: nivaran-backend:latest
+    container_name: nivaran-api
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    image: nivaran-backend:latest
+    container_name: nivaran-worker
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+    command: ["python", "services/workers/worker.py"]
+    depends_on:
+      api:
+        condition: service_started

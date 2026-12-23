@@ -1,0 +1,81 @@
+name: deploy-backend
+
+# Deploys the Dockerized backend (API + worker) to the EC2 host on push to
+# `backend`. The test gate must pass before any deploy.
+#
+# Required GitHub Secrets:
+#   EC2_HOST         - EC2 public IP / DNS
+#   EC2_USER         - ssh user (ec2-user for Amazon Linux 2023)
+#   EC2_SSH_KEY      - private SSH key matching the instance key pair
+#   NIVARAN_ENV_B64  - base64 of the runtime .env (GEMINI_API_KEY, DATABASE_URL,
+#                      NIVARAN_SQS_URL, NIVARAN_USE_AGENT=1, NIVARAN_DB_PERSIST=1,
+#                      OFFICER_API_TOKEN, AWS_REGION, ...)
+#   AWS_ROLE_ARN     - (optional) IAM role for OIDC (future ECR / secret pulls)
+
+on:
+  push:
+    branches: [backend]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          pip install -e packages/contracts fastapi uvicorn httpx pytest "psycopg[binary]" langgraph boto3
+      - name: Offline tests (must pass before deploy)
+        run: |
+          . .venv/bin/activate
+          python -m pytest -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/backend'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC, optional)
+        if: ${{ secrets.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Sync repo to EC2
+        run: |
+          rsync -az --delete \
+            --exclude '.git' --exclude '.venv' --exclude '.local' --exclude 'vishal-docs' \
+            --exclude '*.tfstate*' --exclude '.terraform' --exclude '.env' \
+            -e "ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no" \
+            ./ "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:/opt/nivaran/"
+
+      - name: Write runtime env + deploy
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "printf '%s' '${{ secrets.NIVARAN_ENV_B64 }}' | base64 -d > /opt/nivaran/.env && chmod +x /opt/nivaran/infra/docker/deploy.sh && /opt/nivaran/infra/docker/deploy.sh"
+
+      - name: Smoke check (health + worker up)
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "curl -fsS http://127.0.0.1:8000/health && echo && docker compose -f /opt/nivaran/infra/docker/compose.ec2.yml ps"
