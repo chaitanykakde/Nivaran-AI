@@ -1,0 +1,15 @@
+# Docs
+
+Operating notes and design records for Nivaran AI Part 1.
+
+| Document | Contents |
+| --- | --- |
+| [architecture/part1-overview.md](architecture/part1-overview.md) | System shape, channels, and data flow |
+| [local-development.md](local-development.md) | Local Compose setup and helper scripts |
+| [aws-bootstrap.md](aws-bootstrap.md) | Low-credit AWS bootstrap runbook |
+| [security-and-privacy.md](security-and-privacy.md) | Audio, token, PII, and secret rules |
+| [api/README.md](api/README.md) | Planned HTTP surface |
+| [adr/0001-part1-web-app-first.md](adr/0001-part1-web-app-first.md) | Web/App-first decision |
+| [adr/0002-low-credit-aws-bootstrap.md](adr/0002-low-credit-aws-bootstrap.md) | Bootstrap footprint decision |
+
+Keep architecture PDFs in `architecture/` when they exist. New decisions go in `adr/` with the next unused number.

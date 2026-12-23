@@ -1,0 +1,32 @@
+name: CI Backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/**"
+      - "packages/**"
+      - "scripts/**"
+      - ".github/workflows/ci-backend.yml"
+  pull_request:
+    paths:
+      - "services/**"
+      - "packages/**"
+      - "scripts/**"
+      - ".github/workflows/ci-backend.yml"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Placeholder
+        run: |
+          echo "Backend CI stub for services/api, intake-agent, workers, and packages."
+          echo "WhatsApp adapter is parked and must not block Part 1 builds."
+          test -d services/api
+          test -d services/intake-agent
+          test -d services/workers
+          test -d packages/contracts
+          test -d packages/seed-data
+          python3 -m py_compile services/api/main.py services/workers/worker.py

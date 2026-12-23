@@ -1,0 +1,26 @@
+name: CI Clients
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "packages/contracts/**"
+      - ".github/workflows/ci-clients.yml"
+  pull_request:
+    paths:
+      - "apps/**"
+      - "packages/contracts/**"
+      - ".github/workflows/ci-clients.yml"
+
+jobs:
+  clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Placeholder
+        run: |
+          echo "Client CI stub for apps/web (Next.js PWA) and apps/mobile (Flutter)."
+          echo "Clients must not upload raw Web/App audio."
+          test -d apps/web
+          test -d apps/mobile
