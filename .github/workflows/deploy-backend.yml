@@ -1,16 +1,12 @@
 name: deploy-backend
 
-# Deploys the Dockerized backend (API + worker) to the EC2 host on push to
-# `backend`. The test gate must pass before any deploy.
+# CI/CD for the Dockerized backend (API + worker) on the EC2 host.
+# Deploy happens over AWS SSM (keyless, via GitHub OIDC) — NO SSH, no open ports,
+# no SSH key or app secrets stored in GitHub.
 #
-# Required GitHub Variables:
-#   EC2_HOST         - EC2 public IP / DNS
-#   EC2_USER         - ssh user (ec2-user for Amazon Linux 2023)
-#   EC2_SSH_KEY      - private SSH key matching the instance key pair
-#   NIVARAN_ENV_B64  - base64 of the runtime .env (GEMINI_API_KEY, DATABASE_URL,
-#                      NIVARAN_SQS_URL, NIVARAN_USE_AGENT=1, NIVARAN_DB_PERSIST=1,
-#                      OFFICER_API_TOKEN, AWS_REGION, ...)
-#   AWS_ROLE_ARN     - (optional) IAM role for OIDC (future ECR / secret pulls)
+# Required GitHub Variable (non-secret):
+#   AWS_ROLE_ARN  - IAM role for OIDC, e.g. arn:aws:iam::<acct>:role/nivaran-github-deploy
+# The instance keeps its runtime config in /opt/nivaran/.env (not in GitHub).
 
 on:
   push:
@@ -20,6 +16,10 @@ on:
 permissions:
   id-token: write
   contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  EC2_INSTANCE_ID: i-055611921a41c2d79
 
 jobs:
   test:
@@ -44,51 +44,36 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/backend'
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Configure AWS credentials (OIDC, optional)
-        if: vars.AWS_ROLE_ARN != ''
+      - name: Configure AWS credentials (OIDC, keyless)
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ap-south-1
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Set up SSH
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      - name: Deploy via SSM (pull public source + build + up)
         run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-
-      - name: Sync repo to EC2
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-        run: |
-          rsync -az --delete \
-            --exclude '.git' --exclude '.venv' --exclude '.local' --exclude 'vishal-docs' \
-            --exclude '*.tfstate*' --exclude '.terraform' --exclude '.env' \
-            -e "ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no" \
-            ./ "${EC2_USER}@${EC2_HOST}:/opt/nivaran/"
-
-      - name: Write runtime env + deploy
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-          NIVARAN_ENV_B64: ${{ secrets.NIVARAN_ENV_B64 }}
-        run: |
-          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
-            "${EC2_USER}@${EC2_HOST}" \
-            "printf '%s' '${NIVARAN_ENV_B64}' | base64 -d > /opt/nivaran/.env && chmod +x /opt/nivaran/infra/docker/deploy.sh && /opt/nivaran/infra/docker/deploy.sh"
-
-      - name: Smoke check (health + worker up)
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-        run: |
-          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
-            "${EC2_USER}@${EC2_HOST}" \
-            "curl -fsS http://127.0.0.1:8000/health && echo && docker compose -f /opt/nivaran/infra/docker/compose.ec2.yml ps"
+          set -euo pipefail
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy-backend ${GITHUB_SHA::7}" \
+            --parameters commands='[
+              "set -e",
+              "curl -fsSL https://github.com/chaitanykakde/Nivaran-AI/archive/refs/heads/backend.tar.gz -o /tmp/nivaran-src.tgz",
+              "tar xzf /tmp/nivaran-src.tgz --strip-components=1 -C /opt/nivaran",
+              "chown -R ec2-user:ec2-user /opt/nivaran",
+              "sudo -iu ec2-user bash -lc \"cd /opt/nivaran && bash infra/docker/deploy.sh\""
+            ]' \
+            --query "Command.CommandId" --output text)
+          echo "SSM command: $CMD_ID"
+          aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" || true
+          echo "----- SSM stdout -----"
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
+            --query "StandardOutputContent" --output text | tail -40
+          echo "----- SSM stderr -----"
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
+            --query "StandardErrorContent" --output text | tail -20
+          STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
+            --query "Status" --output text)
+          echo "SSM status: $STATUS"
+          test "$STATUS" = "Success"
