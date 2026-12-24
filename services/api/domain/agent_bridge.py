@@ -33,17 +33,14 @@ def build_agent_classifier():
     llm = build_llm_client()
     catalog.reload()  # fail fast if the catalog DB is unreachable
 
-    def classify_text(text: str) -> CategoryPolicy:
+    def classify_text(text: str) -> CategoryPolicy | None:
         projection = catalog.projection()
         ext = llm.extract(text, projection)
         category = catalog.get_category(ext.category_id)
         if category is None:
-            return CategoryPolicy(
-                category_id="C030",
-                category_label="General / Unclassified",
-                department_id="D020",
-                default_priority=ext.urgency,
-            )
+            # LLM could not map to a real category -> signal "no confident category"
+            # so the draft service asks for a proper description (no mislabeled file).
+            return None
         return CategoryPolicy(
             category_id=category.category_id,
             category_label=f"{category.category} / {category.subcategory}",

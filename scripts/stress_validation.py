@@ -12,6 +12,7 @@ Usage: python3 scripts/stress_validation.py [BASE_URL]
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -23,14 +24,21 @@ def start(text, lang=None):
     body = {"channel": "WEB", "message_id": str(uuid.uuid4()), "text": text}
     if lang:
         body["language_code"] = lang
-    req = urllib.request.Request(BASE + "/api/intake/session/start",
-                                 data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        return {"_http": e.code, **(json.load(e) if e.headers.get("content-type", "").startswith("application/json") else {})}
+    # Retry on 429 (per-IP rate limit) so the battery isn't starved — the limit
+    # is a separate protection, not what this test is checking.
+    for attempt in range(6):
+        req = urllib.request.Request(BASE + "/api/intake/session/start",
+                                     data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 5:
+                time.sleep(float(e.headers.get("Retry-After") or 2) + 1)
+                continue
+            return {"_http": e.code}
+    return {"_http": 429}
 
 
 FALSE = ["", " ", "hi", "hey", "hello", "ok", "okay", "thanks", "yo", "test", "asdf", "hmm",

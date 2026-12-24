@@ -127,6 +127,12 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
      _p("C029", "District Coordination / Repeated unresolved civic issue", "D020", C.HIGH)),
 ]
 
+#: Generic "District Coordination" buckets an LLM falls back to when it cannot
+#: confidently categorize (e.g. gibberish / vague text). At INTAKE we treat these
+#: as low-confidence and ask the citizen to describe the issue instead of filing
+#: it — the main guard that also covers the LLM path (not just keyword matching).
+LOW_CONFIDENCE_CATEGORIES: frozenset[str] = frozenset({"C028", "C029"})
+
 #: Nanded district talukas — the CLOSED location set (matches reference + seed data).
 KNOWN_TALUKAS: tuple[str, ...] = (
     "Ardhapur", "Bhokar", "Biloli", "Degloor", "Dharmabad", "Hadgaon",
@@ -174,4 +180,4 @@ def match_taluka(text: str | None, talukas) -> str | None:
 
 
 __all__ = ["CategoryPolicy", "ClassifyResult", "classify", "extract_taluka",
-           "match_taluka", "KNOWN_TALUKAS"]
+           "match_taluka", "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]

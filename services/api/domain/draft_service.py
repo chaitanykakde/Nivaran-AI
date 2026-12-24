@@ -36,7 +36,7 @@ from nivaran_contracts.validation import validate_complaint_text
 
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
-from .classify import classify, extract_taluka
+from .classify import LOW_CONFIDENCE_CATEGORIES, classify, extract_taluka
 from .publisher import Publisher
 from .records import AuditRecord, DraftRecord, GrievanceRecord
 from .repository import Repository
@@ -158,8 +158,9 @@ class DraftService:
 
         # Intake-agent (LLM) classifier when configured, else deterministic keywords.
         policy = self._classifier(draft.scrubbed_text) if self._classifier else classify(draft.scrubbed_text)
-        if policy is None:
-            # No civic category could be determined: never file a mislabeled grievance.
+        if policy is None or policy.category_id in LOW_CONFIDENCE_CATEGORIES:
+            # No civic category, or only the generic coordination bucket (what the
+            # LLM falls back to for junk/vague text): never file a mislabeled grievance.
             # Leave category unset so _recompute_slots asks for a proper description.
             draft.category_id = None
             return scrubbed

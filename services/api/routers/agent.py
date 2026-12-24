@@ -20,7 +20,7 @@ from nivaran_contracts.i18n import tr
 from nivaran_contracts.validation import validate_complaint_text
 
 from deps import get_intake_service
-from domain.classify import classify, extract_taluka
+from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify, extract_taluka
 from guards.cache import TTLCache
 from security import scrub
 
@@ -77,6 +77,15 @@ def analyze(req: AnalyzeRequest):
     if svc is not None:
         state = svc.start_intake(f"analyze-{uuid.uuid4()}", req.channel, scrubbed)
         slots = state.get("extracted_slots", {})
+        _cat_id = slots.get("category_id")
+        if not _cat_id or _cat_id in LOW_CONFIDENCE_CATEGORIES:
+            # Agent could only reach the generic coordination bucket -> ask for a
+            # clearer description instead of returning a low-confidence classification.
+            return JSONResponse(status_code=200, content={
+                "mode": "needs_more_info",
+                "questions": [tr("describe", req.language)],
+                "scrubbed_text": scrubbed,
+            })
         locks = state.get("policy_locks", {})
         cat = svc.catalog.get_category(slots.get("category_id")) if slots.get("category_id") else None
         resp = AnalyzeResponse(
