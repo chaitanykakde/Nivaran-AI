@@ -34,3 +34,22 @@ services:
     depends_on:
       api:
         condition: service_started
+
+  # Text-only WhatsApp bot webhook (separate service; reuses the shared image).
+  # Reaches the ticket API in-cluster at http://api:8000. Meta credentials come
+  # from /opt/nivaran/.env (WHATSAPP_VERIFY_TOKEN / WHATSAPP_TOKEN /
+  # WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_APP_SECRET). Public HTTPS is fronted by CloudFront.
+  whatsapp-bot:
+    image: nivaran-backend:latest
+    container_name: nivaran-whatsapp-bot
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+    environment:
+      NIVARAN_API_BASE: http://api:8000
+    command: ["uvicorn", "app:app", "--app-dir", "services/whatsapp-bot", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    depends_on:
+      api:
+        condition: service_started
