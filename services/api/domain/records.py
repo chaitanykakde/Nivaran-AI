@@ -25,6 +25,7 @@ class DraftRecord:
     status: DraftStatus = DraftStatus.DRAFT
     stream_token_hash: str | None = None
     loop_round: int = 0
+    language_code: str = "en"
     category_id: str | None = None
     category_label: str | None = None
     responsible_department_id: str | None = None

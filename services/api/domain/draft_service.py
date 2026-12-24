@@ -31,7 +31,8 @@ from nivaran_contracts import (
     generate_token,
     hash_token,
 )
-from nivaran_contracts.validation import NEEDS_DESCRIPTION_PROMPT, validate_complaint_text
+from nivaran_contracts.i18n import normalize_lang, tr
+from nivaran_contracts.validation import validate_complaint_text
 
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
@@ -115,9 +116,10 @@ class DraftService:
         """Set missing_fields + grouped questions, and advance status."""
         # No usable description yet (input was junk/insufficient): ask for one in-chat
         # and block confirm. No LLM was called for this draft.
+        lang = draft.language_code
         if not draft.category_id:
             draft.missing_fields = ["description"]
-            draft.pending_questions = [NEEDS_DESCRIPTION_PROMPT]
+            draft.pending_questions = [tr("describe", lang)]
             draft.status = DraftStatus.NEEDS_INFO
             return
         missing = [s for s in _REQUIRED_SLOTS if not getattr(draft, s)]
@@ -125,10 +127,10 @@ class DraftService:
 
         questions: list[str] = []
         if "broad_location_taluka" in missing:
-            questions.append("Which area, taluka, or nearby landmark is this about?")
+            questions.append(tr("taluka", lang))
         # A second grouped question keeps turns to 2-3 questions, never 1-by-1.
         if draft.status in (DraftStatus.DRAFT, DraftStatus.NEEDS_INFO) and questions:
-            questions.append("Roughly when did this start, and how urgent is it?")
+            questions.append(tr("when", lang))
         draft.pending_questions = questions
 
         cap_reached = draft.loop_round >= self._settings.max_clarification_rounds
@@ -220,6 +222,7 @@ class DraftService:
             created_at=now,
             updated_at=now,
             expires_at=now + timedelta(hours=self._settings.draft_ttl_hours),
+            language_code=normalize_lang(req.language_code),
         )
 
         self._apply_text(draft, req.text)

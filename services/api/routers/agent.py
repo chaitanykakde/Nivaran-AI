@@ -16,7 +16,8 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from nivaran_contracts.validation import NEEDS_DESCRIPTION_PROMPT, validate_complaint_text
+from nivaran_contracts.i18n import tr
+from nivaran_contracts.validation import validate_complaint_text
 
 from deps import get_intake_service
 from domain.classify import classify, extract_taluka
@@ -32,6 +33,7 @@ _analyze_cache = TTLCache(ttl=300)
 class AnalyzeRequest(BaseModel):
     text: str = Field(..., description="Raw complaint text; PII is scrubbed server-side.")
     channel: str = "WEB"
+    language: str | None = Field(default=None, description="Citizen language (en|hi|mr) for clarifications.")
 
 
 class AnalyzeResponse(BaseModel):
@@ -59,7 +61,7 @@ def analyze(req: AnalyzeRequest):
     if not ok:
         return JSONResponse(status_code=200, content={
             "mode": "needs_more_info",
-            "questions": [NEEDS_DESCRIPTION_PROMPT],
+            "questions": [tr("describe", req.language)],
             "scrubbed_text": "",
         })
 

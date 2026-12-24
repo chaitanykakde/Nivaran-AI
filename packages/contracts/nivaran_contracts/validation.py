@@ -17,6 +17,9 @@ _TRIVIAL = frozenset({
     "ok", "okay", "kk", "na", "none", "nil", "null", "test", "testing", "tst",
     "asdf", "qwerty", "hmm", "hm", "thanks", "thank", "thankyou", "ping", "yes",
     "namaste", "namaskar", "good", "morning", "sir", "madam", "pls", "plz", "hey there",
+    # Hindi / Marathi greetings & fillers (Devanagari) — junk if the text is only these.
+    "नमस्कार", "नमस्ते", "हाय", "हॅलो", "हॅल्लो", "हॅलो", "हेलो", "धन्यवाद",
+    "ठीक", "ठीके", "हो", "नाही", "होय", "ओके", "सर", "मॅडम", "कृपया",
 })
 
 #: Letter-words (len>=2) in any script (keeps mr/hi/en support via the UNICODE flag).
@@ -30,6 +33,10 @@ def validate_complaint_text(text: str | None) -> tuple[bool, str | None]:
     t = (text or "").strip()
     if not t:
         return False, "empty"
+    # Whole-string greeting match (robust for scripts like Devanagari where combining
+    # marks break word tokenisation, e.g. "नमस्कार").
+    if t.lower() in _TRIVIAL:
+        return False, "greeting_or_trivial"
     if len(t) < MIN_CHARS:
         return False, "too_short"
     words = _WORD_RE.findall(t)
