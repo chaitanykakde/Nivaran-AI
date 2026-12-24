@@ -10,6 +10,19 @@ http://43.205.217.182:8000
 > Put this in an env var (`NEXT_PUBLIC_API_BASE_URL` / Flutter `--dart-define=API_BASE_URL=`).
 > The dev instance's IP can change on restarts; don't hard-code it. Health check: `GET /health` → `{"status":"ok","service":"api","part":1}`.
 
+## Client environment (dev) — this is ALL a client needs
+```bash
+# web (apps/web)
+NEXT_PUBLIC_API_BASE_URL=http://43.205.217.182:8000
+NEXT_PUBLIC_DEEPGRAM_API_KEY=<your own Deepgram key>   # client-side STT
+# mobile (apps/mobile, via --dart-define)
+API_BASE_URL=http://43.205.217.182:8000
+DEEPGRAM_API_KEY=<your own Deepgram key>
+# ONLY if you build the officer/admin screen (not the citizen app)
+OFFICER_API_TOKEN=<officer token — request from the backend/ops team, never commit it>
+```
+**Never put backend secrets in a client app** (`GEMINI_API_KEY`, `DATABASE_URL`/RDS password, AWS keys, `NIVARAN_*`, `LANGFUSE_*`) — they are server-side only and would be exposed to users.
+
 ## Conventions
 - **Content-Type:** `application/json` for all request bodies; all responses are JSON.
 - **Errors:** `{"detail": "<message>"}` with a 4xx/5xx status. Validation errors → `422` with `{"detail":[...]}`.
@@ -138,8 +151,11 @@ Citizen confirms resolution or disputes. **Guests must send the `receipt_token`*
 6. **PII:** the server scrubs phone/email/IDs to `[PHONE]`/`[ID_REF]`/`[ADDR_REF]` — the `scrubbed_summary` you render is already clean.
 7. **Enums (don't invent values):** `Channel` WEB|APP|WHATSAPP · `Urgency` LOW|MEDIUM|HIGH|CRITICAL · `PrivacyMode` ANONYMOUS|MASKED_RELAY|IDENTIFIED · category `C001..C030` · department `D001..D020` (D020 = fallback) · `#GRV` = `GRV-YYYY-NNNNNN`.
 
-## ⚠️ Backend note for the integrator
-**CORS is not enabled yet.** A browser app on a different origin will be blocked by the browser until the API adds `CORSMiddleware` (allow your web origin). Mobile (Flutter) is unaffected. Ask the backend team to enable CORS for your web origin before wiring `apps/web` — or I can add it.
+## ✅ Access & CORS (ready to use)
+- The API is **public** — reachable from any network, so your dev machine/app can hit it directly.
+- **CORS is enabled** (wildcard origin in dev; set `CORS_ALLOW_ORIGINS` to your web origin(s) for prod). Browser apps and mobile both work.
+- **Plain HTTP for now (no TLS).** A production web app served over **HTTPS** cannot call an `http://` API (browser "mixed content" block) — use a domain + HTTPS for prod. Mobile and local (`http://localhost`) dev are unaffected.
+- The dev instance **IP can change** on restart — always read the base URL from an env var.
 
 ## Quick snippets
 **fetch (web):**
