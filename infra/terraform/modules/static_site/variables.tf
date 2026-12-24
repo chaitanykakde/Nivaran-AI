@@ -47,3 +47,15 @@ variable "api_origin_port" {
   default     = 8000
   description = "HTTP port the API origin listens on."
 }
+
+variable "webhook_origin_domain" {
+  type        = string
+  default     = null
+  description = "Optional WhatsApp bot origin DNS name for /webhook* passthrough. Null = no webhook route."
+}
+
+variable "webhook_origin_port" {
+  type        = number
+  default     = 8001
+  description = "HTTP port the WhatsApp bot listens on."
+}

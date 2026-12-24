@@ -56,7 +56,8 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 locals {
-  has_api = var.api_origin_domain != null
+  has_api     = var.api_origin_domain != null
+  has_webhook = var.webhook_origin_domain != null
 }
 
 resource "aws_cloudfront_distribution" "site" {
@@ -95,6 +96,36 @@ resource "aws_cloudfront_distribution" "site" {
       path_pattern             = "/api/*"
       target_origin_id         = "api"
       viewer_protocol_policy    = "redirect-to-https"
+      allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+      cached_methods           = ["GET", "HEAD"]
+      cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
+      origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer.id
+      compress                 = true
+    }
+  }
+
+  # Optional WhatsApp bot origin: route /webhook* to the bot over HTTP, so Meta's
+  # required HTTPS callback terminates at CloudFront.
+  dynamic "origin" {
+    for_each = local.has_webhook ? [1] : []
+    content {
+      domain_name = var.webhook_origin_domain
+      origin_id   = "webhook"
+      custom_origin_config {
+        http_port              = var.webhook_origin_port
+        https_port             = 443
+        origin_protocol_policy = "http-only"
+        origin_ssl_protocols   = ["TLSv1.2"]
+      }
+    }
+  }
+
+  dynamic "ordered_cache_behavior" {
+    for_each = local.has_webhook ? [1] : []
+    content {
+      path_pattern             = "/webhook*"
+      target_origin_id         = "webhook"
+      viewer_protocol_policy   = "redirect-to-https"
       allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
       cached_methods           = ["GET", "HEAD"]
       cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id

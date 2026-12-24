@@ -48,6 +48,9 @@ module "web" {
   # can reach the (HTTP) API same-origin. Build the web app with VITE_API_BASE="".
   api_origin_domain = var.api_origin_domain
   api_origin_port   = var.api_origin_port
+  # /webhook* on the citizen distribution -> WhatsApp bot (port 8001) over HTTP.
+  webhook_origin_domain = var.api_origin_domain
+  webhook_origin_port   = 8001
 }
 
 module "admin" {
