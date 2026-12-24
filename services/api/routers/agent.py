@@ -16,7 +16,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from nivaran_contracts.validation import INVALID_INPUT_MESSAGE, validate_complaint_text
+from nivaran_contracts.validation import NEEDS_DESCRIPTION_PROMPT, validate_complaint_text
 
 from deps import get_intake_service
 from domain.classify import classify, extract_taluka
@@ -54,10 +54,14 @@ class AnalyzeResponse(BaseModel):
 
 @router.post("/analyze", response_model=AnalyzeResponse)
 def analyze(req: AnalyzeRequest):
-    # Pre-LLM guard: reject trivial/insufficient input before any LLM call.
+    # Completeness gate: junk/insufficient input -> ask for a description (no LLM call).
     ok, _reason = validate_complaint_text(req.text)
     if not ok:
-        return JSONResponse(status_code=400, content={"error": "invalid_input", "detail": INVALID_INPUT_MESSAGE})
+        return JSONResponse(status_code=200, content={
+            "mode": "needs_more_info",
+            "questions": [NEEDS_DESCRIPTION_PROMPT],
+            "scrubbed_text": "",
+        })
 
     # De-dup: identical (channel, text) within the TTL returns the cached result.
     key = hashlib.sha256(f"{req.channel}|{req.text.strip()}".encode("utf-8")).hexdigest()

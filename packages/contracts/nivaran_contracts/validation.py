@@ -46,5 +46,15 @@ INVALID_INPUT_MESSAGE = (
     "(what the problem is and where)."
 )
 
+#: In-chat clarification asked when there is no usable description yet (no LLM call made).
+NEEDS_DESCRIPTION_PROMPT = (
+    "Please describe your grievance in a sentence — what is the problem, and where is it?"
+)
 
-__all__ = ["validate_complaint_text", "INVALID_INPUT_MESSAGE", "MIN_CHARS", "MIN_WORDS"]
+
+__all__ = [
+    "validate_complaint_text",
+    "INVALID_INPUT_MESSAGE",
+    "NEEDS_DESCRIPTION_PROMPT",
+    "MIN_CHARS",
+]

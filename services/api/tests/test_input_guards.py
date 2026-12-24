@@ -16,10 +16,14 @@ client = TestClient(app)
 
 # --- input validation at the API entry points ---------------------------
 
-def test_start_rejects_trivial_input():
+def test_start_junk_input_asks_for_description_no_error():
     r = client.post("/api/intake/session/start", json={"channel": "WEB", "message_id": "g1", "text": "hi"})
-    assert r.status_code == 400
-    assert "invalid input" in r.json()["detail"].lower()
+    assert r.status_code == 200
+    b = r.json()
+    assert b["status"] == "NEEDS_INFO"
+    assert b["draft_card"]["category_id"] is None   # no LLM/classify ran on junk
+    assert b["questions"]                            # asks the user to describe
+    assert b["stream_token"]                         # conversation continues
 
 
 def test_start_accepts_real_complaint():
@@ -28,10 +32,12 @@ def test_start_accepts_real_complaint():
     assert r.status_code == 200
 
 
-def test_analyze_rejects_trivial_input():
+def test_analyze_junk_input_asks_for_description():
     r = client.post("/api/intake/agent/analyze", json={"text": "hey"})
-    assert r.status_code == 400
-    assert r.json()["error"] == "invalid_input"
+    assert r.status_code == 200
+    b = r.json()
+    assert b["mode"] == "needs_more_info"
+    assert b["questions"]
 
 
 def test_analyze_accepts_and_dedups():

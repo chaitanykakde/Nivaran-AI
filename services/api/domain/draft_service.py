@@ -31,7 +31,7 @@ from nivaran_contracts import (
     generate_token,
     hash_token,
 )
-from nivaran_contracts.validation import INVALID_INPUT_MESSAGE, validate_complaint_text
+from nivaran_contracts.validation import NEEDS_DESCRIPTION_PROMPT, validate_complaint_text
 
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
@@ -113,6 +113,13 @@ class DraftService:
 
     def _recompute_slots(self, draft: DraftRecord) -> None:
         """Set missing_fields + grouped questions, and advance status."""
+        # No usable description yet (input was junk/insufficient): ask for one in-chat
+        # and block confirm. No LLM was called for this draft.
+        if not draft.category_id:
+            draft.missing_fields = ["description"]
+            draft.pending_questions = [NEEDS_DESCRIPTION_PROMPT]
+            draft.status = DraftStatus.NEEDS_INFO
+            return
         missing = [s for s in _REQUIRED_SLOTS if not getattr(draft, s)]
         draft.missing_fields = missing
 
@@ -139,6 +146,13 @@ class DraftService:
             f"{draft.scrubbed_text}\n{scrubbed}" if draft.scrubbed_text else scrubbed
         )
         draft.scrubbed_summary = (draft.scrubbed_text or "")[:500]
+
+        # Completeness gate: if the accumulated text is still junk/greetings, do NOT
+        # call the classifier/LLM (saves credits) — we ask for a description instead.
+        ok, _ = validate_complaint_text(draft.scrubbed_text)
+        if not ok:
+            draft.category_id = None
+            return scrubbed
 
         # Intake-agent (LLM) classifier when configured, else deterministic keywords.
         policy = self._classifier(draft.scrubbed_text) if self._classifier else classify(draft.scrubbed_text)
@@ -188,10 +202,6 @@ class DraftService:
     # --- lifecycle -------------------------------------------------------
 
     def start_session(self, req: StartSessionRequest) -> DraftSessionResponse:
-        # Pre-LLM guard: reject trivial/insufficient input before any classifier/LLM call.
-        ok, _reason = validate_complaint_text(req.text)
-        if not ok:
-            raise DraftServiceError(INVALID_INPUT_MESSAGE, 400)
         idempotency_key = f"{req.channel.value}:{req.message_id}"
 
         # Idempotent dedup by (channel, message_id): return existing draft, no new token.
