@@ -22,6 +22,8 @@ const BCP47: Record<LanguageCode, string> = {
 interface TtsValue {
   supported: boolean
   enabled: boolean
+  /** True while an utterance is actively being spoken. */
+  speaking: boolean
   toggle: () => void
   /** Speak text in the currently selected UI language (if enabled). */
   speak: (text: string) => void
@@ -57,6 +59,7 @@ export function TtsProvider({ children }: { children: ReactNode }) {
   const supported =
     typeof window !== 'undefined' && 'speechSynthesis' in window
   const [enabled, setEnabled] = useState<boolean>(initialEnabled)
+  const [speaking, setSpeaking] = useState(false)
   const voicesRef = useRef<SpeechSynthesisVoice[]>([])
 
   useEffect(() => {
@@ -70,6 +73,7 @@ export function TtsProvider({ children }: { children: ReactNode }) {
   }, [supported])
 
   const cancel = useCallback(() => {
+    setSpeaking(false)
     if (supported) {
       try {
         window.speechSynthesis.cancel()
@@ -90,9 +94,13 @@ export function TtsProvider({ children }: { children: ReactNode }) {
         if (v) u.voice = v
         u.rate = 0.98
         u.pitch = 1
+        u.onstart = () => setSpeaking(true)
+        u.onend = () => setSpeaking(false)
+        u.onerror = () => setSpeaking(false)
+        setSpeaking(true)
         window.speechSynthesis.speak(u)
       } catch {
-        /* ignore */
+        setSpeaking(false)
       }
     },
     [supported, enabled, lang],
@@ -123,8 +131,8 @@ export function TtsProvider({ children }: { children: ReactNode }) {
   }, [lang, cancel])
 
   const value = useMemo<TtsValue>(
-    () => ({ supported, enabled, toggle, speak, cancel }),
-    [supported, enabled, toggle, speak, cancel],
+    () => ({ supported, enabled, speaking, toggle, speak, cancel }),
+    [supported, enabled, speaking, toggle, speak, cancel],
   )
   return <TtsContext.Provider value={value}>{children}</TtsContext.Provider>
 }

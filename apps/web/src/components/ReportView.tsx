@@ -55,7 +55,8 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
   const [privacyRequested, setPrivacyRequested] = useState(false)
 
   const threadRef = useRef<HTMLDivElement | null>(null)
-  const spokenRef = useRef<string | null>(null)
+  const spokenRef = useRef<Set<string>>(new Set())
+  const [speakingIds, setSpeakingIds] = useState<string[]>([])
 
   // Idle-screen voice input — streams live into the editable box.
   const [idleText, setIdleText] = useState('')
@@ -76,13 +77,22 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' })
   }, [messages, loading, card, status])
 
-  // Read the newest agent message aloud (if read-aloud is on).
+  // Read the newest agent turn aloud (if read-aloud is on). The agent often
+  // asks several questions at once — each is a separate bubble — so we speak the
+  // whole trailing run of just-added agent messages as ONE ordered utterance.
   useEffect(() => {
     const last = messages[messages.length - 1]
     if (!last || last.role !== 'agent') return
-    if (spokenRef.current === last.id) return
-    spokenRef.current = last.id
-    tts.speak(last.text)
+    const group: Msg[] = []
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (m.role === 'agent' && !spokenRef.current.has(m.id)) group.unshift(m)
+      else break
+    }
+    if (group.length === 0) return
+    group.forEach((g) => spokenRef.current.add(g.id))
+    setSpeakingIds(group.map((g) => g.id))
+    tts.speak(group.map((g) => g.text).join('. '))
   }, [messages, tts])
 
   // 429 cooldown ticker
@@ -190,7 +200,8 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
 
   function resetAll() {
     tts.cancel()
-    spokenRef.current = null
+    spokenRef.current = new Set()
+    setSpeakingIds([])
     setMessages([])
     setSession(null)
     setCard(null)
@@ -329,7 +340,11 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
         aria-live="polite"
       >
         {messages.map((m) => (
-          <ChatBubble key={m.id} role={m.role}>
+          <ChatBubble
+            key={m.id}
+            role={m.role}
+            speaking={tts.speaking && speakingIds.includes(m.id)}
+          >
             {m.text}
           </ChatBubble>
         ))}

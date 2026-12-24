@@ -29,6 +29,9 @@ const TALUKA_CENTROIDS: { name: string; lat: number; lng: number }[] = [
   { name: 'Mukhed', lat: 18.7, lng: 77.37 },
 ]
 
+/** All 16 talukas above belong to a single district. */
+const DISTRICT = 'Nanded'
+
 function nearestTaluka(lat: number, lng: number): string {
   let best = TALUKA_CENTROIDS[0]
   let bestD = Infinity
@@ -127,7 +130,12 @@ export function LocationPanel({
   const submit = () => {
     if (!taluka || disabled) return
     const p = place.trim()
-    onSubmit(p ? `${taluka}, ${p}` : taluka)
+    // Compose the full location so the officer sees the precise place:
+    // locality (if any) → taluka → district.
+    const loc = p
+      ? `${p}, ${taluka} taluka, ${DISTRICT} district`
+      : `${taluka} taluka, ${DISTRICT} district`
+    onSubmit(loc)
   }
 
   const inList = talukas.includes(taluka)
@@ -189,13 +197,18 @@ export function LocationPanel({
         </div>
       )}
 
-      {matched && taluka && (
-        <div className="flex animate-fadeup items-center gap-2 rounded-xl border border-brand-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-brand-700 shadow-sm dark:border-brand-900 dark:bg-slate-900 dark:text-brand-300">
-          <CheckIcon width={16} height={16} />
-          {taluka}
-          <span className="ml-auto text-xs font-normal text-slate-400">
-            {t('locationMatched')}
+      {taluka && (
+        <div className="flex animate-fadeup items-center gap-2 rounded-xl border border-brand-200 bg-white px-3.5 py-2.5 text-sm shadow-sm dark:border-brand-900 dark:bg-slate-900">
+          <CheckIcon width={16} height={16} className="shrink-0 text-brand-600 dark:text-brand-300" />
+          <span className="font-semibold text-slate-800 dark:text-slate-100">{taluka}</span>
+          <span className="truncate text-xs text-slate-400">
+            · {t('district')}: {DISTRICT}
           </span>
+          {matched && (
+            <span className="ml-auto shrink-0 text-xs font-medium text-brand-600 dark:text-brand-300">
+              {t('locationMatched')}
+            </span>
+          )}
         </div>
       )}
 
@@ -229,7 +242,7 @@ export function LocationPanel({
       {taluka && (
         <div className="animate-fadeup space-y-1.5">
           <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            {t('locality')}{' '}
+            {t('exactPlaceLabel')}{' '}
             <span className="font-normal text-slate-400">({t('noteOptional')})</span>
           </label>
           <div className="flex items-end gap-2">
@@ -246,8 +259,8 @@ export function LocationPanel({
               disabled={disabled}
               onChange={(e) => setPlace(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && submit()}
-              placeholder="e.g. near the water tank, Shivaji Nagar"
-              aria-label={t('locality')}
+              placeholder={t('exactPlacePh')}
+              aria-label={t('exactPlaceLabel')}
               className="input flex-1"
             />
           </div>
