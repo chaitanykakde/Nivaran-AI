@@ -55,8 +55,8 @@ jobs:
 
       - name: Set up SSH
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_SSH_KEY: ${{ vars.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_ed25519
@@ -65,8 +65,8 @@ jobs:
 
       - name: Sync repo to EC2
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           rsync -az --delete \
             --exclude '.git' --exclude '.venv' --exclude '.local' --exclude 'vishal-docs' \
@@ -76,9 +76,9 @@ jobs:
 
       - name: Write runtime env + deploy
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
-          NIVARAN_ENV_B64: ${{ vars.NIVARAN_ENV_B64 }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          NIVARAN_ENV_B64: ${{ secrets.NIVARAN_ENV_B64 }}
         run: |
           ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
             "${EC2_USER}@${EC2_HOST}" \
@@ -86,8 +86,8 @@ jobs:
 
       - name: Smoke check (health + worker up)
         env:
-          EC2_HOST: ${{ vars.EC2_HOST }}
-          EC2_USER: ${{ vars.EC2_USER }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
             "${EC2_USER}@${EC2_HOST}" \
