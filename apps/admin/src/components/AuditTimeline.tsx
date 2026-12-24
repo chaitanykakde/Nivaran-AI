@@ -21,7 +21,7 @@ export function AuditTimeline({ entries }: { entries: AuditEntry[] }) {
             <span
               className={`z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ring-4 ring-white dark:ring-zinc-900 ${
                 isAi
-                  ? 'bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300'
+                  ? 'bg-zinc-100 text-zinc-500 dark:bg-zinc-500/15 dark:text-zinc-300'
                   : 'bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300'
               }`}
             >
@@ -35,8 +35,8 @@ export function AuditTimeline({ entries }: { entries: AuditEntry[] }) {
                 <span
                   className={`chip ${
                     isAi
-                      ? 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30'
-                      : 'bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/30'
+                      ? 'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-300 dark:ring-zinc-500/25'
+                      : 'bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/25'
                   }`}
                 >
                   {isAi ? t.badges.aiSystem : t.badges.officer}

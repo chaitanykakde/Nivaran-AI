@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import type { StatsResponse } from '../lib/types'
 import { useI18n } from '../i18n'
+import { CountUp } from './common'
 
 interface Stat {
   key: string
@@ -31,7 +32,7 @@ export function StatCards({ stats }: { stats: StatsResponse }) {
       label: t.stats.open,
       value: stats.by_status.SUBMITTED,
       icon: Inbox,
-      accent: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-500/15',
+      accent: 'text-zinc-600 bg-zinc-100 dark:text-zinc-300 dark:bg-zinc-500/15',
       to: '/grievances?status=SUBMITTED',
     },
     {
@@ -47,7 +48,7 @@ export function StatCards({ stats }: { stats: StatsResponse }) {
       label: t.stats.resolved,
       value: stats.by_status.RESOLVED,
       icon: CheckCircle2,
-      accent: 'text-emerald-600 bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-500/15',
+      accent: 'text-green-700 bg-green-100 dark:text-green-300 dark:bg-green-500/15',
       to: '/grievances?status=RESOLVED',
     },
     {
@@ -63,7 +64,7 @@ export function StatCards({ stats }: { stats: StatsResponse }) {
       label: t.stats.humanReviewQueue,
       value: stats.human_review_queue,
       icon: ShieldAlert,
-      accent: 'text-violet-600 bg-violet-100 dark:text-violet-300 dark:bg-violet-500/15',
+      accent: 'text-brand-600 bg-brand-100 dark:text-brand-300 dark:bg-brand-500/15',
       to: '/grievances?human_review=true',
     },
     {
@@ -71,13 +72,13 @@ export function StatCards({ stats }: { stats: StatsResponse }) {
       label: t.stats.slaBreaches,
       value: stats.sla_breaches,
       icon: CalendarClock,
-      accent: 'text-orange-600 bg-orange-100 dark:text-orange-300 dark:bg-orange-500/15',
+      accent: 'text-amber-700 bg-amber-100 dark:text-amber-300 dark:bg-amber-500/15',
     },
   ]
 
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-6">
-      {cards.map((c) => {
+      {cards.map((c, i) => {
         const Icon = c.icon
         const clickable = Boolean(c.to)
         return (
@@ -86,9 +87,10 @@ export function StatCards({ stats }: { stats: StatsResponse }) {
             type="button"
             disabled={!clickable}
             onClick={() => c.to && navigate(c.to)}
+            style={{ animationDelay: `${i * 45}ms` }}
             className={clsx(
-              'card p-4 text-left transition',
-              clickable && 'hover:-translate-y-0.5 hover:shadow-md cursor-pointer',
+              'card animate-fade-in p-4 text-left',
+              clickable && 'lift cursor-pointer',
             )}
           >
             <div className="flex items-center justify-between">
@@ -98,7 +100,7 @@ export function StatCards({ stats }: { stats: StatsResponse }) {
               </span>
             </div>
             <div className="mt-2 text-2xl font-semibold tabular-nums text-zinc-900 dark:text-zinc-50">
-              {c.value}
+              <CountUp value={c.value} />
             </div>
           </button>
         )

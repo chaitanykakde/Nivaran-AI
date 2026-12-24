@@ -11,7 +11,7 @@ export default function Settings() {
 
       <div className="card p-5">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
@@ -54,10 +54,10 @@ export default function Settings() {
 }
 
 const TONES: Record<string, string> = {
-  amber: 'text-amber-600 bg-amber-100 dark:text-amber-300 dark:bg-amber-500/15',
-  emerald: 'text-emerald-600 bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-500/15',
-  slate: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-500/15',
-  violet: 'text-violet-600 bg-violet-100 dark:text-violet-300 dark:bg-violet-500/15',
+  amber: 'text-amber-700 bg-amber-100 dark:text-amber-300 dark:bg-amber-500/15',
+  emerald: 'text-green-700 bg-green-100 dark:text-green-300 dark:bg-green-500/15',
+  slate: 'text-zinc-600 bg-zinc-100 dark:text-zinc-300 dark:bg-zinc-500/15',
+  violet: 'text-brand-600 bg-brand-100 dark:text-brand-300 dark:bg-brand-500/15',
 }
 
 function InfoCard({

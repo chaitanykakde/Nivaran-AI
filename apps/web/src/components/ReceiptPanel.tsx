@@ -16,8 +16,8 @@ export function ReceiptPanel({
   const { t } = useI18n()
   return (
     <div className="animate-fadeup card overflow-hidden">
-      <div className="flex flex-col items-center gap-2 bg-gradient-to-b from-accent-50 to-white px-6 py-7 text-center dark:from-accent-950/40 dark:to-slate-900">
-        <span className="grid h-14 w-14 place-items-center rounded-full bg-accent-100 text-accent-600 dark:bg-accent-900/50 dark:text-accent-300">
+      <div className="flex flex-col items-center gap-2 bg-gradient-to-b from-brand-50 to-white px-6 py-7 text-center dark:from-brand-950/40 dark:to-slate-900">
+        <span className="grid h-14 w-14 place-items-center rounded-full bg-brand-100 text-brand-600 dark:bg-brand-900/50 dark:text-brand-300">
           <CheckCircleIcon width={30} height={30} />
         </span>
         <h2 className="text-lg font-bold">{t('submittedTitle')}</h2>

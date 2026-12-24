@@ -5,19 +5,20 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Neutral surface ramp (used via CSS: bg-surface etc. kept inline w/ zinc)
+        // Single brand accent — Indigo. 600 = #4F46E5 (accent), 700 = #4338CA (hover).
+        // This is the ONLY accent color in the UI; neutrals are zinc, status is on badges.
         brand: {
-          50: '#eef4ff',
-          100: '#d9e5ff',
-          200: '#bcd0ff',
-          300: '#8eb0ff',
-          400: '#5a85fb',
-          500: '#355ff2',
-          600: '#1f41de',
-          700: '#1b33b4',
-          800: '#1c2e8f',
-          900: '#1d2c72',
-          950: '#151d45',
+          50: '#eef2ff',
+          100: '#e0e7ff',
+          200: '#c7d2fe',
+          300: '#a5b4fc',
+          400: '#818cf8',
+          500: '#6366f1',
+          600: '#4f46e5',
+          700: '#4338ca',
+          800: '#3730a3',
+          900: '#312e81',
+          950: '#1e1b4b',
         },
       },
       fontFamily: {
@@ -42,9 +43,24 @@ export default {
           '0%': { opacity: '0', transform: 'translateY(4px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
+        'slide-down': {
+          '0%': { opacity: '0', transform: 'translateY(-6px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+        'scale-in': {
+          '0%': { opacity: '0', transform: 'translateY(6px) scale(0.97)' },
+          '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
+        },
+        'toast-in': {
+          '0%': { opacity: '0', transform: 'translate(-50%, 12px) scale(0.98)' },
+          '100%': { opacity: '1', transform: 'translate(-50%, 0) scale(1)' },
+        },
       },
       animation: {
-        'fade-in': 'fade-in 0.25s ease-out',
+        'fade-in': 'fade-in 0.28s cubic-bezier(0.16, 1, 0.3, 1)',
+        'slide-down': 'slide-down 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+        'scale-in': 'scale-in 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+        'toast-in': 'toast-in 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
       },
     },
   },

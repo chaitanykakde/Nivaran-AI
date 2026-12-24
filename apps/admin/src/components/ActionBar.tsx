@@ -38,7 +38,7 @@ export function ActionBar({ g }: { g: Grievance }) {
       </h3>
 
       {gate.lockReason && (
-        <div className="mb-3 flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50 p-3 text-xs text-violet-800 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300">
+        <div className="mb-3 flex items-start gap-2 rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{gate.lockReason}</span>
         </div>
@@ -99,7 +99,7 @@ export function ActionBar({ g }: { g: Grievance }) {
       {modal === 'resolve' && (
         <ModalShell title={t.actions.resolveTitle} onClose={close_}>
           {gate.lockReason && (
-            <div className="mb-3 rounded-lg border border-violet-200 bg-violet-50 p-2.5 text-xs text-violet-800 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300">
+            <div className="mb-3 rounded-lg border border-brand-200 bg-brand-50 p-2.5 text-xs text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300">
               {t.actions.lockedNote}
             </div>
           )}
@@ -168,8 +168,8 @@ function ModalShell({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-zinc-900/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md animate-fade-in rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="absolute inset-0 animate-fade-in bg-zinc-900/50 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative w-full max-w-md animate-scale-in rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex items-center justify-between">
           <h4 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h4>
           <button onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">

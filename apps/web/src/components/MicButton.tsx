@@ -13,19 +13,19 @@ export function MicButton({
   size?: 'lg' | 'sm'
 }) {
   const { t } = useI18n()
-  const dim = size === 'lg' ? 'h-24 w-24' : 'h-14 w-14'
+  const dim = size === 'lg' ? 'h-24 w-24' : 'h-12 w-12'
 
   return (
     <div className="relative grid place-items-center">
       {listening && (
         <>
           <span
-            className={`absolute ${dim} rounded-full bg-rose-500/30 animate-pulsering`}
+            className={`absolute ${dim} rounded-full bg-brand-500/25 animate-pulsering`}
             style={{ animationDelay: '0s' }}
             aria-hidden="true"
           />
           <span
-            className={`absolute ${dim} rounded-full bg-rose-500/20 animate-pulsering`}
+            className={`absolute ${dim} rounded-full bg-brand-500/20 animate-pulsering`}
             style={{ animationDelay: '0.6s' }}
             aria-hidden="true"
           />
@@ -40,16 +40,16 @@ export function MicButton({
         className={[
           'relative z-10 grid place-items-center rounded-full text-white transition-all',
           dim,
-          'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-950',
+          'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-950',
           disabled
             ? 'cursor-not-allowed bg-slate-300 dark:bg-slate-700'
             : listening
-              ? 'bg-gradient-to-br from-rose-500 to-rose-600 shadow-[0_12px_40px_-8px_rgba(244,63,94,0.6)] focus-visible:ring-rose-300 active:scale-95'
-              : 'bg-gradient-to-br from-brand-500 to-brand-700 shadow-soft hover:scale-[1.03] focus-visible:ring-brand-300 active:scale-95',
+              ? 'bg-brand-700 shadow-soft ring-4 ring-brand-500/30 active:scale-95'
+              : 'bg-brand-600 shadow-soft hover:bg-brand-700 hover:scale-[1.03] active:scale-95',
         ].join(' ')}
       >
         {listening ? (
-          <StopIcon width={size === 'lg' ? 30 : 20} height={size === 'lg' ? 30 : 20} />
+          <StopIcon width={size === 'lg' ? 28 : 18} height={size === 'lg' ? 28 : 18} />
         ) : (
           <MicIcon width={size === 'lg' ? 34 : 22} height={size === 'lg' ? 34 : 22} />
         )}
@@ -58,14 +58,14 @@ export function MicButton({
   )
 }
 
-/** Animated listening bars indicator. */
+/** Animated listening bars indicator (indigo accent). */
 export function ListeningBars() {
   return (
     <div className="flex items-end gap-1" aria-hidden="true">
       {[0, 1, 2, 3, 4].map((i) => (
         <span
           key={i}
-          className="w-1 rounded-full bg-rose-500 animate-bars"
+          className="w-1 rounded-full bg-brand-600 animate-bars dark:bg-brand-400"
           style={{ height: 16, animationDelay: `${i * 0.12}s` }}
         />
       ))}

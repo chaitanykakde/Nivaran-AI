@@ -21,14 +21,14 @@ export function Precedents({ items }: { items: Precedent[] }) {
               <span className="font-mono text-xs font-semibold text-zinc-600 dark:text-zinc-400">
                 #{p.grievance_id}
               </span>
-              <span className="flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="flex items-center gap-1 text-xs font-medium text-brand-600 dark:text-brand-400">
                 <Sparkles className="h-3 w-3" />
                 {pct}% {t.detail.similarity}
               </span>
             </div>
             {/* similarity bar */}
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-              <div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} />
+              <div className="h-full rounded-full bg-brand-500" style={{ width: `${pct}%` }} />
             </div>
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="truncate text-xs text-zinc-500">

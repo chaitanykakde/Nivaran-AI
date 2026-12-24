@@ -15,8 +15,16 @@
     height: 100%;
   }
   body {
-    @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+    @apply bg-zinc-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.011em;
   }
   * {
     @apply border-zinc-200 dark:border-zinc-800;
@@ -25,7 +33,11 @@
 
 @layer components {
   .card {
-    @apply rounded-xl border border-zinc-200 bg-white shadow-card dark:border-zinc-800 dark:bg-zinc-900;
+    @apply rounded-xl border border-zinc-200 bg-white shadow-card transition-shadow duration-200 dark:border-zinc-800 dark:bg-zinc-900;
+  }
+  /* Subtle hover lift for clickable cards/rows. */
+  .lift {
+    @apply transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md;
   }
   .input {
     @apply h-9 rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none transition
@@ -33,11 +45,12 @@
       dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition
-      disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium
+      transition duration-150 ease-out active:scale-[0.97]
+      disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .btn-primary {
-    @apply btn bg-brand-600 text-white hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500/40;
+    @apply btn bg-brand-600 text-white shadow-sm hover:bg-brand-700 hover:shadow focus-visible:ring-2 focus-visible:ring-brand-500/40;
   }
   .btn-ghost {
     @apply btn border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100
@@ -62,4 +75,16 @@
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Respect users who prefer less motion — disable animations/transitions. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

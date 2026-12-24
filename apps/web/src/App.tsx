@@ -21,19 +21,21 @@ export default function App() {
         className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
         aria-hidden="true"
       >
-        <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-brand-300/30 blur-3xl dark:bg-brand-800/20" />
-        <div className="absolute -right-24 top-40 h-72 w-72 rounded-full bg-accent-300/30 blur-3xl dark:bg-accent-800/20" />
+        <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-brand-300/25 blur-3xl dark:bg-brand-800/15" />
+        <div className="absolute -right-24 top-44 h-72 w-72 rounded-full bg-brand-400/15 blur-3xl dark:bg-brand-900/20" />
       </div>
 
       <Header tab={tab} onTab={setTab} />
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
         <div className="card p-4 sm:p-7">
-          {tab === 'report' ? (
-            <ReportView onCheckStatus={goToStatus} />
-          ) : (
-            <StatusView prefillId={prefillStatusId} />
-          )}
+          <div key={tab} className="animate-fadeup">
+            {tab === 'report' ? (
+              <ReportView onCheckStatus={goToStatus} />
+            ) : (
+              <StatusView prefillId={prefillStatusId} />
+            )}
+          </div>
         </div>
       </main>
 

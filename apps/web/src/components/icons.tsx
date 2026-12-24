@@ -35,6 +35,60 @@ export const SendIcon = (p: IconProps) => (
   </svg>
 )
 
+/** Friendly "helping hand" app mark — a supporting open hand. */
+export const HandIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11" />
+    <path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11" />
+    <path d="M14 11.5V6a1.5 1.5 0 0 1 3 0v6" />
+    <path d="M17 8.5a1.5 1.5 0 0 1 3 0v4.5a7 7 0 0 1-7 7h-1.3a7 7 0 0 1-5.2-2.3L3 15.6a1.5 1.5 0 0 1 2.2-2l1.8 1.9" />
+    <path d="M8 13V11" />
+  </svg>
+)
+
+export const GlobeIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18Z" />
+  </svg>
+)
+
+export const ChevronDownIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+)
+
+export const SpinnerIcon = (p: IconProps) => (
+  <svg {...base(p)} className={`animate-spin ${p.className ?? ''}`}>
+    <path d="M21 12a9 9 0 1 1-6.2-8.56" />
+  </svg>
+)
+
+export const SpeakerIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+  </svg>
+)
+
+export const SpeakerMuteIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+    <path d="m17 9 4 6M21 9l-4 6" />
+  </svg>
+)
+
+/** Crosshair / "use my location" mark. */
+export const LocateIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="3.2" />
+    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    <circle cx="12" cy="12" r="8.5" />
+  </svg>
+)
+
 export const SunIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="4" />

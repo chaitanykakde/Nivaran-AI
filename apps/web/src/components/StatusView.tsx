@@ -171,7 +171,7 @@ function FeedbackBox({ grievanceId }: { grievanceId: string }) {
 
   if (done) {
     return (
-      <div className="flex items-center gap-2 border-t border-slate-100 px-5 py-4 text-sm font-medium text-accent-700 dark:border-slate-800 dark:text-accent-300">
+      <div className="flex items-center gap-2 border-t border-slate-100 px-5 py-4 text-sm font-medium text-green-700 dark:border-slate-800 dark:text-green-400">
         <CheckIcon width={18} height={18} />
         {t('feedbackSent')}
       </div>
@@ -198,7 +198,7 @@ function FeedbackBox({ grievanceId }: { grievanceId: string }) {
         placeholder={t('noteOptional')}
         className="input"
       />
-      {error && <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
+      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
       <div className="flex gap-2">
         <button
           type="button"

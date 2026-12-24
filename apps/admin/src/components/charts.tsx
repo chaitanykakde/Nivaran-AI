@@ -16,18 +16,20 @@ import type { StatsResponse, GrievanceStatus } from '../lib/types'
 import { useI18n } from '../i18n'
 import { formatDate } from '../lib/format'
 
-// Brand-neutral, accessible categorical palette (works light + dark).
+// Disciplined palette: indigo accent for the primary series, muted green for
+// the secondary. Status donut reuses the muted badge semantics. No rainbow.
+const ACCENT = '#4f46e5'
 const SERIES = {
-  submitted: '#355ff2',
-  resolved: '#10b981',
+  submitted: ACCENT,
+  resolved: '#15803d',
 }
-const BAR = '#355ff2'
+const BAR = ACCENT
 const STATUS_COLORS: Record<GrievanceStatus, string> = {
-  SUBMITTED: '#94a3b8',
-  IN_REVIEW: '#f59e0b',
-  RESOLVED: '#10b981',
-  DISPUTED: '#ef4444',
-  CLOSED: '#a1a1aa',
+  SUBMITTED: '#a1a1aa',
+  IN_REVIEW: '#b45309',
+  RESOLVED: '#15803d',
+  DISPUTED: '#dc2626',
+  CLOSED: '#d4d4d8',
 }
 
 function ChartCard({
@@ -169,7 +171,7 @@ export function DepartmentBreakdown({ data }: { data: StatsResponse['by_departme
           />
           <YAxis tick={{ fontSize: 11, fill: '#a1a1aa' }} tickLine={false} axisLine={false} allowDecimals={false} width={32} />
           <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(113,113,122,0.08)' }} />
-          <Bar dataKey="count" fill="#7c3aed" radius={[6, 6, 0, 0]} barSize={22} />
+          <Bar dataKey="count" fill={BAR} radius={[6, 6, 0, 0]} barSize={22} />
         </BarChart>
       </ResponsiveContainer>
     </ChartCard>

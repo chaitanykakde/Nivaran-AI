@@ -1,24 +1,66 @@
-import { useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import clsx from 'clsx'
 import {
   LayoutDashboard,
   FileWarning,
   Layers,
+  ScrollText,
   Settings,
   Moon,
   Sun,
   Search,
-  Languages,
+  Globe,
   Menu,
   X,
-  ShieldCheck,
-  FlaskConical,
+  Check,
+  ChevronDown,
 } from 'lucide-react'
 import { useTheme } from '../lib/theme'
 import { useI18n, LANGS } from '../i18n'
 import type { Lang } from '../i18n'
 import { IS_DEMO } from '../lib/adminApi'
+
+/** Friendly "helping hand" mark — matches the citizen app's app mark. */
+function HandMark({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11" />
+      <path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11" />
+      <path d="M14 11.5V6a1.5 1.5 0 0 1 3 0v6" />
+      <path d="M17 8.5a1.5 1.5 0 0 1 3 0v4.5a7 7 0 0 1-7 7h-1.3a7 7 0 0 1-5.2-2.3L3 15.6a1.5 1.5 0 0 1 2.2-2l1.8 1.9" />
+    </svg>
+  )
+}
+
+function Brand() {
+  const { t } = useI18n()
+  return (
+    <div className="flex items-center gap-3 px-2 pt-1">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+        <HandMark className="h-5 w-5" />
+      </div>
+      <div className="min-w-0 leading-tight">
+        <div className="text-[13px] font-semibold leading-snug text-zinc-900 dark:text-zinc-100">
+          {t.app.org}
+        </div>
+        <div className="truncate text-xs text-zinc-500">{t.app.orgLocal}</div>
+        <div className="mt-0.5 truncate text-[11px] font-medium text-brand-600 dark:text-brand-400">
+          {t.app.name} · {t.app.console}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function NavItem({
   to,
@@ -55,15 +97,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n()
   return (
     <div className="flex h-full flex-col gap-6 p-4">
-      <div className="flex items-center gap-2.5 px-2 pt-1">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
-          <ShieldCheck className="h-5 w-5" />
-        </div>
-        <div className="leading-tight">
-          <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t.app.name}</div>
-          <div className="text-xs text-zinc-500">{t.app.console}</div>
-        </div>
-      </div>
+      <Brand />
 
       <nav className="flex flex-col gap-1">
         <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -75,17 +109,17 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </div>
         <NavItem to="/grievances" icon={FileWarning} label={t.nav.grievances} onClick={onNavigate} />
         <NavItem to="/incidents" icon={Layers} label={t.nav.incidents} onClick={onNavigate} />
+        <NavItem to="/logs" icon={ScrollText} label={t.nav.logs} onClick={onNavigate} />
         <NavItem to="/settings" icon={Settings} label={t.nav.settings} onClick={onNavigate} />
       </nav>
 
       <div className="mt-auto">
         {IS_DEMO && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-            <div className="mb-1 flex items-center gap-1.5 font-semibold">
-              <FlaskConical className="h-3.5 w-3.5" />
+          <div className="px-3 text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-zinc-300 dark:bg-zinc-600" />
               {t.app.demoData}
-            </div>
-            {t.app.demoDataNote}
+            </span>
           </div>
         )}
       </div>
@@ -93,31 +127,69 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
-function LangSwitcher() {
+/** Compact language menu — globe + current language, opens a small popover. */
+function LangMenu() {
   const { lang, setLang, t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const current = LANGS.find((l) => l.code === lang) ?? LANGS[0]
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
   return (
-    <div
-      className="flex items-center gap-0.5 rounded-lg border border-zinc-200 bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
-      role="group"
-      aria-label={t.topbar.language}
-    >
-      <Languages className="ml-1.5 mr-0.5 h-4 w-4 text-zinc-400" />
-      {LANGS.map((l) => (
-        <button
-          key={l.code}
-          onClick={() => setLang(l.code as Lang)}
-          className={clsx(
-            'rounded-md px-2 py-1 text-xs font-medium transition',
-            lang === l.code
-              ? 'bg-brand-600 text-white'
-              : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800',
-          )}
-          aria-pressed={lang === l.code}
-          title={l.label}
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t.topbar.language}
+        title={t.topbar.language}
+      >
+        <Globe className="h-4 w-4 text-zinc-400" />
+        <span className="hidden sm:inline">{current.label}</span>
+        <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-30 mt-1.5 w-40 animate-fade-in overflow-hidden rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
         >
-          {l.short}
-        </button>
-      ))}
+          {LANGS.map((l) => (
+            <button
+              key={l.code}
+              role="menuitemradio"
+              aria-checked={lang === l.code}
+              onClick={() => {
+                setLang(l.code as Lang)
+                setOpen(false)
+              }}
+              className={clsx(
+                'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-sm transition',
+                lang === l.code
+                  ? 'bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                  : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800',
+              )}
+            >
+              {l.label}
+              {lang === l.code && <Check className="h-4 w-4" />}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -156,7 +228,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
       </form>
 
       <div className="ml-auto flex items-center gap-2">
-        <LangSwitcher />
+        <LangMenu />
         <button
           onClick={toggle}
           className="rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
@@ -172,6 +244,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { pathname } = useLocation()
 
   return (
     <div className="flex h-full">
@@ -203,7 +276,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onMenu={() => setMobileOpen(true)} />
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1400px] animate-fade-in p-4 sm:p-6 lg:p-8">
+          <div
+            key={pathname}
+            className="mx-auto w-full max-w-[1400px] animate-fade-in p-4 sm:p-6 lg:p-8"
+          >
             {children}
           </div>
         </main>

@@ -67,10 +67,10 @@ const SUMMARY_BANK: Record<string, string[]> = {
     'Visible pipeline leakage at the junction is reducing pressure for the surrounding houses; repair requested.',
   ],
   C004: [
-    'Tap water has been coming out muddy and foul-smelling for three days; several households report stomach illness and want the supply tested.',
+    'No water supply in the locality for the last four days; tanker frequency is irregular and residents are struggling.',
   ],
   C005: [
-    'No water supply in the locality for the last four days; tanker frequency is irregular and residents are struggling.',
+    'Tap water has been coming out muddy and foul-smelling for three days; several households report stomach illness and want the supply tested.',
   ],
   C006: [
     'Household waste has not been collected for over a week; the ghanta-gadi has skipped this lane repeatedly.',
@@ -88,25 +88,25 @@ const SUMMARY_BANK: Record<string, string[]> = {
     'Several streetlights near the park are not working; residents avoid the route at night.',
   ],
   C010: [
-    'A resident reports ongoing domestic violence and needs confidential support and protection; identity must be kept hidden.',
+    'Low-hanging and exposed electric wires near the shops pose a serious shock hazard, especially to children; urgent attention needed.',
   ],
   C011: [
-    'Frequent unscheduled power cuts of three to four hours are disrupting work-from-home and students preparing for exams.',
+    'The primary health centre is short-staffed and frequently out of basic medicines, forcing patients to travel to private clinics.',
   ],
   C012: [
-    'Low-hanging and exposed electric wires near the shops pose a serious shock hazard, especially to children.',
+    'The public toilet block near the market is in an unsafe, unhygienic condition with no water or cleaning for days.',
   ],
   C013: [
-    'Stagnant water collected in a vacant plot is breeding mosquitoes; residents fear dengue and request fogging.',
+    'A caste/income certificate application submitted over a month ago is still pending with no status update at the office.',
   ],
   C014: [
-    'Packs of stray dogs near the school gate have become aggressive and chased two children this week.',
+    'A land record (7/12) shows the wrong holder name after an inheritance; resident requests correction and a revised extract.',
   ],
   C015: [
-    'An unauthorized extra floor is being constructed next door without visible approvals, blocking light and ventilation.',
+    'A gram panchayat service request for a basic civic repair has gone unanswered for weeks despite repeated visits.',
   ],
   C016: [
-    'A shop has encroached onto the public footpath with permanent structures, forcing pedestrians onto the road.',
+    'The neighbourhood park is unmaintained with overgrown grass and broken play equipment that is unsafe for children.',
   ],
   C017: [
     'A woman reports feeling unsafe due to repeated harassment on her way to work and requests discreet intervention; identity to remain hidden.',
@@ -115,40 +115,40 @@ const SUMMARY_BANK: Record<string, string[]> = {
     'A concerned neighbour reports suspected neglect of a minor and asks for a confidential welfare check; reporter identity must be protected.',
   ],
   C019: [
-    'A banquet hall plays loud music well past permitted hours on weekends, disturbing elderly residents and patients.',
+    'A welfare scheme application (pension/subsidy) has been pending for over two months with no disbursement or update.',
   ],
   C020: [
-    'Open burning of garbage and plastic every evening is filling the lane with toxic smoke affecting asthmatic residents.',
-  ],
-  C021: [
-    'Property tax portal shows a wrong assessment and duplicate dues; resident requests correction and a revised bill.',
-  ],
-  C022: [
-    'A birth certificate application submitted over a month ago is still pending with no status update at the office.',
-  ],
-  C023: [
-    'Ration card has not been updated after adding a family member despite repeated visits to the supply office.',
-  ],
-  C024: [
     'The zilla parishad school lacks functional toilets and the boundary wall is broken, raising safety concerns for students.',
   ],
+  C021: [
+    'The bus stop shelter is damaged and bus frequency on the route has dropped, leaving commuters stranded in the morning.',
+  ],
+  C022: [
+    'Farmers in the area request an agricultural extension visit for crop advisory and timely input support this season.',
+  ],
+  C023: [
+    'The irrigation canal feeding the fields is silted and broken at one stretch, cutting off water to several farms.',
+  ],
+  C024: [
+    'Stray cattle on the main road are causing accidents and the area needs a veterinary / animal-control response.',
+  ],
   C025: [
-    'The primary health centre is short-staffed and frequently out of basic medicines, forcing patients to private clinics.',
+    'The fair-price ration shop is irregular in opening hours and has denied entitled grain to several card holders.',
   ],
   C026: [
-    'A resident reports being denied access to a community facility on the basis of caste and seeks confidential redressal; identity to remain hidden.',
+    'A resident reports a direct threat to personal safety and seeks urgent, confidential intervention; identity must be protected.',
   ],
   C027: [
-    'The traffic signal at the busy crossing is stuck on blinking amber, causing near-misses during school hours.',
+    'Heavy rain has caused localised flooding and storm damage in the low-lying lane; residents need emergency help.',
   ],
   C028: [
-    'Bus frequency on the route has dropped sharply, leaving commuters stranded for long stretches in the morning.',
+    'A complaint appears to have been routed to the wrong department and needs re-assignment to the correct one.',
   ],
   C029: [
-    'The neighbourhood park is unmaintained with overgrown grass and broken play equipment that is unsafe for children.',
+    'A civic issue reported several times remains unresolved despite earlier assurances; resident requests escalation.',
   ],
   C030: [
-    'A resident alleges that a bribe was demanded to process a routine clearance and wants to report it confidentially; identity must be protected.',
+    'A resident requests confidential access to a medical-service referral and asks that their identity be protected.',
   ],
 }
 

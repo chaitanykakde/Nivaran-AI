@@ -18,6 +18,8 @@ export const LANGS: { code: Lang; label: string; short: string }[] = [
 
 export interface Dict {
   app: {
+    org: string
+    orgLocal: string
     name: string
     console: string
     demoData: string
@@ -27,10 +29,35 @@ export interface Dict {
     dashboard: string
     grievances: string
     incidents: string
+    logs: string
     queue: string
     settings: string
     sectionMain: string
     sectionManage: string
+  }
+  logs: {
+    title: string
+    subtitle: string
+    eventsToday: string
+    aiDecisions: string
+    officerActions: string
+    actorAll: string
+    actorAi: string
+    actorOfficer: string
+    actionAll: string
+    from: string
+    to: string
+    exportCsv: string
+    searchPlaceholder: string
+    colWhen: string
+    colActor: string
+    colAction: string
+    colTarget: string
+    colDetail: string
+    aiSystem: string
+    officer: string
+    noResults: string
+    showingEvents: string
   }
   topbar: {
     searchPlaceholder: string
@@ -209,7 +236,9 @@ export const PRIVACY_LABELS: Record<Lang, Record<PrivacyMode, string>> = {
 
 const en: Dict = {
   app: {
-    name: 'Nivaran AI',
+    org: 'Nanded Municipal Corporation',
+    orgLocal: 'नांदेड महानगरपालिका',
+    name: 'Nivaran',
     console: 'Officer Console',
     demoData: 'Demo data',
     demoDataNote: 'Running on bundled seed data — no backend calls. Actions update locally.',
@@ -218,10 +247,35 @@ const en: Dict = {
     dashboard: 'Dashboard',
     grievances: 'Grievances',
     incidents: 'Incidents',
+    logs: 'Activity log',
     queue: 'Review queue',
     settings: 'Settings',
     sectionMain: 'Overview',
     sectionManage: 'Manage',
+  },
+  logs: {
+    title: 'Activity log',
+    subtitle: 'Every AI decision and officer action across all grievances — newest first',
+    eventsToday: 'Events today',
+    aiDecisions: 'AI decisions',
+    officerActions: 'Officer actions',
+    actorAll: 'All activity',
+    actorAi: 'AI system',
+    actorOfficer: 'Officers',
+    actionAll: 'All actions',
+    from: 'From',
+    to: 'To',
+    exportCsv: 'Export CSV',
+    searchPlaceholder: 'Search activity, grievance #, officer…',
+    colWhen: 'When',
+    colActor: 'Actor',
+    colAction: 'Action',
+    colTarget: 'Grievance',
+    colDetail: 'Detail',
+    aiSystem: 'AI system',
+    officer: 'Officer',
+    noResults: 'No activity matches these filters.',
+    showingEvents: 'events',
   },
   topbar: {
     searchPlaceholder: 'Search grievances, categories, talukas…',
@@ -365,7 +419,9 @@ const en: Dict = {
 
 const hi: Dict = {
   app: {
-    name: 'निवारण AI',
+    org: 'Nanded Municipal Corporation',
+    orgLocal: 'नांदेड महानगरपालिका',
+    name: 'निवारण',
     console: 'अधिकारी कंसोल',
     demoData: 'डेमो डेटा',
     demoDataNote: 'बंडल किए गए सीड डेटा पर चल रहा है — कोई बैकएंड कॉल नहीं। कार्य स्थानीय रूप से अपडेट होते हैं।',
@@ -374,10 +430,35 @@ const hi: Dict = {
     dashboard: 'डैशबोर्ड',
     grievances: 'शिकायतें',
     incidents: 'घटनाएँ',
+    logs: 'गतिविधि लॉग',
     queue: 'समीक्षा कतार',
     settings: 'सेटिंग्स',
     sectionMain: 'अवलोकन',
     sectionManage: 'प्रबंधन',
+  },
+  logs: {
+    title: 'गतिविधि लॉग',
+    subtitle: 'सभी शिकायतों में हर AI निर्णय व अधिकारी कार्रवाई — नवीनतम पहले',
+    eventsToday: 'आज की घटनाएँ',
+    aiDecisions: 'AI निर्णय',
+    officerActions: 'अधिकारी कार्रवाई',
+    actorAll: 'सभी गतिविधि',
+    actorAi: 'AI सिस्टम',
+    actorOfficer: 'अधिकारी',
+    actionAll: 'सभी कार्रवाई',
+    from: 'से',
+    to: 'तक',
+    exportCsv: 'CSV निर्यात',
+    searchPlaceholder: 'गतिविधि, शिकायत #, अधिकारी खोजें…',
+    colWhen: 'कब',
+    colActor: 'कर्ता',
+    colAction: 'कार्रवाई',
+    colTarget: 'शिकायत',
+    colDetail: 'विवरण',
+    aiSystem: 'AI सिस्टम',
+    officer: 'अधिकारी',
+    noResults: 'इन फ़िल्टर से कोई गतिविधि मेल नहीं खाती।',
+    showingEvents: 'घटनाएँ',
   },
   topbar: {
     searchPlaceholder: 'शिकायतें, श्रेणियाँ, तालुका खोजें…',
@@ -521,7 +602,9 @@ const hi: Dict = {
 
 const mr: Dict = {
   app: {
-    name: 'निवारण AI',
+    org: 'Nanded Municipal Corporation',
+    orgLocal: 'नांदेड महानगरपालिका',
+    name: 'निवारण',
     console: 'अधिकारी कन्सोल',
     demoData: 'डेमो डेटा',
     demoDataNote: 'बंडल केलेल्या सीड डेटावर चालू आहे — बॅकएंड कॉल नाहीत. क्रिया स्थानिक पातळीवर अपडेट होतात.',
@@ -530,10 +613,35 @@ const mr: Dict = {
     dashboard: 'डॅशबोर्ड',
     grievances: 'तक्रारी',
     incidents: 'घटना',
+    logs: 'क्रियाकलाप नोंद',
     queue: 'पुनरावलोकन रांग',
     settings: 'सेटिंग्ज',
     sectionMain: 'आढावा',
     sectionManage: 'व्यवस्थापन',
+  },
+  logs: {
+    title: 'क्रियाकलाप नोंद',
+    subtitle: 'सर्व तक्रारींमधील प्रत्येक AI निर्णय व अधिकारी कृती — नवीनतम प्रथम',
+    eventsToday: 'आजच्या घटना',
+    aiDecisions: 'AI निर्णय',
+    officerActions: 'अधिकारी कृती',
+    actorAll: 'सर्व क्रियाकलाप',
+    actorAi: 'AI सिस्टम',
+    actorOfficer: 'अधिकारी',
+    actionAll: 'सर्व कृती',
+    from: 'पासून',
+    to: 'पर्यंत',
+    exportCsv: 'CSV निर्यात',
+    searchPlaceholder: 'क्रियाकलाप, तक्रार #, अधिकारी शोधा…',
+    colWhen: 'केव्हा',
+    colActor: 'कर्ता',
+    colAction: 'कृती',
+    colTarget: 'तक्रार',
+    colDetail: 'तपशील',
+    aiSystem: 'AI सिस्टम',
+    officer: 'अधिकारी',
+    noResults: 'या फिल्टरशी कोणताही क्रियाकलाप जुळत नाही.',
+    showingEvents: 'घटना',
   },
   topbar: {
     searchPlaceholder: 'तक्रारी, श्रेणी, तालुका शोधा…',

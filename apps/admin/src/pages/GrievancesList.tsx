@@ -147,7 +147,7 @@ function Row({ row, onClick }: { row: GrievanceRow; onClick: () => void }) {
     >
       <td className="px-4 py-3">
         <div className="flex items-center gap-2 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-          {row.sensitive && <Lock className="h-3 w-3 text-rose-500" />}#{row.grievance_id}
+          {row.sensitive && <Lock className="h-3 w-3 text-red-500" />}#{row.grievance_id}
         </div>
         {row.incident_id && (
           <div className="mt-0.5 flex items-center gap-0.5 text-[11px] text-zinc-400">
