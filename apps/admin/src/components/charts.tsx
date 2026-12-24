@@ -3,6 +3,7 @@ import {
   AreaChart,
   Bar,
   BarChart,
+  CartesianGrid,
   Cell,
   Legend,
   Pie,
@@ -45,22 +46,24 @@ function ChartCard({
 }) {
   return (
     <div className={`card p-5 ${className ?? ''}`}>
-      <div className="mb-4">
+      <div className="mb-5 flex items-baseline justify-between gap-3">
         <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
-        {subtitle && <p className="text-xs text-zinc-500">{subtitle}</p>}
+        {subtitle && <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{subtitle}</p>}
       </div>
       {children}
     </div>
   )
 }
 
+const GRID = 'rgba(113,113,122,0.14)'
 const tooltipStyle = {
   borderRadius: 10,
-  border: '1px solid rgba(113,113,122,0.3)',
-  background: 'rgba(24,24,27,0.92)',
+  border: '1px solid rgba(113,113,122,0.28)',
+  background: 'rgba(24,24,27,0.94)',
   color: '#fafafa',
   fontSize: 12,
-  padding: '8px 10px',
+  padding: '8px 11px',
+  boxShadow: '0 6px 24px -8px rgba(0,0,0,0.4)',
 }
 
 export function TrendChart({ trend }: { trend: StatsResponse['trend'] }) {
@@ -80,10 +83,11 @@ export function TrendChart({ trend }: { trend: StatsResponse['trend'] }) {
               <stop offset="95%" stopColor={SERIES.resolved} stopOpacity={0} />
             </linearGradient>
           </defs>
-          <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#a1a1aa' }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+          <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="3 3" />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#a1a1aa' }} tickLine={false} axisLine={false} interval="preserveStartEnd" dy={4} />
           <YAxis tick={{ fontSize: 11, fill: '#a1a1aa' }} tickLine={false} axisLine={false} allowDecimals={false} width={32} />
-          <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: '#d4d4d8' }} />
-          <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+          <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: '#d4d4d8', marginBottom: 2 }} cursor={{ stroke: GRID, strokeWidth: 1 }} />
+          <Legend iconType="circle" wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
           <Area
             type="monotone"
             dataKey="submitted"
@@ -91,6 +95,8 @@ export function TrendChart({ trend }: { trend: StatsResponse['trend'] }) {
             stroke={SERIES.submitted}
             strokeWidth={2}
             fill="url(#gSub)"
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 0 }}
           />
           <Area
             type="monotone"
@@ -99,6 +105,8 @@ export function TrendChart({ trend }: { trend: StatsResponse['trend'] }) {
             stroke={SERIES.resolved}
             strokeWidth={2}
             fill="url(#gRes)"
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 0 }}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -135,6 +143,7 @@ export function CategoryBreakdown({ data }: { data: StatsResponse['by_category']
     <ChartCard title={t.charts.categoryBreakdown}>
       <ResponsiveContainer width="100%" height={260}>
         <BarChart data={rows} layout="vertical" margin={{ left: 8, right: 16 }}>
+          <CartesianGrid horizontal={false} stroke={GRID} strokeDasharray="3 3" />
           <XAxis type="number" hide allowDecimals={false} />
           <YAxis
             type="category"
@@ -159,6 +168,7 @@ export function DepartmentBreakdown({ data }: { data: StatsResponse['by_departme
     <ChartCard title={t.charts.departmentBreakdown}>
       <ResponsiveContainer width="100%" height={260}>
         <BarChart data={rows} margin={{ left: -18, right: 8, top: 4 }}>
+          <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="3 3" />
           <XAxis
             dataKey="name"
             tick={{ fontSize: 10, fill: '#a1a1aa' }}

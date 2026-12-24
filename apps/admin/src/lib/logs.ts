@@ -12,10 +12,28 @@ export interface LogRow {
   category_label: string
   taluka: string
   actor: AuditActor
+  /** Best-available officer identity for officer rows (email or name). */
+  officer?: string | null
   action: string
   detail?: string
   model_meta?: Record<string, unknown> | null
   created_at: string // ISO
+}
+
+/** Pull an officer email out of a detail string, if present (e.g. "Assigned to x@y"). */
+function officerFromDetail(detail?: string): string | null {
+  if (!detail) return null
+  const m = detail.match(/[\w.+-]+@[\w.-]+\.\w+/)
+  return m ? m[0] : null
+}
+
+/** Compact initials for an email/name, e.g. "s.deshmukh@…" → "SD". */
+export function officerInitials(id?: string | null): string {
+  if (!id) return 'OF'
+  const local = id.split('@')[0]
+  const parts = local.split(/[._-]+/).filter(Boolean)
+  const letters = (parts.length >= 2 ? [parts[0][0], parts[1][0]] : [local[0], local[1] ?? '']).join('')
+  return letters.toUpperCase() || 'OF'
 }
 
 /** Flatten all audit trails into a single newest-first feed. */
@@ -29,6 +47,10 @@ export function buildLogRows(grievances: Grievance[]): LogRow[] {
         category_label: g.category_label,
         taluka: g.broad_location_taluka,
         actor: e.actor,
+        officer:
+          e.actor === 'officer'
+            ? officerFromDetail(e.detail) ?? g.assigned_officer ?? null
+            : null,
         action: e.action,
         detail: e.detail,
         model_meta: e.model_meta,

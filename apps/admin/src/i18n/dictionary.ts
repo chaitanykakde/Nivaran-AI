@@ -94,6 +94,9 @@ export interface Dict {
     totalGrievances: string
     totalIncidents: string
     closed: string
+    resolutionRate: string
+    awaitingReview: string
+    pastDue: string
   }
   charts: {
     trendTitle: string
@@ -312,6 +315,9 @@ const en: Dict = {
     totalGrievances: 'Total grievances',
     totalIncidents: 'Incidents',
     closed: 'Closed',
+    resolutionRate: 'resolution rate',
+    awaitingReview: 'awaiting review',
+    pastDue: 'past due',
   },
   charts: {
     trendTitle: 'Submissions vs resolutions',
@@ -495,6 +501,9 @@ const hi: Dict = {
     totalGrievances: 'कुल शिकायतें',
     totalIncidents: 'घटनाएँ',
     closed: 'बंद',
+    resolutionRate: 'समाधान दर',
+    awaitingReview: 'समीक्षा शेष',
+    pastDue: 'समय-सीमा पार',
   },
   charts: {
     trendTitle: 'प्रस्तुतियाँ बनाम निराकरण',
@@ -678,6 +687,9 @@ const mr: Dict = {
     totalGrievances: 'एकूण तक्रारी',
     totalIncidents: 'घटना',
     closed: 'बंद',
+    resolutionRate: 'निराकरण दर',
+    awaitingReview: 'पुनरावलोकन बाकी',
+    pastDue: 'मुदत उलटली',
   },
   charts: {
     trendTitle: 'सादर विरुद्ध निराकरण',

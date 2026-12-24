@@ -46,9 +46,21 @@ const PRIORITY_STYLES: Record<Priority, string> = {
     'bg-red-50 text-red-600 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/25',
 }
 
+const PRIORITY_DOT: Record<Priority, string> = {
+  LOW: 'bg-zinc-400',
+  MEDIUM: 'bg-zinc-500',
+  HIGH: 'bg-amber-600',
+  CRITICAL: 'bg-red-600',
+}
+
 export function PriorityBadge({ priority }: { priority: Priority }) {
   const { priorityLabel } = useI18n()
-  return <span className={clsx('chip', PRIORITY_STYLES[priority])}>{priorityLabel(priority)}</span>
+  return (
+    <span className={clsx('chip', PRIORITY_STYLES[priority])}>
+      <span className={clsx('h-1.5 w-1.5 rounded-full', PRIORITY_DOT[priority])} />
+      {priorityLabel(priority)}
+    </span>
+  )
 }
 
 // Human review uses the single brand accent (it is not a status).
