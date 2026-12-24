@@ -3,7 +3,7 @@ name: deploy-backend
 # Deploys the Dockerized backend (API + worker) to the EC2 host on push to
 # `backend`. The test gate must pass before any deploy.
 #
-# Required GitHub Secrets:
+# Required GitHub Variables:
 #   EC2_HOST         - EC2 public IP / DNS
 #   EC2_USER         - ssh user (ec2-user for Amazon Linux 2023)
 #   EC2_SSH_KEY      - private SSH key matching the instance key pair
@@ -47,35 +47,48 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Configure AWS credentials (OIDC, optional)
-        if: ${{ secrets.AWS_ROLE_ARN != '' }}
+        if: vars.AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ap-south-1
 
       - name: Set up SSH
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_SSH_KEY: ${{ vars.EC2_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_ed25519
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
 
       - name: Sync repo to EC2
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
         run: |
           rsync -az --delete \
             --exclude '.git' --exclude '.venv' --exclude '.local' --exclude 'vishal-docs' \
             --exclude '*.tfstate*' --exclude '.terraform' --exclude '.env' \
             -e "ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no" \
-            ./ "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:/opt/nivaran/"
+            ./ "${EC2_USER}@${EC2_HOST}:/opt/nivaran/"
 
       - name: Write runtime env + deploy
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
+          NIVARAN_ENV_B64: ${{ vars.NIVARAN_ENV_B64 }}
         run: |
           ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
-            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
-            "printf '%s' '${{ secrets.NIVARAN_ENV_B64 }}' | base64 -d > /opt/nivaran/.env && chmod +x /opt/nivaran/infra/docker/deploy.sh && /opt/nivaran/infra/docker/deploy.sh"
+            "${EC2_USER}@${EC2_HOST}" \
+            "printf '%s' '${NIVARAN_ENV_B64}' | base64 -d > /opt/nivaran/.env && chmod +x /opt/nivaran/infra/docker/deploy.sh && /opt/nivaran/infra/docker/deploy.sh"
 
       - name: Smoke check (health + worker up)
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER }}
         run: |
           ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=no \
-            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "${EC2_USER}@${EC2_HOST}" \
             "curl -fsS http://127.0.0.1:8000/health && echo && docker compose -f /opt/nivaran/infra/docker/compose.ec2.yml ps"
