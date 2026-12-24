@@ -55,11 +55,12 @@ resource "aws_security_group" "ec2" {
   }
 
   ingress {
-    description = "App port from operator"
+    # Public client-facing API (web/mobile). SSH (22) above stays operator-only.
+    description = "App port public"
     from_port   = var.app_port
     to_port     = var.app_port
     protocol    = "tcp"
-    cidr_blocks = [var.operator_cidr]
+    cidr_blocks = ["0.0.0.0/0"]
   }
 
   egress {

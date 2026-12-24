@@ -5,13 +5,28 @@ and public grievance routes; WhatsApp, LangGraph, SSE, SQS workers and officer
 RBAC are parked for Part 2+.
 """
 
+import os
+
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from domain.draft_service import DraftServiceError
 from routers import admin, agent, grievances, intake
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
+
+# CORS: allow browser clients (apps/web) to call the API. Auth is header/query
+# token based (no cookies), so a wildcard origin is safe here. Restrict in prod
+# by setting CORS_ALLOW_ORIGINS to a comma-separated list of allowed origins.
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
