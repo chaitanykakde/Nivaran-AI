@@ -11,14 +11,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from domain.classify import KNOWN_TALUKAS
+
 router = APIRouter(prefix="/api/reference", tags=["reference"])
 
-#: Nanded district talukas (closed set used by the taluka resolver).
-TALUKAS: list[str] = [
-    "Ardhapur", "Bhokar", "Biloli", "Degloor", "Dharmabad", "Hadgaon",
-    "Himayatnagar", "Kandhar", "Kinwat", "Loha", "Mahur", "Mudkhed",
-    "Mukhed", "Naigaon", "Nanded", "Umri",
-]
+#: Nanded district talukas — single source of truth is the classifier's closed set,
+#: so the UI dropdown and the server-side taluka resolver can never drift apart.
+TALUKAS: list[str] = list(KNOWN_TALUKAS)
 
 #: Category master (id, human label, sensitivity flag). Sensitive categories force
 #: MASKED_RELAY privacy server-side regardless of what the client sends.

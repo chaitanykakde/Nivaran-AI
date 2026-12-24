@@ -23,7 +23,7 @@ def test_analyze_deterministic_fallback_classifies_and_scrubs():
 
 
 def test_analyze_flags_sensitive_category():
-    r = client.post("/api/intake/agent/analyze", json={"text": "I want to report a bribe by an officer"})
+    r = client.post("/api/intake/agent/analyze", json={"text": "a woman is facing harassment near the market"})
     b = r.json()
     assert b["sensitive"] is True
     assert b["privacy_mode"] == "MASKED_RELAY"

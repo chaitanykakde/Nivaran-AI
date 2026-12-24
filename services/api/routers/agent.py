@@ -99,6 +99,13 @@ def analyze(req: AnalyzeRequest):
     else:
         # Offline/default: deterministic keyword classifier (no LLM, no DB).
         pol = classify(scrubbed)
+        if pol is None:
+            # No civic category matched -> ask for a clearer description (no grievance filed).
+            return JSONResponse(status_code=200, content={
+                "mode": "needs_more_info",
+                "questions": [tr("describe", req.language)],
+                "scrubbed_text": scrubbed,
+            })
         flagged = bool(pol.sensitive or pol.identity_hiding)
         resp = AnalyzeResponse(
             mode="deterministic",

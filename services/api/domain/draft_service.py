@@ -158,6 +158,11 @@ class DraftService:
 
         # Intake-agent (LLM) classifier when configured, else deterministic keywords.
         policy = self._classifier(draft.scrubbed_text) if self._classifier else classify(draft.scrubbed_text)
+        if policy is None:
+            # No civic category could be determined: never file a mislabeled grievance.
+            # Leave category unset so _recompute_slots asks for a proper description.
+            draft.category_id = None
+            return scrubbed
         draft.category_id = policy.category_id
         draft.category_label = policy.category_label
         draft.responsible_department_id = policy.department_id

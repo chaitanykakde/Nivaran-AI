@@ -28,7 +28,7 @@ def test_officer_token_enforced_and_reopen_flow(monkeypatch):
         "channel": "WEB", "message_id": "rbac-1", "text": "garbage dumping problem"}).json()
     did, tok = s["draft_id"], s["stream_token"]
     client.post(f"/api/intake/session/{did}/reply?stream_token={tok}",
-                json={"message_id": "rbac-1r", "text": "near Paithan"})
+                json={"message_id": "rbac-1r", "text": "near Nanded"})
     commit = client.post(f"/api/intake/session/{did}/confirm?stream_token={tok}").json()
     grv = commit["grievance_id"]
     client.post(f"/api/grievances/{grv}/feedback",

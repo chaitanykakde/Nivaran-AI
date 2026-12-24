@@ -89,7 +89,7 @@ def test_service_guest_dispute_rejected_without_valid_receipt():
     # Drive a full commit to get a real grievance, then dispute with a wrong token.
     start = svc.start_session(StartSessionRequest(channel="WEB", message_id="m1", text="water leak"))
     draft = svc._repo.get_draft(start.draft_id)  # type: ignore
-    svc.reply(draft, ReplyRequest(message_id="m2", text="near Paithan, fully stopped"))
+    svc.reply(draft, ReplyRequest(message_id="m2", text="near Nanded, fully stopped"))
     commit = svc.confirm(draft)
     with pytest.raises(DraftServiceError) as ei:
         svc.feedback(commit.grievance_id, FeedbackRequest(decision="DISPUTE", receipt_token="bad"),
@@ -106,7 +106,7 @@ def test_service_guest_dispute_rejected_without_valid_receipt():
 def test_sensitive_category_forces_masked_relay_even_when_authenticated():
     svc = _new_service()
     resp = svc.start_session(StartSessionRequest(
-        channel="WEB", message_id="m9", text="I want to report a bribe by an officer",
+        channel="WEB", message_id="m9", text="a woman is being harassed by a neighbour",
         is_authenticated=True,
     ))
     assert resp.draft_card.privacy_mode == PrivacyMode.MASKED_RELAY

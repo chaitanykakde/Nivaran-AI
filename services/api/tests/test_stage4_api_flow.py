@@ -34,17 +34,17 @@ def test_full_happy_path_flow():
     token = body["stream_token"]
     assert token and body["status"] == "NEEDS_INFO"
     assert 1 <= len(body["questions"]) <= 3           # 2-3 grouped questions, never >3
-    assert body["draft_card"]["category_id"] == "C004"  # water -> Water Supply
+    assert body["draft_card"]["category_id"] == "C003"  # water pipe leak -> Pipeline leakage
 
     # 2) reply with the missing location -> AWAITING_CONFIRM, no more questions
     r = client.post(f"/api/intake/session/{draft_id}/reply?stream_token={token}", json={
-        "message_id": "flow-1-r", "text": "It is near Paithan bus stand, supply fully stopped",
+        "message_id": "flow-1-r", "text": "It is near Nanded bus stand, supply fully stopped",
     })
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "AWAITING_CONFIRM"
     assert body["questions"] == []
-    assert body["draft_card"]["broad_location_taluka"] == "Paithan"
+    assert body["draft_card"]["broad_location_taluka"] == "Nanded"
 
     # 3) confirm -> #GRV + one-time receipt + SUBMITTED, and SQS handoff published
     r = client.post(f"/api/intake/session/{draft_id}/confirm?stream_token={token}")
@@ -87,7 +87,7 @@ def test_reply_requires_stream_token():
     draft_id = r.json()["draft_id"]
     # No token -> 401
     r = client.post(f"/api/intake/session/{draft_id}/reply", json={
-        "message_id": "flow-2-r", "text": "near Paithan",
+        "message_id": "flow-2-r", "text": "near Nanded",
     })
     assert r.status_code == 401
 
@@ -104,13 +104,35 @@ def test_start_is_idempotent_by_channel_message_id():
 
 
 def test_clarification_rounds_capped_at_three():
-    r = _start(mid="cap-1", text="there is an issue")  # vague -> stays NEEDS_INFO
+    # A classified complaint (water) that keeps missing its location: the taluka
+    # slot cap forces readiness after <=3 rounds.
+    r = _start(mid="cap-1", text="water supply has stopped completely")
     draft_id = r.json()["draft_id"]
     token = r.json()["stream_token"]
+    assert r.json()["draft_card"]["category_id"] == "C004"
     last = None
     for i in range(5):  # push well past the cap
         last = client.post(f"/api/intake/session/{draft_id}/reply?stream_token={token}", json={
-            "message_id": f"cap-1-{i}", "text": "still vague, no location",
+            "message_id": f"cap-1-{i}", "text": "it is still happening, not sure of the area",
         }).json()
     assert last["loop_round"] <= 3
     assert last["status"] == "AWAITING_CONFIRM"  # cap forces readiness
+
+
+def test_junk_input_never_becomes_a_grievance():
+    # Gibberish / non-civic text has no category -> the agent keeps asking for a
+    # proper description and never reaches AWAITING_CONFIRM (no false grievances).
+    r = _start(mid="junk-1", text="asdfgh qwerty zxcv")
+    draft_id = r.json()["draft_id"]
+    token = r.json()["stream_token"]
+    assert r.json()["status"] == "NEEDS_INFO"
+    assert r.json()["draft_card"]["category_id"] is None
+    for i in range(5):
+        last = client.post(f"/api/intake/session/{draft_id}/reply?stream_token={token}", json={
+            "message_id": f"junk-1-{i}", "text": "blah blah something near Nanded",
+        }).json()
+    assert last["status"] == "NEEDS_INFO"          # still no civic category
+    assert last["draft_card"]["category_id"] is None
+    # Confirming an un-categorized draft is rejected.
+    c = client.post(f"/api/intake/session/{draft_id}/confirm?stream_token={token}")
+    assert c.status_code == 409
