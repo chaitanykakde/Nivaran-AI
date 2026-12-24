@@ -1,0 +1,678 @@
+// ---------------------------------------------------------------------------
+// Typed i18n dictionary for the officer console CHROME (English / हिंदी / मराठी).
+//
+// Only UI chrome is localized — nav, titles, table headers, filter labels,
+// stat titles, buttons, status/priority badge labels, empty/loading states.
+// Grievance CONTENT (scrubbed summaries, audit text) stays as authored.
+// ---------------------------------------------------------------------------
+
+import type { GrievanceStatus, Priority, PrivacyMode } from '../lib/types'
+
+export type Lang = 'en' | 'hi' | 'mr'
+
+export const LANGS: { code: Lang; label: string; short: string }[] = [
+  { code: 'en', label: 'English', short: 'EN' },
+  { code: 'hi', label: 'हिंदी', short: 'हि' },
+  { code: 'mr', label: 'मराठी', short: 'मर' },
+]
+
+export interface Dict {
+  app: {
+    name: string
+    console: string
+    demoData: string
+    demoDataNote: string
+  }
+  nav: {
+    dashboard: string
+    grievances: string
+    incidents: string
+    queue: string
+    settings: string
+    sectionMain: string
+    sectionManage: string
+  }
+  topbar: {
+    searchPlaceholder: string
+    language: string
+    theme: string
+  }
+  common: {
+    loading: string
+    noResults: string
+    noResultsHint: string
+    back: string
+    viewAll: string
+    all: string
+    showing: string
+    results: string
+    page: string
+    of: string
+    prev: string
+    next: string
+    clearFilters: string
+    rowsPerPage: string
+    unassigned: string
+    yes: string
+    no: string
+    na: string
+  }
+  stats: {
+    open: string
+    inReview: string
+    resolved: string
+    disputed: string
+    humanReviewQueue: string
+    slaBreaches: string
+    totalGrievances: string
+    totalIncidents: string
+    closed: string
+  }
+  charts: {
+    trendTitle: string
+    trendSubtitle: string
+    submitted: string
+    resolvedSeries: string
+    categoryBreakdown: string
+    departmentBreakdown: string
+    recentGrievances: string
+    statusMix: string
+  }
+  table: {
+    grv: string
+    status: string
+    category: string
+    department: string
+    taluka: string
+    priority: string
+    humanReview: string
+    submitted: string
+    updated: string
+    actions: string
+  }
+  filters: {
+    title: string
+    status: string
+    category: string
+    department: string
+    taluka: string
+    priority: string
+    humanReviewOnly: string
+    search: string
+    dateFrom: string
+    dateTo: string
+  }
+  detail: {
+    caseDetail: string
+    summary: string
+    auditTrail: string
+    precedents: string
+    precedentsHint: string
+    incident: string
+    partOfIncident: string
+    assignedOfficer: string
+    slaDue: string
+    slaBreached: string
+    submittedAt: string
+    updatedAt: string
+    privacyMode: string
+    locality: string
+    category: string
+    department: string
+    urgency: string
+    humanReviewRequired: string
+    similarity: string
+    noAudit: string
+    noPrecedents: string
+    traceLink: string
+    maskedIdentity: string
+    actionsTitle: string
+    recordedBy: string
+  }
+  actions: {
+    assign: string
+    resolve: string
+    reopen: string
+    close: string
+    changePriority: string
+    selectOfficer: string
+    resolutionNote: string
+    resolutionPlaceholder: string
+    confirm: string
+    cancel: string
+    lockedNote: string
+    assignTitle: string
+    resolveTitle: string
+    priorityTitle: string
+  }
+  incidents: {
+    title: string
+    subtitle: string
+    members: string
+    memberCases: string
+    cluster: string
+    size: string
+    created: string
+    detailTitle: string
+  }
+  badges: {
+    sensitive: string
+    humanReview: string
+    aiSystem: string
+    officer: string
+  }
+  settings: {
+    title: string
+    subtitle: string
+    phaseNote: string
+    apiMode: string
+    demo: string
+    live: string
+  }
+}
+
+export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
+  en: {
+    SUBMITTED: 'Submitted',
+    IN_REVIEW: 'In review',
+    RESOLVED: 'Resolved',
+    DISPUTED: 'Disputed',
+    CLOSED: 'Closed',
+  },
+  hi: {
+    SUBMITTED: 'प्रस्तुत',
+    IN_REVIEW: 'समीक्षा में',
+    RESOLVED: 'सुलझाया',
+    DISPUTED: 'विवादित',
+    CLOSED: 'बंद',
+  },
+  mr: {
+    SUBMITTED: 'सादर',
+    IN_REVIEW: 'पुनरावलोकनात',
+    RESOLVED: 'निराकरण',
+    DISPUTED: 'विवादित',
+    CLOSED: 'बंद',
+  },
+}
+
+export const PRIORITY_LABELS: Record<Lang, Record<Priority, string>> = {
+  en: { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High', CRITICAL: 'Critical' },
+  hi: { LOW: 'कम', MEDIUM: 'मध्यम', HIGH: 'उच्च', CRITICAL: 'अत्यावश्यक' },
+  mr: { LOW: 'कमी', MEDIUM: 'मध्यम', HIGH: 'उच्च', CRITICAL: 'अत्यावश्यक' },
+}
+
+export const PRIVACY_LABELS: Record<Lang, Record<PrivacyMode, string>> = {
+  en: { ANONYMOUS: 'Anonymous', MASKED_RELAY: 'Masked relay', IDENTIFIED: 'Identified' },
+  hi: { ANONYMOUS: 'गुमनाम', MASKED_RELAY: 'मास्क्ड रिले', IDENTIFIED: 'पहचाना गया' },
+  mr: { ANONYMOUS: 'निनावी', MASKED_RELAY: 'मास्क्ड रिले', IDENTIFIED: 'ओळख पटलेली' },
+}
+
+const en: Dict = {
+  app: {
+    name: 'Nivaran AI',
+    console: 'Officer Console',
+    demoData: 'Demo data',
+    demoDataNote: 'Running on bundled seed data — no backend calls. Actions update locally.',
+  },
+  nav: {
+    dashboard: 'Dashboard',
+    grievances: 'Grievances',
+    incidents: 'Incidents',
+    queue: 'Review queue',
+    settings: 'Settings',
+    sectionMain: 'Overview',
+    sectionManage: 'Manage',
+  },
+  topbar: {
+    searchPlaceholder: 'Search grievances, categories, talukas…',
+    language: 'Language',
+    theme: 'Theme',
+  },
+  common: {
+    loading: 'Loading…',
+    noResults: 'No grievances found',
+    noResultsHint: 'Try adjusting filters or clearing the search.',
+    back: 'Back',
+    viewAll: 'View all',
+    all: 'All',
+    showing: 'Showing',
+    results: 'results',
+    page: 'Page',
+    of: 'of',
+    prev: 'Previous',
+    next: 'Next',
+    clearFilters: 'Clear filters',
+    rowsPerPage: 'Rows',
+    unassigned: 'Unassigned',
+    yes: 'Yes',
+    no: 'No',
+    na: '—',
+  },
+  stats: {
+    open: 'Open (submitted)',
+    inReview: 'In review',
+    resolved: 'Resolved',
+    disputed: 'Disputed',
+    humanReviewQueue: 'Human-review queue',
+    slaBreaches: 'SLA breaches',
+    totalGrievances: 'Total grievances',
+    totalIncidents: 'Incidents',
+    closed: 'Closed',
+  },
+  charts: {
+    trendTitle: 'Submissions vs resolutions',
+    trendSubtitle: 'Last 14 days',
+    submitted: 'Submitted',
+    resolvedSeries: 'Resolved',
+    categoryBreakdown: 'Top categories',
+    departmentBreakdown: 'By department',
+    recentGrievances: 'Recent grievances',
+    statusMix: 'Status mix',
+  },
+  table: {
+    grv: 'Grievance',
+    status: 'Status',
+    category: 'Category',
+    department: 'Department',
+    taluka: 'Taluka',
+    priority: 'Priority',
+    humanReview: 'Review',
+    submitted: 'Submitted',
+    updated: 'Updated',
+    actions: 'Actions',
+  },
+  filters: {
+    title: 'Filters',
+    status: 'Status',
+    category: 'Category',
+    department: 'Department',
+    taluka: 'Taluka',
+    priority: 'Priority',
+    humanReviewOnly: 'Human review only',
+    search: 'Search',
+    dateFrom: 'From',
+    dateTo: 'To',
+  },
+  detail: {
+    caseDetail: 'Case detail',
+    summary: 'Scrubbed summary',
+    auditTrail: 'Audit timeline',
+    precedents: 'Similar precedents',
+    precedentsHint: 'Top-k similar historical cases (RAG)',
+    incident: 'Incident',
+    partOfIncident: 'Part of incident',
+    assignedOfficer: 'Assigned officer',
+    slaDue: 'SLA due',
+    slaBreached: 'SLA breached',
+    submittedAt: 'Submitted',
+    updatedAt: 'Last updated',
+    privacyMode: 'Privacy',
+    locality: 'Locality',
+    category: 'Category',
+    department: 'Department',
+    urgency: 'Priority',
+    humanReviewRequired: 'Human review required',
+    similarity: 'match',
+    noAudit: 'No audit entries yet.',
+    noPrecedents: 'No similar precedents found.',
+    traceLink: 'View AI trace',
+    maskedIdentity: 'Identity masked',
+    actionsTitle: 'Officer actions',
+    recordedBy: 'by',
+  },
+  actions: {
+    assign: 'Assign',
+    resolve: 'Resolve',
+    reopen: 'Reopen',
+    close: 'Close',
+    changePriority: 'Priority',
+    selectOfficer: 'Select officer',
+    resolutionNote: 'Resolution note',
+    resolutionPlaceholder: 'Describe the corrective action taken…',
+    confirm: 'Confirm',
+    cancel: 'Cancel',
+    lockedNote: 'Human review required — auto-close disabled for this category.',
+    assignTitle: 'Assign to officer',
+    resolveTitle: 'Resolve grievance',
+    priorityTitle: 'Change priority',
+  },
+  incidents: {
+    title: 'Incidents',
+    subtitle: 'Clustered grievances (#INC) sharing a category and taluka',
+    members: 'members',
+    memberCases: 'Member cases',
+    cluster: 'Cluster',
+    size: 'Size',
+    created: 'Opened',
+    detailTitle: 'Incident detail',
+  },
+  badges: {
+    sensitive: 'Sensitive',
+    humanReview: 'Human review',
+    aiSystem: 'AI system',
+    officer: 'Officer',
+  },
+  settings: {
+    title: 'Settings',
+    subtitle: 'Phase 2 — officer accounts & RBAC (designed, not enabled in the demo)',
+    phaseNote:
+      'Login/sign-up is intentionally omitted in phase 1. The real console authenticates via a server-side officer bearer token (never exposed to the browser).',
+    apiMode: 'Data source',
+    demo: 'Seed data (demo)',
+    live: 'Live admin API',
+  },
+}
+
+const hi: Dict = {
+  app: {
+    name: 'निवारण AI',
+    console: 'अधिकारी कंसोल',
+    demoData: 'डेमो डेटा',
+    demoDataNote: 'बंडल किए गए सीड डेटा पर चल रहा है — कोई बैकएंड कॉल नहीं। कार्य स्थानीय रूप से अपडेट होते हैं।',
+  },
+  nav: {
+    dashboard: 'डैशबोर्ड',
+    grievances: 'शिकायतें',
+    incidents: 'घटनाएँ',
+    queue: 'समीक्षा कतार',
+    settings: 'सेटिंग्स',
+    sectionMain: 'अवलोकन',
+    sectionManage: 'प्रबंधन',
+  },
+  topbar: {
+    searchPlaceholder: 'शिकायतें, श्रेणियाँ, तालुका खोजें…',
+    language: 'भाषा',
+    theme: 'थीम',
+  },
+  common: {
+    loading: 'लोड हो रहा है…',
+    noResults: 'कोई शिकायत नहीं मिली',
+    noResultsHint: 'फ़िल्टर बदलें या खोज साफ़ करें।',
+    back: 'वापस',
+    viewAll: 'सभी देखें',
+    all: 'सभी',
+    showing: 'दिखा रहे हैं',
+    results: 'परिणाम',
+    page: 'पृष्ठ',
+    of: 'का',
+    prev: 'पिछला',
+    next: 'अगला',
+    clearFilters: 'फ़िल्टर साफ़ करें',
+    rowsPerPage: 'पंक्तियाँ',
+    unassigned: 'असाइन नहीं',
+    yes: 'हाँ',
+    no: 'नहीं',
+    na: '—',
+  },
+  stats: {
+    open: 'खुली (प्रस्तुत)',
+    inReview: 'समीक्षा में',
+    resolved: 'सुलझाई गई',
+    disputed: 'विवादित',
+    humanReviewQueue: 'मानव-समीक्षा कतार',
+    slaBreaches: 'SLA उल्लंघन',
+    totalGrievances: 'कुल शिकायतें',
+    totalIncidents: 'घटनाएँ',
+    closed: 'बंद',
+  },
+  charts: {
+    trendTitle: 'प्रस्तुतियाँ बनाम निराकरण',
+    trendSubtitle: 'पिछले 14 दिन',
+    submitted: 'प्रस्तुत',
+    resolvedSeries: 'सुलझाई गई',
+    categoryBreakdown: 'शीर्ष श्रेणियाँ',
+    departmentBreakdown: 'विभाग अनुसार',
+    recentGrievances: 'हाल की शिकायतें',
+    statusMix: 'स्थिति मिश्रण',
+  },
+  table: {
+    grv: 'शिकायत',
+    status: 'स्थिति',
+    category: 'श्रेणी',
+    department: 'विभाग',
+    taluka: 'तालुका',
+    priority: 'प्राथमिकता',
+    humanReview: 'समीक्षा',
+    submitted: 'प्रस्तुत',
+    updated: 'अद्यतन',
+    actions: 'कार्य',
+  },
+  filters: {
+    title: 'फ़िल्टर',
+    status: 'स्थिति',
+    category: 'श्रेणी',
+    department: 'विभाग',
+    taluka: 'तालुका',
+    priority: 'प्राथमिकता',
+    humanReviewOnly: 'केवल मानव समीक्षा',
+    search: 'खोज',
+    dateFrom: 'से',
+    dateTo: 'तक',
+  },
+  detail: {
+    caseDetail: 'केस विवरण',
+    summary: 'साफ़ किया गया सारांश',
+    auditTrail: 'ऑडिट समयरेखा',
+    precedents: 'समान पूर्व-मामले',
+    precedentsHint: 'शीर्ष समान ऐतिहासिक मामले (RAG)',
+    incident: 'घटना',
+    partOfIncident: 'घटना का हिस्सा',
+    assignedOfficer: 'नियुक्त अधिकारी',
+    slaDue: 'SLA नियत',
+    slaBreached: 'SLA उल्लंघन',
+    submittedAt: 'प्रस्तुत',
+    updatedAt: 'अंतिम अद्यतन',
+    privacyMode: 'गोपनीयता',
+    locality: 'इलाका',
+    category: 'श्रेणी',
+    department: 'विभाग',
+    urgency: 'प्राथमिकता',
+    humanReviewRequired: 'मानव समीक्षा आवश्यक',
+    similarity: 'मेल',
+    noAudit: 'अभी तक कोई ऑडिट प्रविष्टि नहीं।',
+    noPrecedents: 'कोई समान पूर्व-मामला नहीं मिला।',
+    traceLink: 'AI ट्रेस देखें',
+    maskedIdentity: 'पहचान छिपाई गई',
+    actionsTitle: 'अधिकारी कार्य',
+    recordedBy: 'द्वारा',
+  },
+  actions: {
+    assign: 'असाइन करें',
+    resolve: 'सुलझाएँ',
+    reopen: 'पुनः खोलें',
+    close: 'बंद करें',
+    changePriority: 'प्राथमिकता',
+    selectOfficer: 'अधिकारी चुनें',
+    resolutionNote: 'निराकरण टिप्पणी',
+    resolutionPlaceholder: 'की गई सुधारात्मक कार्रवाई का वर्णन करें…',
+    confirm: 'पुष्टि करें',
+    cancel: 'रद्द करें',
+    lockedNote: 'मानव समीक्षा आवश्यक — इस श्रेणी के लिए ऑटो-क्लोज़ अक्षम।',
+    assignTitle: 'अधिकारी को असाइन करें',
+    resolveTitle: 'शिकायत सुलझाएँ',
+    priorityTitle: 'प्राथमिकता बदलें',
+  },
+  incidents: {
+    title: 'घटनाएँ',
+    subtitle: 'एक श्रेणी व तालुका साझा करने वाली क्लस्टर शिकायतें (#INC)',
+    members: 'सदस्य',
+    memberCases: 'सदस्य केस',
+    cluster: 'क्लस्टर',
+    size: 'आकार',
+    created: 'खोला गया',
+    detailTitle: 'घटना विवरण',
+  },
+  badges: {
+    sensitive: 'संवेदनशील',
+    humanReview: 'मानव समीक्षा',
+    aiSystem: 'AI सिस्टम',
+    officer: 'अधिकारी',
+  },
+  settings: {
+    title: 'सेटिंग्स',
+    subtitle: 'चरण 2 — अधिकारी खाते व RBAC (डिज़ाइन किया गया, डेमो में सक्षम नहीं)',
+    phaseNote:
+      'चरण 1 में लॉगिन/साइन-अप जानबूझकर नहीं है। वास्तविक कंसोल सर्वर-साइड अधिकारी बियरर टोकन से प्रमाणित होता है (ब्राउज़र को कभी उजागर नहीं)।',
+    apiMode: 'डेटा स्रोत',
+    demo: 'सीड डेटा (डेमो)',
+    live: 'लाइव एडमिन API',
+  },
+}
+
+const mr: Dict = {
+  app: {
+    name: 'निवारण AI',
+    console: 'अधिकारी कन्सोल',
+    demoData: 'डेमो डेटा',
+    demoDataNote: 'बंडल केलेल्या सीड डेटावर चालू आहे — बॅकएंड कॉल नाहीत. क्रिया स्थानिक पातळीवर अपडेट होतात.',
+  },
+  nav: {
+    dashboard: 'डॅशबोर्ड',
+    grievances: 'तक्रारी',
+    incidents: 'घटना',
+    queue: 'पुनरावलोकन रांग',
+    settings: 'सेटिंग्ज',
+    sectionMain: 'आढावा',
+    sectionManage: 'व्यवस्थापन',
+  },
+  topbar: {
+    searchPlaceholder: 'तक्रारी, श्रेणी, तालुका शोधा…',
+    language: 'भाषा',
+    theme: 'थीम',
+  },
+  common: {
+    loading: 'लोड होत आहे…',
+    noResults: 'कोणतीही तक्रार आढळली नाही',
+    noResultsHint: 'फिल्टर बदला किंवा शोध साफ करा.',
+    back: 'मागे',
+    viewAll: 'सर्व पहा',
+    all: 'सर्व',
+    showing: 'दाखवत आहे',
+    results: 'निकाल',
+    page: 'पृष्ठ',
+    of: 'पैकी',
+    prev: 'मागील',
+    next: 'पुढील',
+    clearFilters: 'फिल्टर साफ करा',
+    rowsPerPage: 'ओळी',
+    unassigned: 'नियुक्त नाही',
+    yes: 'होय',
+    no: 'नाही',
+    na: '—',
+  },
+  stats: {
+    open: 'खुल्या (सादर)',
+    inReview: 'पुनरावलोकनात',
+    resolved: 'निराकरण',
+    disputed: 'विवादित',
+    humanReviewQueue: 'मानवी-पुनरावलोकन रांग',
+    slaBreaches: 'SLA उल्लंघने',
+    totalGrievances: 'एकूण तक्रारी',
+    totalIncidents: 'घटना',
+    closed: 'बंद',
+  },
+  charts: {
+    trendTitle: 'सादर विरुद्ध निराकरण',
+    trendSubtitle: 'मागील 14 दिवस',
+    submitted: 'सादर',
+    resolvedSeries: 'निराकरण',
+    categoryBreakdown: 'शीर्ष श्रेणी',
+    departmentBreakdown: 'विभागानुसार',
+    recentGrievances: 'अलीकडील तक्रारी',
+    statusMix: 'स्थिती मिश्रण',
+  },
+  table: {
+    grv: 'तक्रार',
+    status: 'स्थिती',
+    category: 'श्रेणी',
+    department: 'विभाग',
+    taluka: 'तालुका',
+    priority: 'प्राधान्य',
+    humanReview: 'पुनरावलोकन',
+    submitted: 'सादर',
+    updated: 'अद्ययावत',
+    actions: 'क्रिया',
+  },
+  filters: {
+    title: 'फिल्टर',
+    status: 'स्थिती',
+    category: 'श्रेणी',
+    department: 'विभाग',
+    taluka: 'तालुका',
+    priority: 'प्राधान्य',
+    humanReviewOnly: 'फक्त मानवी पुनरावलोकन',
+    search: 'शोध',
+    dateFrom: 'पासून',
+    dateTo: 'पर्यंत',
+  },
+  detail: {
+    caseDetail: 'प्रकरण तपशील',
+    summary: 'साफ केलेला सारांश',
+    auditTrail: 'ऑडिट कालरेषा',
+    precedents: 'समान पूर्व-प्रकरणे',
+    precedentsHint: 'शीर्ष समान ऐतिहासिक प्रकरणे (RAG)',
+    incident: 'घटना',
+    partOfIncident: 'घटनेचा भाग',
+    assignedOfficer: 'नियुक्त अधिकारी',
+    slaDue: 'SLA देय',
+    slaBreached: 'SLA उल्लंघन',
+    submittedAt: 'सादर',
+    updatedAt: 'शेवटचे अद्ययावत',
+    privacyMode: 'गोपनीयता',
+    locality: 'परिसर',
+    category: 'श्रेणी',
+    department: 'विभाग',
+    urgency: 'प्राधान्य',
+    humanReviewRequired: 'मानवी पुनरावलोकन आवश्यक',
+    similarity: 'जुळणी',
+    noAudit: 'अद्याप ऑडिट नोंदी नाहीत.',
+    noPrecedents: 'समान पूर्व-प्रकरण आढळले नाही.',
+    traceLink: 'AI ट्रेस पहा',
+    maskedIdentity: 'ओळख लपवली',
+    actionsTitle: 'अधिकारी क्रिया',
+    recordedBy: 'द्वारे',
+  },
+  actions: {
+    assign: 'नियुक्त करा',
+    resolve: 'निराकरण करा',
+    reopen: 'पुन्हा उघडा',
+    close: 'बंद करा',
+    changePriority: 'प्राधान्य',
+    selectOfficer: 'अधिकारी निवडा',
+    resolutionNote: 'निराकरण टीप',
+    resolutionPlaceholder: 'केलेल्या सुधारात्मक कृतीचे वर्णन करा…',
+    confirm: 'निश्चित करा',
+    cancel: 'रद्द करा',
+    lockedNote: 'मानवी पुनरावलोकन आवश्यक — या श्रेणीसाठी ऑटो-क्लोज बंद.',
+    assignTitle: 'अधिकाऱ्याला नियुक्त करा',
+    resolveTitle: 'तक्रार निराकरण करा',
+    priorityTitle: 'प्राधान्य बदला',
+  },
+  incidents: {
+    title: 'घटना',
+    subtitle: 'एक श्रेणी व तालुका सामायिक करणाऱ्या क्लस्टर तक्रारी (#INC)',
+    members: 'सदस्य',
+    memberCases: 'सदस्य प्रकरणे',
+    cluster: 'क्लस्टर',
+    size: 'आकार',
+    created: 'उघडले',
+    detailTitle: 'घटना तपशील',
+  },
+  badges: {
+    sensitive: 'संवेदनशील',
+    humanReview: 'मानवी पुनरावलोकन',
+    aiSystem: 'AI सिस्टम',
+    officer: 'अधिकारी',
+  },
+  settings: {
+    title: 'सेटिंग्ज',
+    subtitle: 'टप्पा 2 — अधिकारी खाती व RBAC (रचना केली, डेमोमध्ये सक्षम नाही)',
+    phaseNote:
+      'टप्पा 1 मध्ये लॉगिन/साइन-अप मुद्दाम वगळले आहे. खरे कन्सोल सर्व्हर-साइड अधिकारी बेअरर टोकनने प्रमाणित होते (ब्राउझरला कधीही उघड होत नाही).',
+    apiMode: 'डेटा स्रोत',
+    demo: 'सीड डेटा (डेमो)',
+    live: 'लाइव्ह अ‍ॅडमिन API',
+  },
+}
+
+export const DICTIONARIES: Record<Lang, Dict> = { en, hi, mr }
