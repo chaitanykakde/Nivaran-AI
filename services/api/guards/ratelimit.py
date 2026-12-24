@@ -1,0 +1,51 @@
+"""In-process per-IP rate limiting (protects the public LLM endpoints).
+
+Fixed-window counter per client IP. Single-container deployment, so an in-memory
+limiter is sufficient. /health is exempt. Tune with RATE_LIMIT_PER_MIN.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections import defaultdict, deque
+
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, limit: int | None = None, window: int = 60) -> None:
+        super().__init__(app)
+        self.limit = limit if limit is not None else int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
+        self.window = window
+        self._hits: dict[str, deque] = defaultdict(deque)
+
+    def _client_ip(self, request) -> str:
+        fwd = request.headers.get("x-forwarded-for", "")
+        if fwd:
+            return fwd.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
+    async def dispatch(self, request, call_next):
+        if request.url.path == "/health" or request.method == "OPTIONS":
+            return await call_next(request)
+        ip = self._client_ip(request)
+        now = time.monotonic()
+        dq = self._hits[ip]
+        cutoff = now - self.window
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= self.limit:
+            retry = int(self.window - (now - dq[0])) + 1 if dq else self.window
+            return JSONResponse(
+                status_code=429,
+                # ACAO so browsers can read the 429 (this runs outside CORS middleware).
+                headers={"Retry-After": str(retry), "Access-Control-Allow-Origin": "*"},
+                content={"error": "rate_limited", "detail": "Too many requests — slow down and retry shortly."},
+            )
+        dq.append(now)
+        return await call_next(request)
+
+
+__all__ = ["RateLimitMiddleware"]

@@ -12,9 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from domain.draft_service import DraftServiceError
+from guards.ratelimit import RateLimitMiddleware
 from routers import admin, agent, grievances, intake
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
+
+# Per-IP rate limiting (protects the public LLM endpoints / credits).
+app.add_middleware(RateLimitMiddleware)
 
 # CORS: allow browser clients (apps/web) to call the API. Auth is header/query
 # token based (no cookies), so a wildcard origin is safe here. Restrict in prod

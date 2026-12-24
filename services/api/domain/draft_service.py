@@ -31,6 +31,7 @@ from nivaran_contracts import (
     generate_token,
     hash_token,
 )
+from nivaran_contracts.validation import INVALID_INPUT_MESSAGE, validate_complaint_text
 
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
@@ -187,6 +188,10 @@ class DraftService:
     # --- lifecycle -------------------------------------------------------
 
     def start_session(self, req: StartSessionRequest) -> DraftSessionResponse:
+        # Pre-LLM guard: reject trivial/insufficient input before any classifier/LLM call.
+        ok, _reason = validate_complaint_text(req.text)
+        if not ok:
+            raise DraftServiceError(INVALID_INPUT_MESSAGE, 400)
         idempotency_key = f"{req.channel.value}:{req.message_id}"
 
         # Idempotent dedup by (channel, message_id): return existing draft, no new token.

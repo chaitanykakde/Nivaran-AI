@@ -9,16 +9,24 @@ audit payload. For integration/testing by other services and agents.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+
+from nivaran_contracts.validation import INVALID_INPUT_MESSAGE, validate_complaint_text
 
 from deps import get_intake_service
 from domain.classify import classify, extract_taluka
+from guards.cache import TTLCache
 from security import scrub
 
 router = APIRouter(prefix="/api/intake/agent", tags=["agent"])
+
+# De-dup identical analyze requests for a short window (avoids repeat LLM calls).
+_analyze_cache = TTLCache(ttl=300)
 
 
 class AnalyzeRequest(BaseModel):
@@ -45,7 +53,18 @@ class AnalyzeResponse(BaseModel):
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
+def analyze(req: AnalyzeRequest):
+    # Pre-LLM guard: reject trivial/insufficient input before any LLM call.
+    ok, _reason = validate_complaint_text(req.text)
+    if not ok:
+        return JSONResponse(status_code=400, content={"error": "invalid_input", "detail": INVALID_INPUT_MESSAGE})
+
+    # De-dup: identical (channel, text) within the TTL returns the cached result.
+    key = hashlib.sha256(f"{req.channel}|{req.text.strip()}".encode("utf-8")).hexdigest()
+    cached = _analyze_cache.get(key)
+    if cached is not None:
+        return cached
+
     scrubbed = scrub(req.text).scrubbed_text
     svc = get_intake_service()
 
@@ -54,7 +73,7 @@ def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
         slots = state.get("extracted_slots", {})
         locks = state.get("policy_locks", {})
         cat = svc.catalog.get_category(slots.get("category_id")) if slots.get("category_id") else None
-        return AnalyzeResponse(
+        resp = AnalyzeResponse(
             mode="llm_agent",
             category_id=slots.get("category_id"),
             category_label=(f"{cat.category} / {cat.subcategory}" if cat else None),
@@ -71,25 +90,28 @@ def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
             scrubbed_text=scrubbed,
             audit=state.get("audit_payload"),
         )
+    else:
+        # Offline/default: deterministic keyword classifier (no LLM, no DB).
+        pol = classify(scrubbed)
+        flagged = bool(pol.sensitive or pol.identity_hiding)
+        resp = AnalyzeResponse(
+            mode="deterministic",
+            category_id=pol.category_id,
+            category_label=pol.category_label,
+            department_id=pol.department_id,
+            urgency=pol.default_priority.value,
+            privacy_mode="MASKED_RELAY" if flagged else "ANONYMOUS",
+            human_review=flagged,
+            sensitive=pol.sensitive,
+            identity_hiding=pol.identity_hiding,
+            broad_location_taluka=extract_taluka(scrubbed),
+            questions=[],
+            scrubbed_text=scrubbed,
+            audit=None,
+        )
 
-    # Offline/default: deterministic keyword classifier (no LLM, no DB).
-    pol = classify(scrubbed)
-    flagged = bool(pol.sensitive or pol.identity_hiding)
-    return AnalyzeResponse(
-        mode="deterministic",
-        category_id=pol.category_id,
-        category_label=pol.category_label,
-        department_id=pol.department_id,
-        urgency=pol.default_priority.value,
-        privacy_mode="MASKED_RELAY" if flagged else "ANONYMOUS",
-        human_review=flagged,
-        sensitive=pol.sensitive,
-        identity_hiding=pol.identity_hiding,
-        broad_location_taluka=extract_taluka(scrubbed),
-        questions=[],
-        scrubbed_text=scrubbed,
-        audit=None,
-    )
+    _analyze_cache.set(key, resp)
+    return resp
 
 
 __all__ = ["router"]
