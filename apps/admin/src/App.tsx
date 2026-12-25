@@ -1,27 +1,51 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout'
 import { ActionToast } from './components/common'
+import { useAuth } from './lib/auth'
+import { useI18n } from './i18n'
+import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import GrievancesList from './pages/GrievancesList'
 import CaseDetail from './pages/CaseDetail'
 import Incidents from './pages/Incidents'
-import IncidentDetail from './pages/IncidentDetail'
 import Logs from './pages/Logs'
 import Settings from './pages/Settings'
 
+/** Full-screen boot splash shown while auto sign-in is in flight. */
+function BootSplash() {
+  const { t } = useI18n()
+  return (
+    <div className="flex h-full items-center justify-center bg-zinc-50 dark:bg-zinc-950">
+      <div className="flex flex-col items-center gap-4">
+        <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-zinc-300 border-t-brand-600 dark:border-zinc-700 dark:border-t-brand-500" />
+        <p className="text-sm text-zinc-500">{t.auth.autoSigningIn}</p>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
+  const { status, session, isSuperAdmin } = useAuth()
+
+  if (status === 'booting') return <BootSplash />
+  if (status === 'anon' || !session) return <Login />
+
+  // Super Admin (read-only) lands on analytics; officers land on the incident queue.
+  const home = isSuperAdmin ? '/dashboard' : '/incidents'
+
   return (
     <>
       <Layout>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<Navigate to={home} replace />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/incidents" element={<Incidents />} />
           <Route path="/grievances" element={<GrievancesList />} />
           <Route path="/grievances/:id" element={<CaseDetail />} />
-          <Route path="/incidents" element={<Incidents />} />
-          <Route path="/incidents/:id" element={<IncidentDetail />} />
-          <Route path="/logs" element={<Logs />} />
+          <Route path="/activity" element={<Logs />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="/login" element={<Navigate to={home} replace />} />
+          <Route path="*" element={<Navigate to={home} replace />} />
         </Routes>
       </Layout>
       <ActionToast />

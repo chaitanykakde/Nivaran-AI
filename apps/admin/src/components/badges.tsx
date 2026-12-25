@@ -1,10 +1,10 @@
 import clsx from 'clsx'
-import { Lock, ShieldAlert } from 'lucide-react'
+import { Lock, ShieldAlert, EyeOff, AlertTriangle, Clock } from 'lucide-react'
 import type { GrievanceStatus, Priority } from '../lib/types'
 import { useI18n } from '../i18n'
+import { isSlaBreached, timeAgo } from '../lib/format'
 
 // Muted, small status badges — the ONLY place semantic color appears.
-// submitted neutral · in-review amber · resolved green · disputed red · closed gray.
 const STATUS_STYLES: Record<GrievanceStatus, string> = {
   SUBMITTED:
     'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-300 dark:ring-zinc-500/25',
@@ -14,6 +14,8 @@ const STATUS_STYLES: Record<GrievanceStatus, string> = {
     'bg-green-50 text-green-700 ring-green-200 dark:bg-green-500/10 dark:text-green-300 dark:ring-green-500/25',
   DISPUTED:
     'bg-red-50 text-red-600 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/25',
+  REOPENED:
+    'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/25',
   CLOSED:
     'bg-zinc-100 text-zinc-500 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-400 dark:ring-zinc-500/25',
 }
@@ -23,15 +25,23 @@ const STATUS_DOT: Record<GrievanceStatus, string> = {
   IN_REVIEW: 'bg-amber-600',
   RESOLVED: 'bg-green-700',
   DISPUTED: 'bg-red-600',
+  REOPENED: 'bg-violet-600',
   CLOSED: 'bg-zinc-400',
 }
 
-export function StatusBadge({ status }: { status: GrievanceStatus }) {
+const NEUTRAL =
+  'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-300 dark:ring-zinc-500/25'
+
+export function StatusBadge({ status }: { status: GrievanceStatus | string }) {
   const { statusLabel } = useI18n()
+  const known = status in STATUS_STYLES
+  const style = known ? STATUS_STYLES[status as GrievanceStatus] : NEUTRAL
+  const dot = known ? STATUS_DOT[status as GrievanceStatus] : 'bg-zinc-400'
+  const label = known ? statusLabel(status as GrievanceStatus) : prettify(status)
   return (
-    <span className={clsx('chip', STATUS_STYLES[status])}>
-      <span className={clsx('h-1.5 w-1.5 rounded-full', STATUS_DOT[status])} />
-      {statusLabel(status)}
+    <span className={clsx('chip', style)}>
+      <span className={clsx('h-1.5 w-1.5 rounded-full', dot)} />
+      {label}
     </span>
   )
 }
@@ -74,7 +84,7 @@ export function HumanReviewBadge({ compact = false }: { compact?: boolean }) {
   )
 }
 
-// Sensitive lock — kept, muted red as a quiet warning.
+// Sensitive lock — muted red as a quiet warning.
 export function SensitiveBadge() {
   const { t } = useI18n()
   return (
@@ -83,4 +93,51 @@ export function SensitiveBadge() {
       {t.badges.sensitive}
     </span>
   )
+}
+
+export function IdentityHiddenBadge() {
+  const { t } = useI18n()
+  return (
+    <span className="chip bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/25">
+      <EyeOff className="h-3 w-3" />
+      {t.badges.identityHidden}
+    </span>
+  )
+}
+
+/** SLA chip — shows the due time, or a breached warning when past due. */
+export function SlaBadge({ slaDueAt, status }: { slaDueAt: string | null; status: string }) {
+  const { t } = useI18n()
+  if (!slaDueAt) return <span className="text-zinc-300 dark:text-zinc-600">—</span>
+  const breached = isSlaBreached(slaDueAt, status)
+  if (breached) {
+    return (
+      <span className="chip bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/25">
+        <AlertTriangle className="h-3 w-3" />
+        {t.badges.slaBreached}
+      </span>
+    )
+  }
+  return (
+    <span className="chip bg-zinc-100 text-zinc-500 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-400 dark:ring-zinc-500/25">
+      <Clock className="h-3 w-3" />
+      {timeAgo(slaDueAt)}
+    </span>
+  )
+}
+
+/** Generic neutral pill for arbitrary enum-ish values (lanes, reason codes, etc). */
+export function Tag({ label, title }: { label: string; title?: string }) {
+  return (
+    <span className={clsx('chip', NEUTRAL)} title={title}>
+      {prettify(label)}
+    </span>
+  )
+}
+
+export function prettify(s: string): string {
+  return s
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase())
 }

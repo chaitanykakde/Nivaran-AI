@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Inbox } from 'lucide-react'
-import { useStore } from '../lib/store'
+import { AlertCircle, CheckCircle2, Inbox, type LucideIcon } from 'lucide-react'
+import clsx from 'clsx'
+import { useToast } from '../lib/toast'
 
 /** Eased count-up for stat numbers. Jumps instantly under reduced-motion. */
 export function CountUp({ value, className }: { value: number; className?: string }) {
@@ -69,6 +70,67 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   )
 }
 
+/** Compact KPI tile used across the analytics + queue headers. */
+export function StatTile({
+  icon: Icon,
+  label,
+  value,
+  hint,
+  accent = 'text-zinc-600 bg-zinc-100 dark:text-zinc-300 dark:bg-zinc-500/15',
+}: {
+  icon: LucideIcon
+  label: string
+  value: number
+  hint?: string
+  accent?: string
+}) {
+  return (
+    <div className="card flex flex-col p-4">
+      <div className="flex items-start justify-between gap-2">
+        <span className="line-clamp-2 min-h-[2.2em] text-[11px] font-medium uppercase leading-tight tracking-wide text-zinc-400">
+          {label}
+        </span>
+        <span className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', accent)}>
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+      </div>
+      <div className="mt-2 text-[28px] font-semibold leading-none tabular-nums text-zinc-900 dark:text-zinc-50">
+        <CountUp value={value} />
+      </div>
+      {hint && <div className="mt-1.5 text-[11px] text-zinc-400">{hint}</div>}
+    </div>
+  )
+}
+
+export function ErrorState({
+  title,
+  message,
+  onRetry,
+  retryLabel,
+}: {
+  title: string
+  message?: string
+  onRetry?: () => void
+  retryLabel?: string
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-500 dark:bg-red-500/10 dark:text-red-400">
+        <AlertCircle className="h-6 w-6" />
+      </div>
+      <div>
+        <div className="text-sm font-medium text-zinc-700 dark:text-zinc-300">{title}</div>
+        {message && <div className="mt-0.5 max-w-md text-xs text-zinc-500">{message}</div>}
+      </div>
+      {onRetry && (
+        <button onClick={onRetry} className="btn-ghost mt-1">
+          {retryLabel ?? 'Retry'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Spinner({ label }: { label: string }) {
   return (
     <div className="flex items-center justify-center gap-3 py-16 text-sm text-zinc-500">
@@ -78,28 +140,36 @@ export function Spinner({ label }: { label: string }) {
   )
 }
 
-/** Toast that surfaces the store's last action — gives the "live" feel. */
+/** Toast that surfaces the last officer action — gives the "live" feel. */
 export function ActionToast() {
-  const { lastAction } = useStore()
+  const { toast } = useToast()
   const [visible, setVisible] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    if (!lastAction) return
+    if (!toast) return
     setVisible(true)
     if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setVisible(false), 2600)
+    timer.current = setTimeout(() => setVisible(false), 3000)
     return () => {
       if (timer.current) clearTimeout(timer.current)
     }
-  }, [lastAction])
+  }, [toast])
 
-  if (!lastAction || !visible) return null
+  if (!toast || !visible) return null
+  const isError = toast.kind === 'error'
   return (
     <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 animate-toast-in">
-      <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-green-200 bg-white px-4 py-2.5 text-sm font-medium text-green-700 shadow-lg dark:border-green-500/30 dark:bg-zinc-900 dark:text-green-300">
-        <CheckCircle2 className="h-4 w-4" />
-        {lastAction}
+      <div
+        className={clsx(
+          'pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border bg-white px-4 py-2.5 text-sm font-medium shadow-lg dark:bg-zinc-900',
+          isError
+            ? 'border-red-200 text-red-700 dark:border-red-500/30 dark:text-red-300'
+            : 'border-green-200 text-green-700 dark:border-green-500/30 dark:text-green-300',
+        )}
+      >
+        {isError ? <AlertCircle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
+        {toast.message}
       </div>
     </div>
   )

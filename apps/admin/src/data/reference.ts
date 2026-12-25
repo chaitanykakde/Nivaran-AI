@@ -140,6 +140,15 @@ export function departmentName(id: string): string {
   return DEPARTMENT_BY_ID.get(id)?.department_name ?? id
 }
 
+/**
+ * The live officer API does not return an urgency/priority on list rows, but the
+ * category master (closed C001..C030 set) defines a deterministic default
+ * priority. We derive the displayed priority from the case's category.
+ */
+export function categoryPriority(id: string | null | undefined): Priority {
+  return (id && CATEGORY_BY_ID.get(id)?.default_priority) || 'MEDIUM'
+}
+
 /** Pool of synthetic officer handles for the "assign" flow. */
 export const OFFICERS: string[] = [
   'r.kulkarni@pwd.nmc.gov.in',

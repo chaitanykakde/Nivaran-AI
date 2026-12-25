@@ -1,0 +1,161 @@
+// ===========================================================================
+// api — typed client for the LIVE Nivaran officer backend.
+//
+// Every function maps 1:1 to an endpoint in services/api/routers/officer.py
+// (prefix /api/officer) or services/api/routers/reference.py (/api/reference).
+// Auth: an officer bearer token is sent on every /api/officer call.
+// ===========================================================================
+
+import { API_BASE } from './config'
+import type {
+  Analytics,
+  CaseDetail,
+  DirectGrievance,
+  IncidentRow,
+  LoginResponse,
+  RefCategory,
+  RefDepartment,
+  RefTaluka,
+} from './types'
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+/** True for auth failures that should bounce the user back to login. */
+export function isAuthError(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 401 || e.status === 403)
+}
+
+async function parseError(res: Response): Promise<never> {
+  if (res.status === 429) {
+    const retry = res.headers.get('Retry-After')
+    throw new ApiError(429, `Rate limited — retry shortly${retry ? ` (${retry}s)` : ''}.`)
+  }
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown }
+  const detail =
+    typeof body.detail === 'string'
+      ? body.detail
+      : Array.isArray(body.detail)
+        ? body.detail.map((d: { msg?: string }) => d?.msg).filter(Boolean).join('; ')
+        : res.statusText
+  throw new ApiError(res.status, detail || res.statusText)
+}
+
+function authHeaders(token: string): HeadersInit {
+  return { Accept: 'application/json', Authorization: `Bearer ${token}` }
+}
+
+async function getJson<T>(path: string, token: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders(token) })
+  if (!res.ok) await parseError(res)
+  return (await res.json()) as T
+}
+
+async function postJson<T>(path: string, token: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  if (!res.ok) await parseError(res)
+  return (await res.json()) as T
+}
+
+// ---- Auth ------------------------------------------------------------------
+
+export async function login(username: string, password: string): Promise<LoginResponse> {
+  const res = await fetch(`${API_BASE}/api/officer/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ username, password }),
+  })
+  if (!res.ok) await parseError(res)
+  return (await res.json()) as LoginResponse
+}
+
+// ---- Officer queues --------------------------------------------------------
+
+export function getIncidents(token: string): Promise<{ incidents: IncidentRow[] }> {
+  return getJson('/api/officer/incidents', token)
+}
+
+export function getDirectGrievances(token: string): Promise<{ grievances: DirectGrievance[] }> {
+  return getJson('/api/officer/direct-grievances', token)
+}
+
+export function getCaseDetail(id: string, token: string): Promise<CaseDetail> {
+  return getJson(`/api/officer/grievances/${encodeURIComponent(id)}`, token)
+}
+
+export function getAnalytics(token: string): Promise<Analytics> {
+  return getJson('/api/officer/analytics', token)
+}
+
+// ---- Officer mutations -----------------------------------------------------
+
+export function resolveGrievance(
+  id: string,
+  resolution_text: string,
+  token: string,
+): Promise<{ grievance_id: string; status: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/resolve`, token, {
+    resolution_text,
+    grievance_ids: [],
+  })
+}
+
+export function assignGrievance(
+  id: string,
+  officer_username: string | null,
+  token: string,
+): Promise<{ grievance_id: string; assigned_officer: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/assign`, token, {
+    officer_username,
+  })
+}
+
+export function reopenGrievance(
+  id: string,
+  token: string,
+): Promise<{ grievance_id: string; status: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/reopen`, token)
+}
+
+export function closeIncident(
+  code: string,
+  resolution_text: string,
+  token: string,
+  grievance_ids: string[] = [],
+): Promise<{ incident_code: string; closed: string[]; skipped: string[] }> {
+  return postJson(`/api/officer/incidents/${encodeURIComponent(code)}/close`, token, {
+    resolution_text,
+    grievance_ids,
+  })
+}
+
+// ---- Public reference data (no auth required) ------------------------------
+
+export async function getRefCategories(): Promise<RefCategory[]> {
+  const res = await fetch(`${API_BASE}/api/reference/categories`, { headers: { Accept: 'application/json' } })
+  if (!res.ok) await parseError(res)
+  return ((await res.json()) as { categories: RefCategory[] }).categories ?? []
+}
+
+export async function getRefDepartments(): Promise<RefDepartment[]> {
+  const res = await fetch(`${API_BASE}/api/reference/departments`, { headers: { Accept: 'application/json' } })
+  if (!res.ok) await parseError(res)
+  return ((await res.json()) as { departments: RefDepartment[] }).departments ?? []
+}
+
+export async function getRefTalukas(): Promise<RefTaluka[]> {
+  const res = await fetch(`${API_BASE}/api/reference/talukas`, { headers: { Accept: 'application/json' } })
+  if (!res.ok) await parseError(res)
+  return ((await res.json()) as { taluka_ids: RefTaluka[] }).taluka_ids ?? []
+}

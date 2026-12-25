@@ -15,11 +15,13 @@ import {
   X,
   Check,
   ChevronDown,
+  LogOut,
+  ShieldCheck,
 } from 'lucide-react'
 import { useTheme } from '../lib/theme'
 import { useI18n, LANGS } from '../i18n'
 import type { Lang } from '../i18n'
-import { IS_DEMO } from '../lib/adminApi'
+import { useAuth } from '../lib/auth'
 
 /** Friendly "helping hand" mark — matches the citizen app's app mark. */
 function HandMark({ className }: { className?: string }) {
@@ -76,7 +78,6 @@ function NavItem({
   return (
     <NavLink
       to={to}
-      end={to === '/'}
       onClick={onClick}
       className={({ isActive }) =>
         clsx(
@@ -93,6 +94,37 @@ function NavItem({
   )
 }
 
+function UserCard() {
+  const { t } = useI18n()
+  const { session, isSuperAdmin, logout } = useAuth()
+  if (!session) return null
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-900/60">
+      <div className="flex items-center gap-2">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold uppercase text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+          {session.username.replace(/[^a-z0-9]/gi, '').slice(0, 2) || 'OF'}
+        </span>
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="truncate text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+            {session.username}
+          </div>
+          <div className="flex items-center gap-1 text-[11px] text-zinc-500">
+            <ShieldCheck className="h-3 w-3" />
+            {isSuperAdmin ? `${t.live.superAdmin} · ${t.live.readOnly}` : t.live.officer}
+          </div>
+        </div>
+      </div>
+      <button
+        onClick={logout}
+        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+      >
+        <LogOut className="h-3.5 w-3.5" />
+        {t.live.logout}
+      </button>
+    </div>
+  )
+}
+
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n()
   return (
@@ -103,25 +135,18 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           {t.nav.sectionMain}
         </div>
-        <NavItem to="/" icon={LayoutDashboard} label={t.nav.dashboard} onClick={onNavigate} />
+        <NavItem to="/dashboard" icon={LayoutDashboard} label={t.nav.dashboard} onClick={onNavigate} />
+        <NavItem to="/incidents" icon={Layers} label={t.nav.incidents} onClick={onNavigate} />
         <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           {t.nav.sectionManage}
         </div>
         <NavItem to="/grievances" icon={FileWarning} label={t.nav.grievances} onClick={onNavigate} />
-        <NavItem to="/incidents" icon={Layers} label={t.nav.incidents} onClick={onNavigate} />
-        <NavItem to="/logs" icon={ScrollText} label={t.nav.logs} onClick={onNavigate} />
+        <NavItem to="/activity" icon={ScrollText} label={t.nav.logs} onClick={onNavigate} />
         <NavItem to="/settings" icon={Settings} label={t.nav.settings} onClick={onNavigate} />
       </nav>
 
       <div className="mt-auto">
-        {IS_DEMO && (
-          <div className="px-3 text-[11px] text-zinc-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-zinc-300 dark:bg-zinc-600" />
-              {t.app.demoData}
-            </span>
-          </div>
-        )}
+        <UserCard />
       </div>
     </div>
   )

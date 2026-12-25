@@ -1,177 +1,302 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowUpDown, ChevronLeft, ChevronRight, Layers, Lock } from 'lucide-react'
-import { useStore } from '../lib/store'
-import { paginate } from '../lib/query'
+import { Search, SlidersHorizontal, X, ChevronDown, Lock, RefreshCw } from 'lucide-react'
+import clsx from 'clsx'
+import { useReference } from '../lib/reference'
+import { useAuthedQuery } from '../lib/useApi'
+import { getDirectGrievances } from '../lib/api'
 import { useI18n } from '../i18n'
-import { PageHeader, EmptyState } from '../components/common'
-import { FilterBar } from '../components/FilterBar'
-import { StatusBadge, PriorityBadge, HumanReviewBadge } from '../components/badges'
-import { timeAgo } from '../lib/format'
-import type { GrievanceListFilters, GrievanceRow } from '../lib/types'
-
-const PAGE_SIZE = 12
+import { PageHeader, Spinner, ErrorState, EmptyState } from '../components/common'
+import {
+  StatusBadge,
+  PriorityBadge,
+  SensitiveBadge,
+  IdentityHiddenBadge,
+  SlaBadge,
+  Tag,
+} from '../components/badges'
+import { categoryPriority } from '../data/reference'
+import { STATUS_VALUES } from '../lib/types'
+import type { DirectGrievance, GrievanceStatus } from '../lib/types'
 
 export default function GrievancesList() {
-  const { grievances } = useStore()
-  const { t } = useI18n()
+  const { catLabel, deptName, talukaName, categories, talukas } = useReference()
+  const { t, statusLabel } = useI18n()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const [open, setOpen] = useState(false)
+  const { data, loading, error, refetch } = useAuthedQuery('direct-grievances', getDirectGrievances)
 
-  const filters: GrievanceListFilters = useMemo(() => {
-    const human = params.get('human_review')
-    return {
-      status: (params.get('status') as GrievanceListFilters['status']) || undefined,
-      category_id: params.get('category_id') || undefined,
-      department_id: params.get('department_id') || undefined,
-      taluka: params.get('taluka') || undefined,
-      priority: (params.get('priority') as GrievanceListFilters['priority']) || undefined,
-      human_review: human === 'true' ? true : undefined,
-      q: params.get('q') || undefined,
-      sort: params.get('sort') || '-submitted_at',
-      page: Number(params.get('page') || '1'),
-      page_size: PAGE_SIZE,
-    }
-  }, [params])
+  const q = params.get('q') ?? ''
+  const status = params.get('status') ?? ''
+  const category = params.get('category_id') ?? ''
+  const taluka = params.get('taluka_id') ?? ''
+  const sensitiveOnly = params.get('sensitive') === 'true'
+  const hiddenOnly = params.get('identity') === 'true'
 
-  const result = useMemo(() => paginate(grievances, filters), [grievances, filters])
-
-  const setFilter = (patch: Partial<GrievanceListFilters>) => {
+  const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params)
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined || v === '' || v === false) next.delete(k)
-      else next.set(k, String(v))
-    }
-    // Any filter change resets to page 1 (unless the patch itself sets a page).
-    if (!('page' in patch)) next.set('page', '1')
+    if (!value) next.delete(key)
+    else next.set(key, value)
     setParams(next, { replace: true })
   }
+  const clearAll = () => setParams(new URLSearchParams(), { replace: true })
 
-  const clearFilters = () => setParams(new URLSearchParams(), { replace: true })
+  const rows = useMemo(() => {
+    const all = data?.grievances ?? []
+    const needle = q.trim().toLowerCase()
+    return all.filter((g) => {
+      if (status && g.status !== status) return false
+      if (category && g.category_id !== category) return false
+      if (taluka && g.taluka_id !== taluka) return false
+      if (sensitiveOnly && !g.sensitive) return false
+      if (hiddenOnly && !g.identity_hiding) return false
+      if (needle) {
+        const hay = `${g.grievance_id} ${g.category_id} ${g.reason_code ?? ''} ${g.routing_lane ?? ''} ${
+          g.assigned_officer ?? ''
+        }`.toLowerCase()
+        if (!hay.includes(needle)) return false
+      }
+      return true
+    })
+  }, [data, q, status, category, taluka, sensitiveOnly, hiddenOnly])
 
-  const toggleSort = (key: string) => {
-    const current = filters.sort ?? '-submitted_at'
-    const next = current === `-${key}` ? key : `-${key}`
-    setFilter({ sort: next })
+  const activeCount = [status, category, taluka, sensitiveOnly, hiddenOnly].filter(Boolean).length
+  const total = data?.grievances.length ?? 0
+
+  const header = (
+    <PageHeader
+      title={t.live.directLane}
+      subtitle={t.live.directLaneSub}
+      actions={
+        <button onClick={refetch} className="btn-ghost">
+          <RefreshCw className="h-4 w-4" />
+          {t.live.refresh}
+        </button>
+      }
+    />
+  )
+
+  if (loading && !data) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <Spinner label={t.common.loading} />
+      </div>
+    )
   }
-
-  const totalPages = Math.max(1, Math.ceil(result.total / PAGE_SIZE))
-  const page = result.page
+  if (error && !data) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <ErrorState title={t.live.errorTitle} message={error} onRetry={refetch} retryLabel={t.live.retry} />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-5">
-      <PageHeader title={t.nav.grievances} />
+      {header}
 
-      <FilterBar filters={filters} onChange={setFilter} onClear={clearFilters} resultCount={result.total} />
+      {/* Filters */}
+      <div className="card p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <input
+              value={q}
+              onChange={(e) => setParam('q', e.target.value || null)}
+              placeholder={t.topbar.searchPlaceholder}
+              className="input w-full pl-9"
+              aria-label={t.filters.search}
+            />
+          </div>
+          <button
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className={clsx('btn-ghost shrink-0', open && 'bg-zinc-100 dark:bg-zinc-800')}
+          >
+            <SlidersHorizontal className="h-4 w-4 text-zinc-400" />
+            {t.filters.title}
+            {activeCount > 0 && (
+              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">
+                {activeCount}
+              </span>
+            )}
+            <ChevronDown className={clsx('h-4 w-4 text-zinc-400 transition', open && 'rotate-180')} />
+          </button>
+          <span className="hidden shrink-0 text-xs text-zinc-500 sm:block">
+            {rows.length} / {total} {t.common.results}
+          </span>
+        </div>
 
+        {open && (
+          <div className="mt-4 animate-slide-down border-t border-zinc-200 pt-4 dark:border-zinc-800">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <FilterSelect
+                label={t.filters.status}
+                value={status}
+                onChange={(v) => setParam('status', v)}
+                options={[
+                  { value: '', label: t.common.all },
+                  ...STATUS_VALUES.map((s) => ({ value: s, label: statusLabel(s as GrievanceStatus) })),
+                ]}
+              />
+              <FilterSelect
+                label={t.filters.category}
+                value={category}
+                onChange={(v) => setParam('category_id', v)}
+                options={[
+                  { value: '', label: t.common.all },
+                  ...categories.map((c) => ({ value: c.category_id, label: `${c.category_id} · ${c.label}` })),
+                ]}
+              />
+              <FilterSelect
+                label={t.filters.taluka}
+                value={taluka}
+                onChange={(v) => setParam('taluka_id', v)}
+                options={[
+                  { value: '', label: t.common.all },
+                  ...talukas.map((x) => ({ value: x.taluka_id, label: x.taluka_name })),
+                ]}
+              />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-4">
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={sensitiveOnly}
+                  onChange={(e) => setParam('sensitive', e.target.checked ? 'true' : null)}
+                  className="h-4 w-4 rounded border-zinc-300 text-brand-600 focus:ring-brand-500 dark:border-zinc-600 dark:bg-zinc-800"
+                />
+                {t.badges.sensitive}
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={hiddenOnly}
+                  onChange={(e) => setParam('identity', e.target.checked ? 'true' : null)}
+                  className="h-4 w-4 rounded border-zinc-300 text-brand-600 focus:ring-brand-500 dark:border-zinc-600 dark:bg-zinc-800"
+                />
+                {t.badges.identityHidden}
+              </label>
+              {(activeCount > 0 || q) && (
+                <button
+                  onClick={clearAll}
+                  className="ml-auto flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  {t.common.clearFilters}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Table */}
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[920px] text-sm">
+          <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60">
-                <Th onClick={() => toggleSort('grievance_id')} label={t.table.grv} active={filters.sort?.includes('grievance_id')} />
-                <Th onClick={() => toggleSort('status')} label={t.table.status} active={filters.sort?.includes('status')} />
-                <Th onClick={() => toggleSort('category')} label={t.table.category} active={filters.sort?.includes('category')} />
-                <th className="px-4 py-3 font-semibold">{t.table.department}</th>
-                <Th onClick={() => toggleSort('taluka')} label={t.table.taluka} active={filters.sort?.includes('taluka')} />
-                <Th onClick={() => toggleSort('priority')} label={t.table.priority} active={filters.sort?.includes('priority')} />
-                <th className="px-4 py-3 text-center font-semibold">{t.table.humanReview}</th>
-                <Th onClick={() => toggleSort('submitted_at')} label={t.table.submitted} active={filters.sort?.includes('submitted_at')} />
+                <th className="px-4 py-3">{t.table.grv}</th>
+                <th className="px-4 py-3">{t.table.status}</th>
+                <th className="px-4 py-3">{t.table.category}</th>
+                <th className="px-4 py-3">{t.table.department}</th>
+                <th className="px-4 py-3">{t.table.taluka}</th>
+                <th className="px-4 py-3">{t.table.priority}</th>
+                <th className="px-4 py-3">{t.live.sla}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {result.items.map((r) => (
-                <Row key={r.grievance_id} row={r} onClick={() => navigate(`/grievances/${r.grievance_id}`)} />
+              {rows.map((g) => (
+                <Row key={g.grievance_id} g={g} onClick={() => navigate(`/grievances/${g.grievance_id}`)}
+                  catLabel={catLabel(g.category_id)}
+                  deptName={deptName(g.responsible_department_id)}
+                  talukaName={talukaName(g.taluka_id)}
+                />
               ))}
             </tbody>
           </table>
         </div>
-
-        {result.items.length === 0 && <EmptyState title={t.common.noResults} hint={t.common.noResultsHint} />}
-
-        {result.total > 0 && (
-          <div className="flex items-center justify-between border-t border-zinc-200 px-4 py-3 text-sm text-zinc-500 dark:border-zinc-800">
-            <span>
-              {t.common.showing} {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, result.total)} {t.common.of}{' '}
-              {result.total}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                className="btn-ghost h-8 px-2 disabled:opacity-40"
-                disabled={page <= 1}
-                onClick={() => setFilter({ page: page - 1 })}
-                aria-label={t.common.prev}
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="tabular-nums">
-                {t.common.page} {page} {t.common.of} {totalPages}
-              </span>
-              <button
-                className="btn-ghost h-8 px-2 disabled:opacity-40"
-                disabled={page >= totalPages}
-                onClick={() => setFilter({ page: page + 1 })}
-                aria-label={t.common.next}
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
+        {rows.length === 0 && <EmptyState title={t.live.noDirectCases} hint={t.common.noResultsHint} />}
       </div>
     </div>
   )
 }
 
-function Th({ label, onClick, active }: { label: string; onClick: () => void; active?: boolean }) {
+function Row({
+  g,
+  onClick,
+  catLabel,
+  deptName,
+  talukaName,
+}: {
+  g: DirectGrievance
+  onClick: () => void
+  catLabel: string
+  deptName: string
+  talukaName: string
+}) {
   return (
-    <th className="px-4 py-3 font-semibold">
-      <button
-        onClick={onClick}
-        className={`flex items-center gap-1 transition hover:text-zinc-800 dark:hover:text-zinc-200 ${
-          active ? 'text-brand-600 dark:text-brand-400' : ''
-        }`}
-      >
-        {label}
-        <ArrowUpDown className="h-3 w-3 opacity-60" />
-      </button>
-    </th>
+    <tr onClick={onClick} className="cursor-pointer transition hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+      <td className="px-4 py-3">
+        <div className="flex items-center gap-2 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+          {(g.sensitive || g.identity_hiding) && <Lock className="h-3 w-3 text-red-500" />}#{g.grievance_id}
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          {g.sensitive && <SensitiveBadge />}
+          {g.identity_hiding && <IdentityHiddenBadge />}
+          {g.routing_lane && <Tag label={g.routing_lane} />}
+        </div>
+      </td>
+      <td className="px-4 py-3">
+        <StatusBadge status={g.status} />
+      </td>
+      <td className="px-4 py-3">
+        <div className="max-w-[240px] truncate text-zinc-700 dark:text-zinc-300">{catLabel}</div>
+        <div className="text-[11px] text-zinc-400">{g.category_id}</div>
+      </td>
+      <td className="px-4 py-3">
+        <div className="max-w-[180px] truncate text-zinc-600 dark:text-zinc-400">{deptName}</div>
+      </td>
+      <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">{talukaName}</td>
+      <td className="px-4 py-3">
+        <PriorityBadge priority={categoryPriority(g.category_id)} />
+      </td>
+      <td className="px-4 py-3">
+        <SlaBadge slaDueAt={g.sla_due_at} status={g.status} />
+      </td>
+    </tr>
   )
 }
 
-function Row({ row, onClick }: { row: GrievanceRow; onClick: () => void }) {
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string
+  value: string
+  onChange: (v: string | null) => void
+  options: { value: string; label: string }[]
+}) {
   return (
-    <tr
-      onClick={onClick}
-      className="cursor-pointer transition hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
-    >
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-          {row.sensitive && <Lock className="h-3 w-3 text-red-500" />}#{row.grievance_id}
-        </div>
-        {row.incident_id && (
-          <div className="mt-0.5 flex items-center gap-0.5 text-[11px] text-zinc-400">
-            <Layers className="h-3 w-3" />
-            {row.incident_id}
-          </div>
-        )}
-      </td>
-      <td className="px-4 py-3">
-        <StatusBadge status={row.status} />
-      </td>
-      <td className="px-4 py-3">
-        <div className="max-w-[220px] truncate text-zinc-700 dark:text-zinc-300">{row.category_label}</div>
-        <div className="text-[11px] text-zinc-400">{row.category_id}</div>
-      </td>
-      <td className="px-4 py-3">
-        <div className="max-w-[180px] truncate text-zinc-600 dark:text-zinc-400">{row.department_name}</div>
-      </td>
-      <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">{row.broad_location_taluka}</td>
-      <td className="px-4 py-3">
-        <PriorityBadge priority={row.priority} />
-      </td>
-      <td className="px-4 py-3 text-center">{row.human_review ? <HumanReviewBadge compact /> : <span className="text-zinc-300 dark:text-zinc-600">—</span>}</td>
-      <td className="px-4 py-3 text-xs text-zinc-500">{timeAgo(row.submitted_at)}</td>
-    </tr>
+    <label className="flex flex-col gap-1">
+      <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value || null)}
+        className="input cursor-pointer"
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }

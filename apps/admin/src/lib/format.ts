@@ -1,21 +1,26 @@
-import type { Grievance, GrievanceRow } from './types'
+// ---------------------------------------------------------------------------
+// Display helpers — relative time, date/time formatting, SLA helpers.
+// Operates on the live backend's ISO timestamps against the real clock.
+// ---------------------------------------------------------------------------
 
-/** Relative "time ago" — compact, demo-friendly. */
-export function timeAgo(iso: string, now: Date = new Date('2026-12-24T09:30:00+05:30')): string {
+export function timeAgo(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return '—'
   const diff = now.getTime() - new Date(iso).getTime()
   const abs = Math.abs(diff)
   const min = 60_000
   const hour = 60 * min
   const day = 24 * hour
+  const suffix = diff < 0 ? ' from now' : ' ago'
   if (abs < min) return 'just now'
-  if (abs < hour) return `${Math.round(abs / min)}m ago`
-  if (abs < day) return `${Math.round(abs / hour)}h ago`
+  if (abs < hour) return `${Math.round(abs / min)}m${suffix}`
+  if (abs < day) return `${Math.round(abs / hour)}h${suffix}`
   const d = Math.round(abs / day)
-  if (d < 30) return `${d}d ago`
-  return `${Math.round(d / 30)}mo ago`
+  if (d < 30) return `${d}d${suffix}`
+  return `${Math.round(d / 30)}mo${suffix}`
 }
 
-export function formatDate(iso: string): string {
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return '—'
   return new Date(iso).toLocaleDateString('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -23,7 +28,8 @@ export function formatDate(iso: string): string {
   })
 }
 
-export function formatDateTime(iso: string): string {
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—'
   return new Date(iso).toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -33,39 +39,13 @@ export function formatDateTime(iso: string): string {
   })
 }
 
-/** Short #GRV display (keeps full id but highlights the running number). */
-export function shortGrv(id: string): string {
-  return `#${id}`
-}
-
-/** An open case is SLA-breached if past due and not resolved/closed. */
-export function isSlaBreached(g: Grievance, now: Date = new Date('2026-12-24T09:30:00+05:30')): boolean {
-  if (!g.sla_due_at) return false
-  if (g.status === 'RESOLVED' || g.status === 'CLOSED') return false
-  return new Date(g.sla_due_at).getTime() < now.getTime()
-}
-
-/** Project a full grievance to the compact list row (what the list API returns). */
-export function toRow(g: Grievance): GrievanceRow {
-  return {
-    grievance_id: g.grievance_id,
-    status: g.status,
-    category_id: g.category_id,
-    category_label: g.category_label,
-    department_id: g.responsible_department_id,
-    department_name: g.department_name,
-    priority: g.priority,
-    broad_location_taluka: g.broad_location_taluka,
-    sensitive: g.sensitive,
-    human_review: g.human_review,
-    incident_id: g.incident_id,
-    submitted_at: g.submitted_at,
-    updated_at: g.updated_at,
-  }
-}
-
-/** Masked display identity for a case (never a real name). */
-export function displayIdentity(g: Grievance): string {
-  if (g.privacy_mode === 'IDENTIFIED') return 'Identified citizen'
-  return g.anon_relay_token ?? 'ANON'
+/** An open case is SLA-breached if its due time is in the past and it's not terminal. */
+export function isSlaBreached(
+  slaDueAt: string | null | undefined,
+  status: string,
+  now: Date = new Date(),
+): boolean {
+  if (!slaDueAt) return false
+  if (status === 'RESOLVED' || status === 'CLOSED') return false
+  return new Date(slaDueAt).getTime() < now.getTime()
 }

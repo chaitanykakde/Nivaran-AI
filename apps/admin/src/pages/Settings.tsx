@@ -1,10 +1,15 @@
-import { KeyRound, ShieldCheck, Database, Server } from 'lucide-react'
+import { KeyRound, ShieldCheck, Database, Server, User, Building2, Map, LogOut } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { PageHeader } from '../components/common'
-import { IS_DEMO } from '../lib/adminApi'
+import { useAuth } from '../lib/auth'
+import { useReference } from '../lib/reference'
+import { API_BASE } from '../lib/config'
 
 export default function Settings() {
   const { t } = useI18n()
+  const { session, isSuperAdmin, logout } = useAuth()
+  const { deptName, talukaName } = useReference()
+
   return (
     <div className="space-y-5">
       <PageHeader title={t.settings.title} subtitle={t.settings.subtitle} />
@@ -14,38 +19,53 @@ export default function Settings() {
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
             <ShieldCheck className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {t.badges.officer} · RBAC
+              {t.live.signedInAs} {session?.username}
             </h3>
-            <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">{t.settings.phaseNote}</p>
+            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+              {isSuperAdmin ? `${t.live.superAdmin} · ${t.live.readOnly}` : t.live.officer}
+            </p>
           </div>
+          <button onClick={logout} className="btn-ghost shrink-0">
+            <LogOut className="h-4 w-4" />
+            {t.live.logout}
+          </button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <InfoCard icon={User} title={t.live.signedInAs} value={session?.username ?? '—'} tone="violet" />
         <InfoCard
-          icon={Database}
-          title={t.settings.apiMode}
-          value={IS_DEMO ? t.settings.demo : t.settings.live}
-          tone={IS_DEMO ? 'amber' : 'emerald'}
+          icon={ShieldCheck}
+          title={t.live.role}
+          value={isSuperAdmin ? `${t.live.superAdmin} (${t.live.readOnly})` : t.live.officer}
+          tone="emerald"
         />
         <InfoCard
-          icon={Server}
-          title="API base"
-          value="VITE_API_BASE (env-driven · server proxy)"
+          icon={Building2}
+          title={t.live.department}
+          value={session?.department_id ? deptName(session.department_id) : t.analytics.department}
           tone="slate"
         />
         <InfoCard
+          icon={Map}
+          title={t.live.talukaScope}
+          value={session?.taluka_scope ? talukaName(session.taluka_scope) : t.live.allTalukas}
+          tone="slate"
+        />
+        <InfoCard icon={Database} title={t.settings.apiMode} value={t.settings.live} tone="emerald" />
+        <InfoCard icon={Server} title="API base" value={API_BASE} tone="slate" />
+        <InfoCard
           icon={KeyRound}
-          title="Officer token"
-          value="Server-side only · never in the browser"
+          title="Auth"
+          value="Officer bearer token (session)"
           tone="slate"
         />
         <InfoCard
           icon={ShieldCheck}
           title="Policy locks"
-          value="Sensitive categories → human review enforced"
+          value="Sensitive / identity-hidden → human review enforced server-side"
           tone="violet"
         />
       </div>
@@ -73,7 +93,7 @@ function InfoCard({
 }) {
   return (
     <div className="card flex items-center gap-3 p-4">
-      <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${TONES[tone]}`}>
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${TONES[tone]}`}>
         <Icon className="h-4 w-4" />
       </span>
       <div className="min-w-0">

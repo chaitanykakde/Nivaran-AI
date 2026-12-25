@@ -16,7 +16,7 @@ export const LANGS: { code: Lang; label: string; short: string }[] = [
   { code: 'mr', label: 'मराठी', short: 'मर' },
 ]
 
-export interface Dict {
+export interface BaseDict {
   app: {
     org: string
     orgLocal: string
@@ -190,6 +190,8 @@ export interface Dict {
     humanReview: string
     aiSystem: string
     officer: string
+    identityHidden: string
+    slaBreached: string
   }
   settings: {
     title: string
@@ -201,12 +203,194 @@ export interface Dict {
   }
 }
 
+// Operational + auth + analytics labels shared across languages (English source;
+// the chrome above stays fully localized). Merged into every language dict.
+export interface ExtraDict {
+  auth: {
+    signInTitle: string
+    signInSubtitle: string
+    username: string
+    password: string
+    signIn: string
+    signingIn: string
+    autoSigningIn: string
+    failed: string
+    demoHint: string
+    switchAccount: string
+  }
+  live: {
+    refresh: string
+    retry: string
+    errorTitle: string
+    errorHint: string
+    signedInAs: string
+    role: string
+    department: string
+    talukaScope: string
+    allTalukas: string
+    readOnly: string
+    superAdmin: string
+    officer: string
+    logout: string
+    incidentQueue: string
+    incidentQueueSub: string
+    directLane: string
+    directLaneSub: string
+    members: string
+    expand: string
+    collapse: string
+    closeIncident: string
+    closeIncidentTitle: string
+    closeIncidentHint: string
+    lane: string
+    reasonCode: string
+    contextHealth: string
+    disputes: string
+    assigned: string
+    sla: string
+    noOpenIncidents: string
+    noDirectCases: string
+    openCases: string
+    resolution: string
+    noResolution: string
+    draftNote: string
+    ragInsight: string
+    incidentLinks: string
+    noIncidentLinks: string
+    confidence: string
+    complaint: string
+    readOnlyMode: string
+    readOnlyNote: string
+    resolutionRequired: string
+    assignPlaceholder: string
+    assignSelf: string
+    caseLocked: string
+    lockedHint: string
+    anonToken: string
+    status: string
+  }
+  analytics: {
+    title: string
+    subtitle: string
+    readOnlyBanner: string
+    volume: string
+    totalGrievances: string
+    incidents: string
+    slaBreaches: string
+    degradedVector: string
+    postClosureSpikes: string
+    disputes: string
+    byDepartment: string
+    byTaluka: string
+    deptTaluka: string
+    escalations: string
+    queueHealth: string
+    department: string
+    taluka: string
+    count: string
+    reason: string
+    noData: string
+  }
+}
+
+export type Dict = BaseDict & ExtraDict
+
+const extra: ExtraDict = {
+  auth: {
+    signInTitle: 'Officer sign-in',
+    signInSubtitle: 'Sign in to the grievance triage console',
+    username: 'Username',
+    password: 'Password',
+    signIn: 'Sign in',
+    signingIn: 'Signing in…',
+    autoSigningIn: 'Signing in to the console…',
+    failed: 'Sign-in failed. Check the credentials and try again.',
+    demoHint: 'Demo officer account is pre-filled for this test console.',
+    switchAccount: 'Switch account',
+  },
+  live: {
+    refresh: 'Refresh',
+    retry: 'Retry',
+    errorTitle: 'Could not load data',
+    errorHint: 'The request to the live backend failed.',
+    signedInAs: 'Signed in as',
+    role: 'Role',
+    department: 'Department',
+    talukaScope: 'Taluka scope',
+    allTalukas: 'All talukas',
+    readOnly: 'Read-only',
+    superAdmin: 'Super Admin',
+    officer: 'Department officer',
+    logout: 'Sign out',
+    incidentQueue: 'Incident queue',
+    incidentQueueSub: 'Clustered grievances (#INC) in your scope — expand to see member cases',
+    directLane: 'Sensitive / direct lane',
+    directLaneSub: 'Sensitive, identity-hidden, disputed and human-queue grievances',
+    members: 'members',
+    expand: 'Expand',
+    collapse: 'Collapse',
+    closeIncident: 'Close incident',
+    closeIncidentTitle: 'Close incident',
+    closeIncidentHint:
+      'Resolves all eligible member grievances. Disputed, sensitive and identity-hidden members are skipped.',
+    lane: 'Lane',
+    reasonCode: 'Reason',
+    contextHealth: 'Context',
+    disputes: 'Disputes',
+    assigned: 'Assigned',
+    sla: 'SLA',
+    noOpenIncidents: 'No open incidents in your scope.',
+    noDirectCases: 'No sensitive or direct-lane cases in your scope.',
+    openCases: 'open cases',
+    resolution: 'Resolution',
+    noResolution: 'No resolution recorded yet.',
+    draftNote: 'AI draft note',
+    ragInsight: 'Retrieval insight',
+    incidentLinks: 'Linked incidents',
+    noIncidentLinks: 'No linked incidents.',
+    confidence: 'confidence',
+    complaint: 'Complaint',
+    readOnlyMode: 'Read-only',
+    readOnlyNote: 'Super Admin is read-only — officer actions are disabled.',
+    resolutionRequired: 'A resolution note (min. 3 characters) is required.',
+    assignPlaceholder: 'Officer username (blank = assign to me)',
+    assignSelf: 'Assign to me',
+    caseLocked: 'Case locked',
+    lockedHint: 'Disputed / reopened cases cannot be bulk-resolved.',
+    anonToken: 'Anonymous relay token',
+    status: 'Status',
+  },
+  analytics: {
+    title: 'District analytics',
+    subtitle: 'Live volume, routing and queue-health metrics',
+    readOnlyBanner: 'Super Admin — read-only, district-wide view. Write actions are disabled.',
+    volume: 'Volume',
+    totalGrievances: 'Grievances',
+    incidents: 'Incidents',
+    slaBreaches: 'SLA breaches',
+    degradedVector: 'Degraded vector',
+    postClosureSpikes: 'Post-closure spikes',
+    disputes: 'Disputes',
+    byDepartment: 'By department',
+    byTaluka: 'By taluka',
+    deptTaluka: 'Department × taluka',
+    escalations: 'Escalations by reason',
+    queueHealth: 'Outbox queue health',
+    department: 'Department',
+    taluka: 'Taluka',
+    count: 'Count',
+    reason: 'Reason code',
+    noData: 'No data in range.',
+  },
+}
+
 export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
   en: {
     SUBMITTED: 'Submitted',
     IN_REVIEW: 'In review',
     RESOLVED: 'Resolved',
     DISPUTED: 'Disputed',
+    REOPENED: 'Reopened',
     CLOSED: 'Closed',
   },
   hi: {
@@ -214,6 +398,7 @@ export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
     IN_REVIEW: 'समीक्षा में',
     RESOLVED: 'सुलझाया',
     DISPUTED: 'विवादित',
+    REOPENED: 'पुनः खोला',
     CLOSED: 'बंद',
   },
   mr: {
@@ -221,6 +406,7 @@ export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
     IN_REVIEW: 'पुनरावलोकनात',
     RESOLVED: 'निराकरण',
     DISPUTED: 'विवादित',
+    REOPENED: 'पुन्हा उघडले',
     CLOSED: 'बंद',
   },
 }
@@ -237,7 +423,7 @@ export const PRIVACY_LABELS: Record<Lang, Record<PrivacyMode, string>> = {
   mr: { ANONYMOUS: 'निनावी', MASKED_RELAY: 'मास्क्ड रिले', IDENTIFIED: 'ओळख पटलेली' },
 }
 
-const en: Dict = {
+const en: BaseDict = {
   app: {
     org: 'Nanded Municipal Corporation',
     orgLocal: 'नांदेड महानगरपालिका',
@@ -411,6 +597,8 @@ const en: Dict = {
     humanReview: 'Human review',
     aiSystem: 'AI system',
     officer: 'Officer',
+    identityHidden: 'Identity hidden',
+    slaBreached: 'SLA breached',
   },
   settings: {
     title: 'Settings',
@@ -423,7 +611,7 @@ const en: Dict = {
   },
 }
 
-const hi: Dict = {
+const hi: BaseDict = {
   app: {
     org: 'Nanded Municipal Corporation',
     orgLocal: 'नांदेड महानगरपालिका',
@@ -597,6 +785,8 @@ const hi: Dict = {
     humanReview: 'मानव समीक्षा',
     aiSystem: 'AI सिस्टम',
     officer: 'अधिकारी',
+    identityHidden: 'पहचान छिपी',
+    slaBreached: 'SLA उल्लंघन',
   },
   settings: {
     title: 'सेटिंग्स',
@@ -609,7 +799,7 @@ const hi: Dict = {
   },
 }
 
-const mr: Dict = {
+const mr: BaseDict = {
   app: {
     org: 'Nanded Municipal Corporation',
     orgLocal: 'नांदेड महानगरपालिका',
@@ -783,6 +973,8 @@ const mr: Dict = {
     humanReview: 'मानवी पुनरावलोकन',
     aiSystem: 'AI सिस्टम',
     officer: 'अधिकारी',
+    identityHidden: 'ओळख लपवली',
+    slaBreached: 'SLA उल्लंघन',
   },
   settings: {
     title: 'सेटिंग्ज',
@@ -795,4 +987,8 @@ const mr: Dict = {
   },
 }
 
-export const DICTIONARIES: Record<Lang, Dict> = { en, hi, mr }
+export const DICTIONARIES: Record<Lang, Dict> = {
+  en: { ...en, ...extra },
+  hi: { ...hi, ...extra },
+  mr: { ...mr, ...extra },
+}

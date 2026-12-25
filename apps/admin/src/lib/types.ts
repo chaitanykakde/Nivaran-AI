@@ -1,7 +1,10 @@
 // ---------------------------------------------------------------------------
-// Shared domain types — mirror docs/ADMIN_DASHBOARD_ARCHITECTURE.md §6 and
-// packages/contracts/nivaran_contracts/enums.py (the source of truth).
-// Keep these string unions in lock-step with the backend CHECK constraints.
+// Shared domain enums + LIVE API response types.
+//
+// The officer console is backed by the live Nivaran backend
+// (services/api/routers/officer.py). These types mirror the exact JSON shapes
+// returned by /api/officer/* and /api/reference/*. Keep in lock-step with the
+// backend CHECK constraints (packages/contracts enums).
 // ---------------------------------------------------------------------------
 
 export type GrievanceStatus =
@@ -9,160 +12,221 @@ export type GrievanceStatus =
   | 'IN_REVIEW'
   | 'RESOLVED'
   | 'DISPUTED'
+  | 'REOPENED'
   | 'CLOSED'
 
-/** The architecture doc calls this `priority`; the contract enum is `Urgency`. */
+/** Contract enum `Urgency`; surfaced in the UI as "priority". */
 export type Priority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
 
 export type PrivacyMode = 'ANONYMOUS' | 'MASKED_RELAY' | 'IDENTIFIED'
-
-/** C001..C030 */
-export type CategoryId = string
-/** D001..D020 (D020 = routing fallback) */
-export type DepartmentId = string
-
-export interface CategoryMaster {
-  category_id: CategoryId
-  category: string
-  subcategory: string
-  /** Human label = `${category} — ${subcategory}` (precomputed). */
-  label: string
-  sensitive: boolean
-  identity_hiding: boolean
-  /** When false, Resolve/Close are policy-locked (human review required). */
-  auto_resolution_allowed: boolean
-  default_priority: Priority
-  responsible_department_id: DepartmentId
-}
-
-export interface DepartmentMaster {
-  department_id: DepartmentId
-  department_name: string
-  is_real_contact: boolean
-}
-
-export type AuditActor = 'AI_SYSTEM' | 'officer'
-
-export interface AuditEntry {
-  id: string
-  actor: AuditActor
-  /** e.g. "grievance.committed", "assigned", "grievance.reopened". */
-  action: string
-  /** Human-readable one-liner for the timeline. */
-  detail?: string
-  model_meta?: Record<string, unknown> | null
-  scrubbed_input?: string | null
-  created_at: string // ISO
-}
-
-export interface Precedent {
-  grievance_id: string
-  similarity: number // 0..1
-  category_label: string
-  taluka: string
-  status: GrievanceStatus
-  resolution_note?: string
-}
-
-/** Full case record — superset of the list row + detail fields (§5b.1/§5b.2). */
-export interface Grievance {
-  grievance_id: string // GRV-YYYY-NNNNNN
-  status: GrievanceStatus
-  category_id: CategoryId
-  category_label: string
-  responsible_department_id: DepartmentId
-  department_name: string
-  priority: Priority
-  privacy_mode: PrivacyMode
-  broad_location_taluka: string
-  broad_location_locality: string | null
-  scrubbed_summary: string
-  sensitive: boolean
-  identity_hiding: boolean
-  /** True ⇒ mandatory human review; auto-resolve/close disabled (policy lock). */
-  human_review: boolean
-  assigned_officer: string | null
-  anon_relay_token: string | null // ANON-xxx when masked
-  sla_due_at: string | null
-  resolved_at: string | null
-  resolution_text: string | null
-  incident_id: string | null
-  langfuse_trace_url: string | null
-  submitted_at: string
-  updated_at: string
-  audit: AuditEntry[]
-  precedents: Precedent[]
-}
-
-export interface Incident {
-  incident_id: string // INC-YYYY-NNNNNN
-  category_id: CategoryId
-  category_label: string
-  taluka: string
-  size: number
-  member_ids: string[]
-  created_at: string
-}
-
-// --- Dashboard stats (§5b.10) ----------------------------------------------
-
-export interface StatsResponse {
-  by_status: Record<GrievanceStatus, number>
-  by_category: { category_id: CategoryId; label: string; count: number }[]
-  by_department: { department_id: DepartmentId; label: string; count: number }[]
-  human_review_queue: number
-  sla_breaches: number
-  trend: { date: string; submitted: number; resolved: number }[]
-  totals: { grievances: number; incidents: number }
-}
-
-// --- List query + pagination envelope (§5b.1, "Common") --------------------
-
-export interface GrievanceListFilters {
-  status?: GrievanceStatus
-  category_id?: CategoryId
-  department_id?: DepartmentId
-  taluka?: string
-  priority?: Priority
-  human_review?: boolean
-  q?: string
-  date_from?: string
-  date_to?: string
-  sort?: string // e.g. "-submitted_at"
-  page?: number
-  page_size?: number
-}
-
-export interface Paginated<T> {
-  items: T[]
-  page: number
-  page_size: number
-  total: number
-}
-
-/** Compact row for the grievances table (§5b.1). */
-export interface GrievanceRow {
-  grievance_id: string
-  status: GrievanceStatus
-  category_id: CategoryId
-  category_label: string
-  department_id: DepartmentId
-  department_name: string
-  priority: Priority
-  broad_location_taluka: string
-  sensitive: boolean
-  human_review: boolean
-  incident_id: string | null
-  submitted_at: string
-  updated_at: string
-}
 
 export const STATUS_VALUES: GrievanceStatus[] = [
   'SUBMITTED',
   'IN_REVIEW',
   'RESOLVED',
   'DISPUTED',
+  'REOPENED',
   'CLOSED',
 ]
 
 export const PRIORITY_VALUES: Priority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+
+// --- Bundled reference masters (fallback labels when the network is down) ----
+
+export interface CategoryMaster {
+  category_id: string
+  category: string
+  subcategory: string
+  label: string
+  sensitive: boolean
+  identity_hiding: boolean
+  auto_resolution_allowed: boolean
+  default_priority: Priority
+  responsible_department_id: string
+}
+
+export interface DepartmentMaster {
+  department_id: string
+  department_name: string
+  is_real_contact: boolean
+}
+
+// --- Auth -------------------------------------------------------------------
+
+export type OfficerRole = 'OFFICER' | 'SUPER_ADMIN_READONLY' | string
+
+export interface LoginResponse {
+  token: string
+  role: OfficerRole
+  department_id: string | null
+  taluka_scope: string | null
+  username: string
+}
+
+export interface Session {
+  token: string
+  role: OfficerRole
+  department_id: string | null
+  taluka_scope: string | null
+  username: string
+}
+
+// --- Incident queue (#INC) : GET /api/officer/incidents ---------------------
+
+export interface IncidentMember {
+  grievance_id: string
+  receipt_id: string
+  status: GrievanceStatus
+  routing_lane: string | null
+  reason_code: string | null
+  dispute_count: number
+  sla_due_at: string | null
+  assigned_officer: string | null
+  context_health: string | null
+  locked: boolean
+}
+
+export interface IncidentRow {
+  incident_code: string
+  status: string
+  category_id: string
+  department_id: string
+  taluka_id: string | null
+  member_count: number
+  sla_deadline: string | null
+  grievances: IncidentMember[]
+}
+
+// --- Direct / sensitive lane : GET /api/officer/direct-grievances -----------
+
+export interface DirectGrievance {
+  grievance_id: string
+  receipt_id: string
+  status: GrievanceStatus
+  category_id: string
+  responsible_department_id: string
+  taluka_id: string | null
+  sensitive: boolean
+  identity_hiding: boolean
+  dispute_count: number
+  routing_lane: string | null
+  routing_reason_code: string | null
+  reason_code: string | null
+  anon_relay_token: string | null
+  sla_due_at: string | null
+  assigned_officer: string | null
+  context_health: string | null
+  locked: boolean
+}
+
+// --- Case detail : GET /api/officer/grievances/{id} -------------------------
+
+export interface CasePrecedent {
+  grievance_id: string
+  category_id: string
+  resolution_text: string | null
+  complaint_text: string | null
+}
+
+export interface CaseAuditEntry {
+  actor: string
+  actor_type: string
+  action: string
+  reason_code: string | null
+  created_at: string | null
+}
+
+export interface IncidentLink {
+  link_type: string
+  confidence_score: number | null
+  reason_code: string | null
+  src_incident_code: string | null
+  dst_incident_code: string | null
+}
+
+export interface CaseDetail {
+  grievance_id: string
+  receipt_id: string
+  status: GrievanceStatus
+  category_id: string
+  department_id: string | null
+  taluka_id: string | null
+  complaint_text: string | null
+  resolution_text: string | null
+  routing_lane: string | null
+  reason_code: string | null
+  context_health: string | null
+  sensitive: boolean
+  identity_hiding: boolean
+  anon_relay_token: string | null
+  assigned_officer: string | null
+  sla_due_at: string | null
+  locked: boolean
+  precedents: CasePrecedent[]
+  rag_badge: string | null
+  draft_note: string | null
+  audit: CaseAuditEntry[]
+  incident_links: IncidentLink[]
+}
+
+// --- Analytics : GET /api/officer/analytics ---------------------------------
+
+export interface AnalyticsByDepartment {
+  department_id: string | null
+  n: number
+  sla_breaches: number
+  disputes: number
+}
+export interface AnalyticsByTaluka {
+  taluka_id: string | null
+  n: number
+}
+export interface AnalyticsDeptTaluka {
+  department_id: string | null
+  taluka_id: string | null
+  n: number
+  sla_breaches: number
+}
+export interface AnalyticsVolume {
+  grievances?: number
+  incidents?: number
+  degraded_vector?: number
+  sla_breaches?: number
+}
+export interface AnalyticsReason {
+  reason_code: string
+  n: number
+}
+export interface AnalyticsQueueHealth {
+  status: string
+  n: number
+}
+
+export interface Analytics {
+  read_only: boolean
+  by_department: AnalyticsByDepartment[]
+  by_taluka: AnalyticsByTaluka[]
+  dept_taluka: AnalyticsDeptTaluka[]
+  volume: AnalyticsVolume
+  escalations: AnalyticsReason[]
+  queue_health: AnalyticsQueueHealth[]
+  post_closure_spikes: number
+}
+
+// --- Reference data : GET /api/reference/* ----------------------------------
+
+export interface RefCategory {
+  category_id: string
+  label: string
+  sensitive: boolean
+  identity_hiding: boolean
+  department_id: string
+}
+export interface RefDepartment {
+  department_id: string
+  department_name: string
+}
+export interface RefTaluka {
+  taluka_id: string
+  taluka_name: string
+}
