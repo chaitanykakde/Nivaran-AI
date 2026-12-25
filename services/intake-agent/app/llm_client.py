@@ -70,20 +70,22 @@ class GeminiClient(LLMClient):
         timeout: float = 20.0,
         max_retries: int = 1,
     ) -> None:
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-        if not self.api_key:
+        from nivaran_catalog.gemini_failover import gemini_api_keys
+
+        keys = [api_key] if api_key else gemini_api_keys()
+        if not keys:
             raise RuntimeError("GEMINI_API_KEY / GOOGLE_API_KEY is not set")
+        self.api_key = keys[0]
         self.model = model or os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
         self.timeout = timeout
         self.max_retries = max_retries
 
     def _call(self, prompt: str) -> str:
         """Call the Gemini Interactions API and return the model's text output."""
-        import httpx
+        from nivaran_catalog.gemini_failover import post_gemini
 
         body = {"model": self.model, "input": prompt}
-        headers = {"x-goog-api-key": self.api_key, "content-type": "application/json"}
-        resp = httpx.post(GEMINI_ENDPOINT, json=body, headers=headers, timeout=self.timeout)
+        resp = post_gemini(GEMINI_ENDPOINT, json_body=body, timeout=self.timeout)
         resp.raise_for_status()
         data = resp.json()
         texts: list[str] = []

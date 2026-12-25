@@ -10,7 +10,13 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[1]
-for extra in (_HERE, _ROOT / "packages" / "db", _ROOT / "services" / "workers", _ROOT / "packages" / "contracts"):
+for extra in (
+    _HERE,
+    _ROOT / "packages" / "db",
+    _ROOT / "packages" / "catalog",
+    _ROOT / "services" / "workers",
+    _ROOT / "packages" / "contracts",
+):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 

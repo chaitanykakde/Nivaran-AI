@@ -29,6 +29,10 @@ class ResolveRequest(BaseModel):
     grievance_ids: list[str] = Field(default_factory=list)
 
 
+class AssignRequest(BaseModel):
+    officer_username: str | None = None
+
+
 def _dsn(*, readonly: bool = False) -> str:
     if readonly:
         dsn = os.environ.get("SUPERADMIN_DATABASE_URL") or os.environ.get("DATABASE_URL")
@@ -89,7 +93,8 @@ def incident_queue(principal: OfficerPrincipal = Depends(require_officer)) -> di
         SELECT i.incident_code, i.status, i.category_id, i.department_id, i.taluka_id,
                i.member_count, i.sla_deadline, i.is_private_isolated,
                g.grievance_id, g.status AS grievance_status, g.sla_due_at, g.routing_lane,
-               g.sensitive, g.identity_hiding, g.dispute_count
+               g.routing_reason_code, g.sensitive, g.identity_hiding, g.dispute_count,
+               g.assigned_officer, g.context_health
         FROM incidents i
         JOIN grievances g ON g.incident_id = i.incident_id
         WHERE {where}
@@ -118,9 +123,15 @@ def incident_queue(principal: OfficerPrincipal = Depends(require_officer)) -> di
         bucket["grievances"].append(
             {
                 "grievance_id": row["grievance_id"],
+                "receipt_id": row["grievance_id"],
                 "status": row["grievance_status"],
                 "routing_lane": row["routing_lane"],
+                "reason_code": row["routing_reason_code"],
                 "dispute_count": row["dispute_count"],
+                "sla_due_at": row["sla_due_at"].isoformat() if row["sla_due_at"] else None,
+                "assigned_officer": row["assigned_officer"],
+                "context_health": row["context_health"],
+                "locked": row["grievance_status"] in ("DISPUTED", "REOPENED"),
             }
         )
     return {"incidents": list(grouped.values())}
@@ -132,11 +143,17 @@ def direct_queue(principal: OfficerPrincipal = Depends(require_officer)) -> dict
     sql = f"""
         SELECT g.grievance_id, g.status, g.category_id, g.responsible_department_id,
                g.taluka_id, g.sensitive, g.identity_hiding, g.dispute_count, g.routing_lane,
-               g.anon_relay_token, g.sla_due_at
+               g.routing_reason_code, g.anon_relay_token, g.sla_due_at, g.assigned_officer,
+               g.context_health
         FROM grievances g
         WHERE {where}
           AND g.status NOT IN ('RESOLVED', 'CLOSED')
-          AND (g.identity_hiding = TRUE OR g.sensitive = TRUE OR g.status IN ('DISPUTED', 'REOPENED'))
+          AND (
+                g.identity_hiding = TRUE
+             OR g.sensitive = TRUE
+             OR g.status IN ('DISPUTED', 'REOPENED')
+             OR g.routing_lane = 'HUMAN_QUEUE'
+          )
         ORDER BY g.sla_due_at ASC NULLS LAST
     """
     with _connect() as conn:
@@ -146,6 +163,9 @@ def direct_queue(principal: OfficerPrincipal = Depends(require_officer)) -> dict
         item = dict(row)
         if item.get("sla_due_at"):
             item["sla_due_at"] = item["sla_due_at"].isoformat()
+        item["receipt_id"] = item["grievance_id"]
+        item["reason_code"] = item.get("routing_reason_code")
+        item["locked"] = item.get("status") in ("DISPUTED", "REOPENED")
         if item.get("identity_hiding"):
             item["anon_relay_token"] = item.get("anon_relay_token")
         out.append(item)
@@ -307,12 +327,240 @@ def analytics(principal: OfficerPrincipal = Depends(require_officer)) -> dict:
             "SELECT COUNT(*) AS n FROM incident_links WHERE link_type = 'POST_CLOSURE_SPIKE'"
         ).fetchone()
         spikes = spike_row["n"] if isinstance(spike_row, dict) else spike_row[0]
+        dept_taluka = conn.execute(
+            f"""
+            SELECT g.responsible_department_id AS department_id, g.taluka_id, COUNT(*) AS n,
+                   SUM(CASE WHEN g.sla_breached THEN 1 ELSE 0 END) AS sla_breaches
+            FROM grievances g
+            WHERE {where}
+            GROUP BY g.responsible_department_id, g.taluka_id
+            ORDER BY g.responsible_department_id, g.taluka_id
+            """,
+            params,
+        ).fetchall()
+        vol = conn.execute(
+            f"""
+            SELECT COUNT(*) AS grievances,
+                   COUNT(DISTINCT g.incident_id) AS incidents,
+                   SUM(CASE WHEN g.context_health = 'DEGRADED_VECTOR' THEN 1 ELSE 0 END) AS degraded_vector,
+                   SUM(CASE WHEN g.sla_breached THEN 1 ELSE 0 END) AS sla_breaches
+            FROM grievances g
+            WHERE {where}
+            """,
+            params,
+        ).fetchone()
+        escalations = conn.execute(
+            f"""
+            SELECT COALESCE(g.routing_reason_code, 'UNROUTED') AS reason_code, COUNT(*) AS n
+            FROM grievances g
+            WHERE {where}
+            GROUP BY COALESCE(g.routing_reason_code, 'UNROUTED')
+            ORDER BY n DESC
+            """,
+            params,
+        ).fetchall()
+        queue_health = conn.execute(
+            """
+            SELECT status, COUNT(*) AS n
+            FROM outbox_events
+            GROUP BY status
+            ORDER BY status
+            """
+        ).fetchall()
     return {
         "read_only": principal.is_super_admin,
-        "by_department": by_dept,
-        "by_taluka": by_taluka,
+        "by_department": [dict(r) for r in by_dept],
+        "by_taluka": [dict(r) for r in by_taluka],
+        "dept_taluka": [dict(r) for r in dept_taluka],
+        "volume": dict(vol) if vol else {},
+        "escalations": [dict(r) for r in escalations],
+        "queue_health": [dict(r) for r in queue_health],
         "post_closure_spikes": spikes,
     }
+
+
+def _scope_grievance(principal: OfficerPrincipal, row: dict) -> None:
+    if principal.is_super_admin:
+        return
+    if principal.department_id and row.get("responsible_department_id") != principal.department_id:
+        raise HTTPException(status_code=403, detail="outside department scope")
+    if principal.taluka_scope and row.get("taluka_id") != principal.taluka_scope:
+        raise HTTPException(status_code=403, detail="outside taluka scope")
+    if not principal.can_view_sensitive and (row.get("sensitive") or row.get("identity_hiding")):
+        raise HTTPException(status_code=403, detail="sensitive ticket hidden")
+
+
+@router.get("/grievances/{grievance_id}")
+def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require_officer)) -> dict:
+    with _connect(readonly=principal.is_super_admin) as conn:
+        row = conn.execute(
+            "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE",
+            (grievance_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="grievance not found")
+        record = dict(row)
+        _scope_grievance(principal, record)
+        precedent_ids = list(record.get("precedent_ids") or [])
+        precedents = []
+        if precedent_ids:
+            precedents = conn.execute(
+                """
+                SELECT grievance_id, category_id, status, resolution_text, complaint_text,
+                       sensitive, identity_hiding
+                FROM grievances
+                WHERE grievance_id = ANY(%s)
+                """,
+                (precedent_ids,),
+            ).fetchall()
+        audit = conn.execute(
+            """
+            SELECT actor, actor_type, action, reason_code, metadata, created_at
+            FROM audit_logs
+            WHERE grievance_id = %s
+            ORDER BY created_at ASC
+            """,
+            (grievance_id,),
+        ).fetchall()
+        links = []
+        if record.get("incident_id"):
+            links = conn.execute(
+                """
+                SELECT l.link_type, l.confidence_score, l.reason_code,
+                       src.incident_code AS src_incident_code,
+                       dst.incident_code AS dst_incident_code
+                FROM incident_links l
+                JOIN incidents src ON src.incident_id = l.src_incident_id
+                JOIN incidents dst ON dst.incident_id = l.dst_incident_id
+                WHERE l.src_incident_id = %s OR l.dst_incident_id = %s
+                ORDER BY l.created_at
+                """,
+                (record["incident_id"], record["incident_id"]),
+            ).fetchall()
+        draft_note = None
+        for entry in reversed(list(audit)):
+            meta = entry["metadata"] if isinstance(entry, dict) else None
+            if isinstance(meta, str):
+                import json
+                meta = json.loads(meta)
+            if isinstance(meta, dict) and meta.get("draft_note"):
+                draft_note = meta.get("draft_note")
+                break
+    safe_precedents = []
+    for p in precedents:
+        item = dict(p)
+        if item.get("status") != "RESOLVED" or item.get("sensitive") or item.get("identity_hiding"):
+            continue
+        safe_precedents.append(
+            {
+                "grievance_id": item["grievance_id"],
+                "category_id": item["category_id"],
+                "resolution_text": item.get("resolution_text"),
+                "complaint_text": item.get("complaint_text"),
+            }
+        )
+    return {
+        "grievance_id": record["grievance_id"],
+        "receipt_id": record["grievance_id"],
+        "status": record["status"],
+        "category_id": record["category_id"],
+        "department_id": record["responsible_department_id"],
+        "taluka_id": record.get("taluka_id"),
+        "complaint_text": record.get("complaint_text") or record.get("scrubbed_summary"),
+        "resolution_text": record.get("resolution_text"),
+        "routing_lane": record.get("routing_lane"),
+        "reason_code": record.get("routing_reason_code"),
+        "context_health": record.get("context_health"),
+        "sensitive": record.get("sensitive"),
+        "identity_hiding": record.get("identity_hiding"),
+        "anon_relay_token": record.get("anon_relay_token") if record.get("identity_hiding") else None,
+        "assigned_officer": record.get("assigned_officer"),
+        "sla_due_at": record["sla_due_at"].isoformat() if record.get("sla_due_at") else None,
+        "locked": record["status"] in ("DISPUTED", "REOPENED"),
+        "precedents": safe_precedents,
+        "rag_badge": record.get("context_health") if record.get("context_health") in {"NOVEL_CASE", "DEGRADED_VECTOR"} else None,
+        "draft_note": draft_note if record.get("routing_lane") == "AI_LANE" else None,
+        "audit": [
+            {
+                "actor": a["actor"],
+                "actor_type": a["actor_type"],
+                "action": a["action"],
+                "reason_code": a["reason_code"],
+                "created_at": a["created_at"].isoformat() if a.get("created_at") else None,
+            }
+            for a in audit
+        ],
+        "incident_links": [dict(l) for l in links],
+    }
+
+
+@router.post("/grievances/{grievance_id}/assign")
+def assign_one(
+    grievance_id: str,
+    req: AssignRequest,
+    principal: OfficerPrincipal = Depends(require_officer),
+) -> dict:
+    require_officer_write(principal)
+    officer = req.officer_username or principal.username
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE",
+            (grievance_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="grievance not found")
+        record = dict(row)
+        _scope_grievance(principal, record)
+        conn.execute(
+            "UPDATE grievances SET assigned_officer = %s, updated_at = NOW() WHERE grievance_id = %s",
+            (officer, grievance_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
+            VALUES (%s, 'HUMAN_OFFICER', %s, 'officer.assign', %s, 'OFFICER_ASSIGN', '{}'::jsonb)
+            """,
+            (principal.username, principal.user_id, grievance_id),
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "assigned_officer": officer}
+
+
+@router.post("/grievances/{grievance_id}/reopen")
+def reopen_one(
+    grievance_id: str,
+    principal: OfficerPrincipal = Depends(require_officer),
+) -> dict:
+    require_officer_write(principal)
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE",
+            (grievance_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="grievance not found")
+        record = dict(row)
+        _scope_grievance(principal, record)
+        if record["status"] != "DISPUTED":
+            raise HTTPException(status_code=409, detail="Only DISPUTED grievances can be reopened")
+        conn.execute(
+            """
+            UPDATE grievances
+            SET status = 'IN_REVIEW', routing_lane = 'HUMAN_QUEUE',
+                routing_reason_code = 'DISPUTE_REOPEN', updated_at = NOW()
+            WHERE grievance_id = %s
+            """,
+            (grievance_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
+            VALUES (%s, 'HUMAN_OFFICER', %s, 'officer.reopen', %s, 'DISPUTE_REOPEN', '{}'::jsonb)
+            """,
+            (principal.username, principal.user_id, grievance_id),
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "status": "IN_REVIEW"}
 
 
 @router.post("/analytics")

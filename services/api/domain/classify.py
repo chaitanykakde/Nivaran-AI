@@ -62,7 +62,11 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
      _p("C030", "Public Health Services / Confidential medical-service access concern", "D004",
         C.HIGH, True, True)),
     # --- water supply ---
-    (("leak", "leaking", "leakage", "pipe burst", "burst pipe", "pipeline", "pipe",
+    # Tank overflow must win over generic flooding (C027) so paraphrases cluster.
+    (("tank overflow", "tank overflowing", "tank valve", "tank burst", "tank leaking",
+      "tank leakage", "overhead water tank overflow", "पानी की टंकी", "पाण्याच्या टाकी",
+      "पाण्याची टाकी", "टंकी ओवरफ्लो", "टाकी ओव्हरफ्लो",
+      "leak", "leaking", "leakage", "pipe burst", "burst pipe", "pipeline", "pipe",
       "गळती", "गळत", "पाईप", "रिसाव", "लीक"),
      _p("C003", "Water Supply / Pipeline leakage", "D002", C.HIGH)),
     (("dirty water", "water quality", "contaminat", "muddy water", "smelly water",
@@ -146,6 +150,15 @@ class ClassifyResult:
     policy: CategoryPolicy
 
 
+def policy_for(category_id: str | None) -> CategoryPolicy | None:
+    if not category_id:
+        return None
+    for _keywords, policy in _RULES:
+        if policy.category_id == category_id:
+            return policy
+    return None
+
+
 def classify(scrubbed_text: str | None) -> CategoryPolicy | None:
     """Map scrubbed text to a canonical CategoryPolicy, or ``None`` when no civic
     keyword matches (caller then asks the citizen to describe the issue). Never
@@ -179,5 +192,5 @@ def match_taluka(text: str | None, talukas) -> str | None:
     return None
 
 
-__all__ = ["CategoryPolicy", "ClassifyResult", "classify", "extract_taluka",
+__all__ = ["CategoryPolicy", "ClassifyResult", "classify", "policy_for", "extract_taluka",
            "match_taluka", "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]

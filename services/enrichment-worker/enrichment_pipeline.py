@@ -24,6 +24,7 @@ for extra in (
 
 from incident_cluster import IncidentCandidate, decide_cluster, make_incident_code, update_centroid  # noqa: E402
 from embeddings import get_embedding_provider  # noqa: E402
+from nivaran_catalog.category_canonicalize import canonical_category_id  # noqa: E402
 from nivaran_catalog.pii_scrubber import scrub_text  # noqa: E402
 from nivaran_catalog.provider import CatalogProvider, load_catalog_from_db  # noqa: E402
 from nivaran_db.locks import advisory_xact_lock  # noqa: E402
@@ -87,6 +88,14 @@ class EnrichmentPipeline:
         record = row if isinstance(row, dict) else _row_dict(conn, row)
 
         catalog = self.catalog or CatalogProvider(db_loader=lambda: load_catalog_from_db(conn), ttl_seconds=15)
+        raw_text = record.get("complaint_text") or record.get("scrubbed_summary") or ""
+        canonical_id = canonical_category_id(raw_text, record["category_id"]) or record["category_id"]
+        if canonical_id != record["category_id"]:
+            conn.execute(
+                "UPDATE grievances SET category_id = %s, updated_at = NOW() WHERE grievance_id = %s",
+                (canonical_id, gid),
+            )
+            record["category_id"] = canonical_id
         decision = evaluate(
             catalog,
             category_id=record["category_id"],
@@ -105,7 +114,6 @@ class EnrichmentPipeline:
             )
             taluka_id = "T015"
 
-        raw_text = record.get("complaint_text") or record.get("scrubbed_summary") or ""
         scrubbed = scrub_text(raw_text)
         digest = content_hash(scrubbed)
         vector: list[float] = []
@@ -122,8 +130,14 @@ class EnrichmentPipeline:
                 vector = self.embeddings.embed(scrubbed)
             except Exception:
                 logger.exception("embedding failed grievance_id=%s", gid)
-                context_health = "DEGRADED_VECTOR"
-                vector = []
+                # Leave the SQS message unacked so burst 429s retry instead of
+                # permanently marking DEGRADED_VECTOR. Drop the idempotency claim
+                # so the redelivery is not treated as a duplicate no-op.
+                conn.execute(
+                    "DELETE FROM processed_messages WHERE idempotency_key = %s",
+                    (idem,),
+                )
+                raise
 
         rag = retrieve_tiered(
             conn,

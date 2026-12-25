@@ -19,8 +19,14 @@ import argparse
 import os
 import sys
 import time
+from pathlib import Path
 
 import psycopg
+
+_ROOT = Path(__file__).resolve().parents[2]
+for extra in (_ROOT / "packages" / "catalog", Path(__file__).resolve().parent):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
 
 from embeddings import get_embedding_provider
 from rag import to_pgvector_literal

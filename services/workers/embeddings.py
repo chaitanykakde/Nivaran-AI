@@ -17,7 +17,9 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import random
 import re
+import time
 from typing import Protocol
 
 DEFAULT_DIM = 1536
@@ -89,17 +91,19 @@ class GeminiEmbeddingProvider:
     """
 
     def __init__(self, dim: int = DEFAULT_DIM, model: str | None = None,
-                 timeout: float | None = None, max_retries: int = 2) -> None:
+                 timeout: float | None = None, max_retries: int | None = None) -> None:
         self.dim = dim
         self.model = model or os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
-        self.timeout = float(timeout if timeout is not None else os.environ.get("EMBEDDING_TIMEOUT_SECONDS", "3"))
-        self.max_retries = max_retries
+        self.timeout = float(timeout if timeout is not None else os.environ.get("EMBEDDING_TIMEOUT_SECONDS", "8"))
+        self.max_retries = int(
+            max_retries if max_retries is not None else os.environ.get("EMBEDDING_MAX_RETRIES", "5")
+        )
+        self.retry_base = float(os.environ.get("EMBEDDING_RETRY_BASE_SECONDS", "0.4"))
 
     def embed(self, text: str) -> list[float]:
-        import httpx
+        from nivaran_catalog.gemini_failover import gemini_api_keys, post_gemini
 
-        api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-        if not api_key:
+        if not gemini_api_keys():
             raise RuntimeError("GEMINI_API_KEY/GOOGLE_API_KEY not set for gemini embeddings")
         url = EMBED_ENDPOINT.format(model=self.model)
         body = {
@@ -107,12 +111,10 @@ class GeminiEmbeddingProvider:
             "content": {"parts": [{"text": text or ""}]},
             "outputDimensionality": self.dim,
         }
-        headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = httpx.post(url, json=body, headers=headers, timeout=self.timeout)
-                resp.raise_for_status()
+                resp = post_gemini(url, json_body=body, timeout=self.timeout)
                 values = resp.json()["embedding"]["values"]
                 # Fit to the pgvector column width, then L2-normalize.
                 vec = (list(values) + [0.0] * self.dim)[: self.dim]
@@ -120,9 +122,22 @@ class GeminiEmbeddingProvider:
                 return [v / norm for v in vec]
             except Exception as exc:  # noqa: BLE001 - retry transient, surface the rest
                 last = exc
+                if attempt >= self.max_retries or not _retryable_embed_error(exc):
+                    break
+                delay = self.retry_base * (2 ** attempt)
+                jitter = random.uniform(0, delay * 0.25)
+                time.sleep(delay + jitter)
         raise RuntimeError(
             f"Gemini embeddings unavailable for this key/model ({self.model}): {last}."
         )
+
+
+def _retryable_embed_error(exc: Exception) -> bool:
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status in {408, 409, 429, 500, 502, 503, 504}:
+        return True
+    text = str(exc).lower()
+    return any(token in text for token in ("429", "quota", "rate", "timeout", "unavailable", "temporar"))
 
 
 def neural_required() -> bool:

@@ -1,5 +1,6 @@
 """Closed catalog, policy locks, and deterministic PII scrubbing."""
 
+from .category_canonicalize import canonical_category_id, is_tank_infrastructure_complaint
 from .locks import (
     FALLBACK_DEPARTMENT_ID,
     LOCKED_CATEGORY_IDS,
@@ -25,4 +26,6 @@ __all__ = [
     "TALUKA_IDS",
     "taluka_id_for_name",
     "taluka_name_for_id",
+    "canonical_category_id",
+    "is_tank_infrastructure_complaint",
 ]

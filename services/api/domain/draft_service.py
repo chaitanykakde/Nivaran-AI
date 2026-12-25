@@ -158,6 +158,14 @@ class DraftService:
 
         # Intake-agent (LLM) classifier when configured, else deterministic keywords.
         policy = self._classifier(draft.scrubbed_text) if self._classifier else classify(draft.scrubbed_text)
+        if policy is not None:
+            from nivaran_catalog.category_canonicalize import canonical_category_id
+
+            canon = canonical_category_id(draft.scrubbed_text, policy.category_id)
+            if canon and canon != policy.category_id:
+                from domain.classify import policy_for
+
+                policy = policy_for(canon) or classify(draft.scrubbed_text) or policy
         if policy is None or policy.category_id in LOW_CONFIDENCE_CATEGORIES:
             # No civic category, or only the generic coordination bucket (what the
             # LLM falls back to for junk/vague text): never file a mislabeled grievance.

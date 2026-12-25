@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from collections import defaultdict
 
-API = os.environ.get("NIVARAN_API", "http://43.205.217.182:8000")
+API = os.environ.get("NIVARAN_API", "http://13.205.167.174:8000")
 
 
 def req(method: str, path: str, body: dict | None = None, token: str | None = None) -> tuple[int, dict]:

@@ -41,6 +41,7 @@ def process_batch(limit: int = 10) -> int:
             SELECT event_id, aggregate_id
             FROM outbox_events
             WHERE event_type = 'REEMBED_RESOLVED' AND status = 'PENDING'
+              AND next_attempt_at <= NOW()
             ORDER BY created_at
             FOR UPDATE SKIP LOCKED
             LIMIT %s
@@ -96,7 +97,8 @@ def process_batch(limit: int = 10) -> int:
                 conn.execute(
                     """
                     UPDATE outbox_events
-                    SET retry_count = retry_count + 1, next_attempt_at = NOW() + INTERVAL '15 seconds'
+                    SET retry_count = retry_count + 1,
+                        next_attempt_at = NOW() + (INTERVAL '1 second' * LEAST(300, POWER(2, retry_count + 1)))
                     WHERE event_id = %s
                     """,
                     (event_id,),
@@ -132,12 +134,61 @@ def process_batch(limit: int = 10) -> int:
     return done
 
 
+def retry_degraded(limit: int = 10) -> int:
+    """Retry queue for live rows left with NULL embeddings / DEGRADED_VECTOR."""
+    provider = get_embedding_provider()
+    done = 0
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT grievance_id, complaint_text, scrubbed_summary
+            FROM grievances
+            WHERE is_historical = FALSE
+              AND (embedding IS NULL OR context_health = 'DEGRADED_VECTOR')
+            ORDER BY updated_at
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        for row in rows:
+            record = row if isinstance(row, dict) else {
+                "grievance_id": row[0], "complaint_text": row[1], "scrubbed_summary": row[2],
+            }
+            gid = record["grievance_id"]
+            text = scrub_text(record.get("complaint_text") or record.get("scrubbed_summary") or "")
+            try:
+                vector = provider.embed(text)
+            except Exception:
+                logger.exception("degraded retry failed grievance_id=%s", gid)
+                continue
+            conn.execute(
+                """
+                UPDATE grievances
+                SET embedding = %s::vector, embedding_model = %s, embedding_version = %s,
+                    content_hash = %s, context_health = CASE
+                        WHEN context_health = 'DEGRADED_VECTOR' THEN 'OK' ELSE context_health END,
+                    updated_at = NOW()
+                WHERE grievance_id = %s
+                """,
+                (
+                    to_pgvector_literal(vector),
+                    getattr(provider, "model", "gemini-embedding-001"),
+                    EMBEDDING_VERSION,
+                    content_hash(text),
+                    gid,
+                ),
+            )
+            done += 1
+    return done
+
+
 def main() -> int:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     once = os.environ.get("REEMBED_ONCE", "0") == "1"
     while True:
         n = process_batch()
-        logger.info("reembedded %s", n)
+        recovered = retry_degraded()
+        logger.info("reembedded %s recovered_degraded %s", n, recovered)
         if once:
             return 0
         time.sleep(float(os.environ.get("REEMBED_POLL_SECONDS", "3")))

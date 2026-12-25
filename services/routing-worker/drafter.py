@@ -46,10 +46,9 @@ def _stub(*, complaint_text: str, precedent_count: int, auto_resolution_allowed:
 
 
 def _gemini_draft(*, complaint_text: str, precedent_count: int) -> DraftResult:
-    import httpx
+    from nivaran_catalog.gemini_failover import gemini_api_keys, post_gemini
 
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    if not api_key:
+    if not gemini_api_keys():
         return DraftResult("HUMAN_QUEUE", "LLM_UNAVAILABLE", "Drafter key missing.", 0.0)
     model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     prompt = (
@@ -61,13 +60,11 @@ def _gemini_draft(*, complaint_text: str, precedent_count: int) -> DraftResult:
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     try:
-        resp = httpx.post(
+        resp = post_gemini(
             url,
-            headers={"x-goog-api-key": api_key, "content-type": "application/json"},
-            json={"contents": [{"parts": [{"text": prompt}]}]},
+            json_body={"contents": [{"parts": [{"text": prompt}]}]},
             timeout=DRAFT_TIMEOUT,
         )
-        resp.raise_for_status()
         raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
         start, end = raw.find("{"), raw.rfind("}")
         data = json.loads(raw[start : end + 1])

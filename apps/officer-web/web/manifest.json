@@ -1,0 +1,9 @@
+{
+  "name": "Nivaran Officer",
+  "short_name": "Officer",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0B3A6E",
+  "theme_color": "#0B3A6E",
+  "description": "Department officer queue wired to live Nivaran APIs."
+}

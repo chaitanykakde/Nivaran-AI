@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from llm_client import LLMClient, LLMError
+from nivaran_catalog.category_canonicalize import canonical_category_id
 from schemas import LLMExtraction
 
 
@@ -23,9 +24,11 @@ def parse_and_evaluate(state: dict[str, Any], catalog, llm: LLMClient) -> dict[s
         ext = LLMExtraction(category_id="__INVALID__", confidence=0.0, reasoning=f"llm_error:{exc}")
         reasoning = "llm_error"
 
+    # Canonicalize first so tank-overflow paraphrases cannot split C003 vs C027.
+    proposed = canonical_category_id(scrubbed, ext.category_id)
     # ID-lock: an unknown category is nulled so the policy gate applies D020.
-    category = catalog.get_category(ext.category_id)
-    category_id = ext.category_id if category is not None else None
+    category = catalog.get_category(proposed) if proposed else None
+    category_id = proposed if category is not None else None
 
     # ID-lock the taluka too (never trust a hallucinated location).
     taluka = ext.broad_location_taluka

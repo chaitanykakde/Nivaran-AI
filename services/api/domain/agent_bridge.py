@@ -13,6 +13,8 @@ import sys
 
 from nivaran_contracts import Urgency
 
+from nivaran_catalog.category_canonicalize import canonical_category_id
+
 from .classify import CategoryPolicy, match_taluka
 
 
@@ -36,7 +38,8 @@ def build_agent_classifier():
     def classify_text(text: str) -> CategoryPolicy | None:
         projection = catalog.projection()
         ext = llm.extract(text, projection)
-        category = catalog.get_category(ext.category_id)
+        category_id = canonical_category_id(text, ext.category_id)
+        category = catalog.get_category(category_id) if category_id else None
         if category is None:
             # LLM could not map to a real category -> signal "no confident category"
             # so the draft service asks for a proper description (no mislabeled file).
