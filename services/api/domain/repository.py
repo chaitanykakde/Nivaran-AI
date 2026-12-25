@@ -91,6 +91,16 @@ class InMemoryRepository(Repository):
         self._grievances[grievance.grievance_id] = grievance
         return grievance
 
+    # citizen ownership (registered-citizen self-service)
+    def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
+        return [g for g in self._grievances.values() if getattr(g, "citizen_id", None) == citizen_id]
+
+    def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> None:
+        g = self._grievances.get(grievance_id)
+        if g is not None:
+            g.citizen_id = citizen_id
+            g.updated_at = datetime.now(timezone.utc)
+
     # receipts  (store ONLY the SHA-256 hash, never the raw token)
     def add_receipt(self, grievance_id: str, raw_token: str, expires_at: datetime) -> ReceiptRecord:
         rec = ReceiptRecord(

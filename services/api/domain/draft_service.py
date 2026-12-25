@@ -481,6 +481,9 @@ class DraftService:
             is_compound=draft.is_compound,
             secondary_category_ids=list(draft.secondary_category_ids),
             joint_work_order=draft.joint_work_order,
+            # Stamp the owner when a logged-in citizen opened the session; stays
+            # None (anonymous) otherwise. Reachable by tracking number regardless.
+            citizen_id=getattr(draft, "citizen_id", None),
             ext_metadata={
                 "detected_language": draft.detected_language,
                 "intake_confidence": draft.intake_confidence,
@@ -563,15 +566,24 @@ class DraftService:
         )
 
     def feedback(
-        self, grievance_id: str, req: FeedbackRequest, *, is_authenticated: bool
+        self,
+        grievance_id: str,
+        req: FeedbackRequest,
+        *,
+        is_authenticated: bool,
+        citizen_authorized: bool = False,
     ) -> FeedbackResponse:
         g = self._repo.get_grievance(grievance_id)
         if g is None:
             raise DraftServiceError("Grievance not found", 404)
 
         del is_authenticated
-        if not req.receipt_token or not self._repo.verify_receipt(grievance_id, req.receipt_token):
-            raise DraftServiceError("Valid receipt_token required for feedback", 403)
+        # Authorization is EITHER a verified receipt_token (anonymous tracking
+        # number) OR a citizen JWT whose citizen_id owns the grievance — the
+        # latter is checked by the router before this call sets citizen_authorized.
+        if not citizen_authorized:
+            if not req.receipt_token or not self._repo.verify_receipt(grievance_id, req.receipt_token):
+                raise DraftServiceError("Valid receipt_token required for feedback", 403)
 
         if req.decision == FeedbackDecision.DISPUTE:
             if g.status not in _DISPUTE_ALLOWED:

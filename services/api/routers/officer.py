@@ -33,6 +33,64 @@ class AssignRequest(BaseModel):
     officer_username: str | None = None
 
 
+# ---- Resolution-layer request bodies ------------------------------------------
+class DispatchRequest(BaseModel):
+    action_type: str | None = None  # defaults to the playbook action for the category
+    department_id: str | None = None
+    notes: str | None = None
+    due_days: int | None = None
+
+
+class TaskStatusRequest(BaseModel):
+    status: str = Field(pattern="^(pending|in_progress|done|blocked)$")
+    notes: str | None = None
+
+
+class RerouteDepartmentRequest(BaseModel):
+    department_id: str = Field(min_length=2)
+    reason: str | None = None
+
+
+class PriorityRequest(BaseModel):
+    priority: str = Field(pattern="^(LOW|MEDIUM|HIGH|CRITICAL)$")
+
+
+class EvidenceRequest(BaseModel):
+    note: str = Field(min_length=1)
+
+
+class EscalateRequest(BaseModel):
+    authority: str = Field(min_length=2)
+    reason: str | None = None
+
+
+class HumanCloseRequest(BaseModel):
+    resolution_text: str = Field(min_length=3)
+
+
+def _resolution_solver(conn):
+    """Build a PgResolutionStore-backed solver bound to this live connection."""
+    import sys
+    from pathlib import Path
+
+    worker_dir = Path(__file__).resolve().parents[2] / "resolution-worker"
+    if str(worker_dir) not in sys.path:
+        sys.path.insert(0, str(worker_dir))
+    from pg_store import PgResolutionStore
+
+    from nivaran_resolution.notifier import AuditNotifier
+    from nivaran_resolution.solver import ResolutionSolver
+
+    try:
+        from nivaran_catalog.provider import CatalogProvider
+
+        catalog = CatalogProvider()
+    except Exception:
+        catalog = None
+    store = PgResolutionStore(conn)
+    return ResolutionSolver(store, notifier=AuditNotifier(sink=store.record_notification), catalog=catalog), store
+
+
 def _dsn(*, readonly: bool = False) -> str:
     if readonly:
         dsn = os.environ.get("SUPERADMIN_DATABASE_URL") or os.environ.get("DATABASE_URL")
@@ -587,3 +645,284 @@ def reopen_one(
 def analytics_write(principal: OfficerPrincipal = Depends(require_officer)) -> dict:
     require_officer_write(principal)
     raise HTTPException(status_code=405, detail="analytics is read-only")
+
+
+# ============================ Resolution layer (human tools) ===================
+def _load_scoped_grievance(conn, principal: OfficerPrincipal, grievance_id: str) -> dict:
+    row = conn.execute(
+        "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE",
+        (grievance_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="grievance not found")
+    record = dict(row)
+    _scope_grievance(principal, record)
+    return record
+
+
+@router.get("/grievances/{grievance_id}/tasks")
+def list_tasks(grievance_id: str, principal: OfficerPrincipal = Depends(require_officer)) -> dict:
+    """view department tasks + their status for a grievance (get_task_status)."""
+    with _connect(readonly=principal.is_super_admin) as conn:
+        _load_scoped_grievance(conn, principal, grievance_id)
+        rows = conn.execute(
+            """
+            SELECT task_id, department_id, action_type, status, assigned_officer,
+                   due_at, notes, created_at, updated_at
+            FROM department_tasks WHERE grievance_id = %s ORDER BY created_at ASC
+            """,
+            (grievance_id,),
+        ).fetchall()
+    tasks = []
+    for r in rows:
+        item = dict(r)
+        for k in ("due_at", "created_at", "updated_at"):
+            if item.get(k):
+                item[k] = item[k].isoformat()
+        item["task_id"] = str(item["task_id"])
+        tasks.append(item)
+    return {"grievance_id": grievance_id, "tasks": tasks}
+
+
+@router.post("/grievances/{grievance_id}/dispatch")
+def dispatch_field_team(
+    grievance_id: str, req: DispatchRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """dispatch_field_team: create/record a department work order (task)."""
+    require_officer_write(principal)
+    from datetime import datetime, timedelta, timezone
+
+    with _connect() as conn:
+        record = _load_scoped_grievance(conn, principal, grievance_id)
+        solver, store = _resolution_solver(conn)
+        entry = solver.get_resolution_playbook(record.get("category_id"))
+        action_type = req.action_type or (entry.action_type if entry else "inspection")
+        department_id = req.department_id or record.get("responsible_department_id") or (
+            entry.department_id if entry else "D020"
+        )
+        due_days = req.due_days or (entry.default_sla_days if entry else 5)
+        due_at = datetime.now(timezone.utc) + timedelta(days=max(1, int(due_days)))
+        task = solver.create_department_task(
+            grievance_id,
+            department_id=department_id,
+            action_type=action_type,
+            due_at=due_at,
+            notes=req.notes,
+        )
+        store.write_audit_log(
+            "officer.dispatch_field_team",
+            grievance_id=grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code="FIELD_DISPATCH",
+            metadata={"task_id": task.task_id, "department_id": department_id},
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "task_id": task.task_id, "status": task.status,
+            "action_type": action_type, "department_id": department_id}
+
+
+@router.post("/tasks/{task_id}/status")
+def set_task_status(
+    task_id: str, req: TaskStatusRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """Department officer transitions a task. status=done triggers the AI
+    confirmation step (request_citizen_confirmation / human-close for locked)."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        solver, store = _resolution_solver(conn)
+        task = store.get_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        record = _load_scoped_grievance(conn, principal, task.grievance_id)
+        try:
+            store.set_task_status(task_id, req.status, actor=principal.username, notes=req.notes)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        store.write_audit_log(
+            "officer.task_status",
+            grievance_id=task.grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code=f"TASK_{req.status.upper()}",
+            metadata={"task_id": task_id, "status": req.status},
+        )
+        notified = None
+        if req.status == "done":
+            notified = solver.on_task_done(task.grievance_id, task_id)
+        conn.commit()
+    return {"task_id": task_id, "grievance_id": task.grievance_id, "status": req.status,
+            "confirmation_notified": notified}
+
+
+@router.post("/grievances/{grievance_id}/reroute-department")
+def reroute_department(
+    grievance_id: str, req: RerouteDepartmentRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """assign_department / reroute_department: set responsible_department_id + audit."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        _load_scoped_grievance(conn, principal, grievance_id)
+        conn.execute(
+            "UPDATE grievances SET responsible_department_id = %s, updated_at = NOW() WHERE grievance_id = %s",
+            (req.department_id, grievance_id),
+        )
+        _, store = _resolution_solver(conn)
+        store.write_audit_log(
+            "officer.reroute_department",
+            grievance_id=grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code="DEPT_REROUTE",
+            metadata={"department_id": req.department_id, "reason": req.reason},
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "responsible_department_id": req.department_id}
+
+
+@router.post("/grievances/{grievance_id}/protected-review")
+def start_protected_review(
+    grievance_id: str, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """start_protected_review: open the human-only protected flow for a locked case."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        record = _load_scoped_grievance(conn, principal, grievance_id)
+        if not (record.get("sensitive") or record.get("identity_hiding")):
+            raise HTTPException(status_code=409, detail="grievance is not a protected/locked case")
+        conn.execute(
+            """
+            UPDATE grievances SET status = 'IN_REVIEW', routing_lane = 'HUMAN_QUEUE',
+                   human_review = TRUE, solver_path = 'HUMAN', updated_at = NOW()
+            WHERE grievance_id = %s
+            """,
+            (grievance_id,),
+        )
+        _, store = _resolution_solver(conn)
+        store.write_audit_log(
+            "officer.protected_review",
+            grievance_id=grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code="PROTECTED_REVIEW",
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "status": "IN_REVIEW"}
+
+
+@router.get("/grievances/{grievance_id}/masked-contact")
+def masked_citizen_contact(
+    grievance_id: str, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """masked_citizen_contact: return ONLY the ANON relay alias, never raw PII."""
+    with _connect(readonly=principal.is_super_admin) as conn:
+        record = _load_scoped_grievance(conn, principal, grievance_id)
+    return {
+        "grievance_id": grievance_id,
+        "privacy_mode": record.get("privacy_mode"),
+        "anon_relay_token": record.get("anon_relay_token"),
+        "contact": record.get("anon_relay_token") or "ANON-UNASSIGNED",
+    }
+
+
+@router.post("/grievances/{grievance_id}/request-evidence")
+def request_evidence(
+    grievance_id: str, req: EvidenceRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """request_evidence: record an evidence request (audit only; no PII stored)."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        _load_scoped_grievance(conn, principal, grievance_id)
+        _, store = _resolution_solver(conn)
+        store.write_audit_log(
+            "officer.request_evidence",
+            grievance_id=grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code="EVIDENCE_REQUEST",
+            metadata={"note": req.note[:500]},
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "requested": True}
+
+
+@router.post("/grievances/{grievance_id}/priority")
+def change_priority(
+    grievance_id: str, req: PriorityRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """change_priority: set the grievance priority + audit."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        _load_scoped_grievance(conn, principal, grievance_id)
+        conn.execute(
+            "UPDATE grievances SET priority = %s, updated_at = NOW() WHERE grievance_id = %s",
+            (req.priority, grievance_id),
+        )
+        _, store = _resolution_solver(conn)
+        store.write_audit_log(
+            "officer.change_priority",
+            grievance_id=grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code="PRIORITY_CHANGE",
+            metadata={"priority": req.priority},
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "priority": req.priority}
+
+
+@router.post("/grievances/{grievance_id}/escalate")
+def escalate_to_authority(
+    grievance_id: str, req: EscalateRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """escalate_to_authority: record an escalation + audit."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        _load_scoped_grievance(conn, principal, grievance_id)
+        conn.execute(
+            """
+            UPDATE grievances SET routing_lane = 'HUMAN_QUEUE', human_review = TRUE,
+                   routing_reason_code = 'ESCALATED', updated_at = NOW()
+            WHERE grievance_id = %s
+            """,
+            (grievance_id,),
+        )
+        _, store = _resolution_solver(conn)
+        store.write_audit_log(
+            "officer.escalate_to_authority",
+            grievance_id=grievance_id,
+            actor=principal.username,
+            actor_type="HUMAN_OFFICER",
+            actor_id=principal.user_id,
+            reason_code="ESCALATED",
+            metadata={"authority": req.authority, "reason": req.reason},
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "escalated_to": req.authority}
+
+
+@router.post("/grievances/{grievance_id}/close")
+def human_close(
+    grievance_id: str, req: HumanCloseRequest, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """write_resolution + close_ticket (human). Records resolution_text and
+    resolution_actor=HUMAN_OFFICER. The only close path for locked cases."""
+    require_officer_write(principal)
+    with _connect() as conn:
+        _load_scoped_grievance(conn, principal, grievance_id)
+        solver, _ = _resolution_solver(conn)
+        result = solver.close_ticket(
+            grievance_id,
+            actor="HUMAN_OFFICER",
+            ai_auto_closed=False,
+            resolution_text=req.resolution_text,
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "status": result.get("status"),
+            "resolution_actor": result.get("resolution_actor")}

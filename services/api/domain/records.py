@@ -54,6 +54,9 @@ class DraftRecord:
     joint_work_order: bool = False
     taluka_id: str | None = None
     fallback_reason: str | None = None
+    #: Set when a logged-in citizen opens the session; copied onto the grievance
+    #: at confirm. Anonymous sessions leave it None.
+    citizen_id: str | None = None
     ext_metadata: dict = field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -87,6 +90,9 @@ class GrievanceRecord:
     secondary_category_ids: list[str] = field(default_factory=list)
     joint_work_order: bool = False
     taluka_id: str | None = None
+    #: Nullable owner link (registered citizen). None for anonymous submissions,
+    #: which stay reachable by the tracking number (grievance_id + receipt_token).
+    citizen_id: str | None = None
     ext_metadata: dict = field(default_factory=dict)
 
 
