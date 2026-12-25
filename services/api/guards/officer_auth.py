@@ -83,7 +83,10 @@ def authenticate(username: str, password: str) -> OfficerPrincipal:
         import psycopg
 
         try:
-            with psycopg.connect(dsn.replace("postgresql+psycopg://", "postgresql://"), connect_timeout=5) as conn:
+            kwargs = {"connect_timeout": 5}
+            if os.environ.get("PGBOUNCER", "0") == "1":
+                kwargs["prepare_threshold"] = None
+            with psycopg.connect(dsn.replace("postgresql+psycopg://", "postgresql://"), **kwargs) as conn:
                 row = conn.execute(
                     """
                     SELECT user_id, username, password_hash, role, department_id, taluka_scope,

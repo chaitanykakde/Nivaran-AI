@@ -20,6 +20,46 @@ from outbox import Notification, SafeOutbox  # noqa: E402
 logger = logging.getLogger("nivaran.outbox")
 
 
+def relay_route_ready(limit: int = 20) -> int:
+    """Publish PENDING ROUTE_READY rows to SQS route.ready. Routing marks SENT."""
+    queue_url = os.environ.get("SQS_ROUTE_READY_URL")
+    if not queue_url:
+        return 0
+    import boto3
+
+    client = boto3.client("sqs", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+    relayed = 0
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT event_id, payload, idempotency_key
+            FROM outbox_events
+            WHERE status = 'PENDING'
+              AND event_type = 'ROUTE_READY'
+              AND relayed_at IS NULL
+            ORDER BY created_at
+            FOR UPDATE SKIP LOCKED
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        for event_id, payload, idem in rows:
+            body = payload if isinstance(payload, str) else json.dumps(payload)
+            client.send_message(
+                QueueUrl=queue_url,
+                MessageBody=body,
+                MessageAttributes={
+                    "idempotency_key": {"DataType": "String", "StringValue": str(idem)},
+                },
+            )
+            conn.execute(
+                "UPDATE outbox_events SET relayed_at = NOW() WHERE event_id = %s",
+                (event_id,),
+            )
+            relayed += 1
+    return relayed
+
+
 def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
     outbox = outbox or SafeOutbox()
     sent = 0
@@ -93,8 +133,9 @@ def main() -> int:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     once = os.environ.get("OUTBOX_ONCE", "0") == "1"
     while True:
+        relayed = relay_route_ready()
         n = dispatch_batch()
-        logger.info("dispatched %s", n)
+        logger.info("relayed %s routed %s", relayed, n)
         if once:
             return 0
         time.sleep(float(os.environ.get("OUTBOX_POLL_SECONDS", "2")))

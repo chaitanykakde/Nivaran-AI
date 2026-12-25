@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -82,13 +83,69 @@ class CatalogProvider:
         self._talukas_by_id: dict[str, TalukaRecord] = {}
         self.reload()
 
+    def _redis(self):
+        url = os.environ.get("REDIS_URL")
+        if not url:
+            return None
+        try:
+            import redis
+        except Exception:
+            return None
+        try:
+            return redis.Redis.from_url(url, socket_timeout=1.0)
+        except Exception:
+            return None
+
     def reload(self) -> None:
+        client = self._redis()
+        if client is not None:
+            try:
+                client.set("nivaran:lock:catalog", "1", nx=True, ex=5)
+                cached = client.get("nivaran:catalog:v1")
+                if cached:
+                    payload = json.loads(cached)
+                    self._categories = {
+                        k: CategoryPolicy(**v) for k, v in payload["categories"].items()
+                    }
+                    self._departments = {
+                        k: DepartmentRecord(**v) for k, v in payload["departments"].items()
+                    }
+                    self._talukas_by_name = {
+                        k: TalukaRecord(**v) for k, v in payload["talukas_by_name"].items()
+                    }
+                    self._talukas_by_id = {
+                        k: TalukaRecord(**v) for k, v in payload["talukas_by_id"].items()
+                    }
+                    self._loaded_at = time.monotonic()
+                    return
+            except Exception:
+                pass
         snapshot = self._db_loader() if self._db_loader else None
         if snapshot:
             self._ingest_snapshot(snapshot)
         else:
             self._ingest_fixtures()
         self._loaded_at = time.monotonic()
+        if client is not None:
+            try:
+                payload = {
+                    "categories": {k: v.__dict__ for k, v in self._categories.items()},
+                    "departments": {k: v.__dict__ for k, v in self._departments.items()},
+                    "talukas_by_name": {k: v.__dict__ for k, v in self._talukas_by_name.items()},
+                    "talukas_by_id": {k: v.__dict__ for k, v in self._talukas_by_id.items()},
+                }
+                client.setex("nivaran:catalog:v1", int(self._ttl), json.dumps(payload))
+            except Exception:
+                pass
+
+    def invalidate(self) -> None:
+        client = self._redis()
+        if client is not None:
+            try:
+                client.delete("nivaran:catalog:v1")
+            except Exception:
+                pass
+        self.reload()
 
     def _maybe_refresh(self) -> None:
         if (time.monotonic() - self._loaded_at) >= self._ttl:

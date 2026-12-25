@@ -52,7 +52,8 @@ def evaluate(
             lane="HUMAN_QUEUE",
             reason_code="DEGRADED_POLICY",
         )
-    dept = catalog.resolve_department(department_id or policy.department_id)
+    # Catalog wins over intake tags. D020 only when the category itself maps there.
+    dept = catalog.resolve_department(policy.department_id)
     locked, reasons = is_policy_locked(
         category_id=policy.category_id,
         sensitive=policy.sensitive,

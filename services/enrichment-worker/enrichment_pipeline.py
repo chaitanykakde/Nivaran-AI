@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -31,7 +32,7 @@ from tiered_rag import retrieve_tiered, to_pgvector_literal  # noqa: E402
 
 logger = logging.getLogger("nivaran.enrichment")
 
-EMBEDDING_VERSION = "v1"
+EMBEDDING_VERSION = os.environ.get("EMBEDDING_VERSION", "gemini-embedding-001-v1")
 
 
 @dataclass

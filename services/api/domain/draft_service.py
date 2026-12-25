@@ -385,6 +385,7 @@ class DraftService:
 
         if req.decision == FeedbackDecision.DISPUTE:
             g.status = GrievanceStatus.DISPUTED
+            self._route_dispute(grievance_id)
         else:
             # Citizen CONFIRM accepts the resolution; it does not reopen review.
             if g.status in (GrievanceStatus.RESOLVED, GrievanceStatus.CLOSED):
@@ -404,8 +405,54 @@ class DraftService:
             raise DraftServiceError("Only DISPUTED grievances can be reopened", 409)
         g.status = GrievanceStatus.IN_REVIEW
         self._repo.save_grievance(g)
+        self._route_dispute(grievance_id)
         self._audit("grievance.reopened", grievance_id=grievance_id)
         return g
+
+    def _route_dispute(self, grievance_id: str) -> None:
+        """DISPUTE always returns to the owning department HUMAN_QUEUE."""
+        import json
+        import os
+
+        dsn = os.environ.get("DATABASE_URL")
+        if not dsn or os.environ.get("NIVARAN_DB_PERSIST") != "1":
+            return
+        import psycopg
+
+        kwargs = {"autocommit": True, "connect_timeout": 5}
+        if os.environ.get("PGBOUNCER", "0") == "1":
+            kwargs["prepare_threshold"] = None
+        with psycopg.connect(dsn.replace("postgresql+psycopg://", "postgresql://"), **kwargs) as conn:
+            conn.execute(
+                """
+                UPDATE grievances
+                SET routing_lane = 'HUMAN_QUEUE',
+                    routing_reason_code = 'DISPUTE_REOPEN',
+                    dispute_count = dispute_count + 1,
+                    updated_at = NOW()
+                WHERE grievance_id = %s
+                """,
+                (grievance_id,),
+            )
+            conn.execute(
+                """
+                INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+                VALUES (%s, 'ROUTE_READY', 'GRIEVANCE', %s, %s::jsonb)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                (
+                    f"route:{grievance_id}:dispute:{int(__import__('time').time())}",
+                    grievance_id,
+                    json.dumps({"grievance_id": grievance_id, "reason_code": "DISPUTE_REOPEN"}),
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
+                VALUES ('AI_SYSTEM', 'AI_SYSTEM', 'comp3-router', 'comp3.dispute_requeue', %s, 'DISPUTE_REOPEN', '{}'::jsonb)
+                """,
+                (grievance_id,),
+            )
 
 
 __all__ = ["DraftService", "DraftServiceError"]

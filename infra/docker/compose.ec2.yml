@@ -1,11 +1,39 @@
 # Production compose for the EC2 Docker host.
-# api builds the shared image; worker reuses it with a different command.
-# Secrets/config come from /opt/nivaran/.env (never committed). Raw audio is
-# never stored; LANGFUSE_ENABLED stays env-gated.
+# api builds the shared image; workers reuse it with a different command.
+# Secrets/config come from /opt/nivaran/.env plus /opt/nivaran/.env.docker.
 
 name: nivaran-ec2
 
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: nivaran-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "32mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.23.1-p2
+    container_name: nivaran-pgbouncer
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env.pgbouncer
+    environment:
+      POOL_MODE: transaction
+      AUTH_TYPE: plain
+      LISTEN_PORT: "6432"
+      MAX_CLIENT_CONN: "200"
+      DEFAULT_POOL_SIZE: "15"
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits,options
+      SERVER_TLS_SSLMODE: prefer
+    depends_on:
+      redis:
+        condition: service_started
+
   api:
     build:
       context: ../..
@@ -15,6 +43,7 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
     environment:
       NIVARAN_DB_PERSIST: "1"
       NIVARAN_ALLOW_INMEMORY: "0"
@@ -26,6 +55,11 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_started
 
   worker:
     image: nivaran-backend:latest
@@ -33,6 +67,7 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
     environment:
       WORKER_SQS_ENABLED: "1"
     command: ["python", "services/enrichment-worker/worker.py"]
@@ -46,6 +81,7 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
     command: ["python", "services/routing-worker/worker.py"]
     depends_on:
       api:
@@ -57,7 +93,20 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
     command: ["python", "services/outbox-dispatcher/worker.py"]
+    depends_on:
+      api:
+        condition: service_started
+
+  reembed:
+    image: nivaran-backend:latest
+    container_name: nivaran-reembed
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
+    command: ["python", "services/reembed-worker/worker.py"]
     depends_on:
       api:
         condition: service_started
@@ -68,21 +117,19 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
     command: ["python", "services/sla-watchdog/worker.py"]
     depends_on:
       api:
         condition: service_started
 
-  # Text-only WhatsApp bot webhook (separate service; reuses the shared image).
-  # Reaches the ticket API in-cluster at http://api:8000. Meta credentials come
-  # from /opt/nivaran/.env (WHATSAPP_VERIFY_TOKEN / WHATSAPP_TOKEN /
-  # WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_APP_SECRET). Public HTTPS is fronted by CloudFront.
   whatsapp-bot:
     image: nivaran-backend:latest
     container_name: nivaran-whatsapp-bot
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
     environment:
       NIVARAN_API_BASE: http://api:8000
     command: ["uvicorn", "app:app", "--app-dir", "services/whatsapp-bot", "--host", "0.0.0.0", "--port", "8001"]

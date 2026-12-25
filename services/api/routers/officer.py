@@ -29,19 +29,28 @@ class ResolveRequest(BaseModel):
     grievance_ids: list[str] = Field(default_factory=list)
 
 
-def _dsn() -> str:
-    dsn = os.environ.get("DATABASE_URL")
+def _dsn(*, readonly: bool = False) -> str:
+    if readonly:
+        dsn = os.environ.get("SUPERADMIN_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    else:
+        dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         raise HTTPException(status_code=503, detail="DATABASE_URL required")
     return dsn.replace("postgresql+psycopg://", "postgresql://")
 
 
-def _connect():
+def _connect(*, readonly: bool = False):
     import psycopg
     from psycopg.rows import dict_row
 
+    kwargs = {"row_factory": dict_row, "connect_timeout": 5}
+    if os.environ.get("PGBOUNCER", "0") == "1":
+        kwargs["prepare_threshold"] = None
     try:
-        return psycopg.connect(_dsn(), row_factory=dict_row, connect_timeout=5)
+        conn = psycopg.connect(_dsn(readonly=readonly), **kwargs)
+        if readonly:
+            conn.execute("SET default_transaction_read_only = on")
+        return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="database unavailable") from exc
 
@@ -175,7 +184,11 @@ def resolve_one(
             VALUES (%s, 'REEMBED_RESOLVED', 'GRIEVANCE', %s, %s::jsonb)
             ON CONFLICT (idempotency_key) DO NOTHING
             """,
-            (f"reembed:{grievance_id}", grievance_id, '{"reason":"officer_resolved"}'),
+            (
+                f"reembed:{grievance_id}:{req.resolution_text.strip()[:80]}",
+                grievance_id,
+                '{"reason":"officer_resolved"}',
+            ),
         )
         conn.execute(
             """
@@ -227,14 +240,26 @@ def close_incident(
                 (req.resolution_text, row["grievance_id"]),
             )
             closed.append(row["grievance_id"])
+            conn.execute(
+                """
+                INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+                VALUES (%s, 'REEMBED_RESOLVED', 'GRIEVANCE', %s, %s::jsonb)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                (
+                    f"reembed:{row['grievance_id']}:{req.resolution_text.strip()[:80]}",
+                    row["grievance_id"],
+                    '{"reason":"incident_close"}',
+                ),
+            )
         remaining = conn.execute(
             """
-            SELECT COUNT(*) FROM grievances g
+            SELECT COUNT(*) AS n FROM grievances g
             JOIN incidents i ON i.incident_id = g.incident_id
             WHERE i.incident_code = %s AND g.status NOT IN ('RESOLVED', 'CLOSED')
             """,
             (incident_code,),
-        ).fetchone()[0]
+        ).fetchone()["n"]
         if remaining == 0:
             conn.execute(
                 "UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW(), updated_at = NOW() WHERE incident_code = %s",
@@ -255,7 +280,7 @@ def analytics(principal: OfficerPrincipal = Depends(require_officer)) -> dict:
         # Officers may see their own department slice; super admin sees district-wide.
         pass
     where, params = _scope_sql(principal)
-    with _connect() as conn:
+    with _connect(readonly=principal.is_super_admin) as conn:
         by_dept = conn.execute(
             f"""
             SELECT g.responsible_department_id AS department_id, COUNT(*) AS n,
@@ -291,6 +316,8 @@ def analytics(principal: OfficerPrincipal = Depends(require_officer)) -> dict:
 
 
 @router.post("/analytics")
+@router.patch("/analytics")
+@router.delete("/analytics")
 def analytics_write(principal: OfficerPrincipal = Depends(require_officer)) -> dict:
     require_officer_write(principal)
     raise HTTPException(status_code=405, detail="analytics is read-only")

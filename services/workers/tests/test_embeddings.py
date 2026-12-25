@@ -44,3 +44,12 @@ def test_empty_text_is_safe_unit_vector():
 def test_factory_default_is_mock():
     provider = get_embedding_provider()
     assert isinstance(provider, MockEmbeddingProvider)
+
+
+def test_neural_required_refuses_hashing(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_REQUIRE_NEURAL", "1")
+    try:
+        get_embedding_provider("mock")
+        raise AssertionError("hashing must be refused when neural is required")
+    except RuntimeError as exc:
+        assert "hashing fallback is disabled" in str(exc)

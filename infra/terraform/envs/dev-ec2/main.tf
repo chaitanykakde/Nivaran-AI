@@ -37,6 +37,8 @@ locals {
   sqs_arns = [
     "arn:aws:sqs:ap-south-1:661753830604:grievance-submitted",
     "arn:aws:sqs:ap-south-1:661753830604:grievance-dlq",
+    "arn:aws:sqs:ap-south-1:661753830604:route-ready",
+    "arn:aws:sqs:ap-south-1:661753830604:route-ready-dlq",
   ]
 }
 

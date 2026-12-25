@@ -66,7 +66,7 @@ def decide_cluster(
     recently_resolved: list[IncidentCandidate],
     sensitive: bool,
     identity_hiding: bool,
-    similarity_threshold: float = 0.86,
+    similarity_threshold: float = 0.81,
     window_hours: int = 72,
     grace_hours: int = 48,
 ) -> ClusterDecision:

@@ -6,7 +6,7 @@ LOCKED_CATEGORY_IDS: frozenset[str] = frozenset(
     {"C010", "C017", "C018", "C026", "C030"}
 )
 FALLBACK_DEPARTMENT_ID = "D020"
-RAG_PUBLIC_STATUSES: frozenset[str] = frozenset({"RESOLVED", "CLOSED"})
+RAG_PUBLIC_STATUSES: frozenset[str] = frozenset({"RESOLVED"})
 ACTIVE_CLUSTER_STATUSES: frozenset[str] = frozenset(
     {"SUBMITTED", "OPEN", "IN_REVIEW", "WAITING_ON_DEPT", "PARTIALLY_RESOLVED", "REOPENED", "DISPUTED"}
 )

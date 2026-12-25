@@ -183,3 +183,61 @@ def test_drafter_one_way_escalation():
 
 def test_cosine_identical():
     assert cosine_similarity([1.0, 0.0], [1.0, 0.0]) == 1.0
+
+
+def _unit_at_cosine(score: float) -> list[float]:
+    """Return a 2-D unit vector whose cosine with [1, 0] is ``score``."""
+    import math
+
+    return [score, math.sqrt(max(0.0, 1.0 - score * score))]
+
+
+def test_default_attach_threshold_is_081():
+    now = datetime.now(timezone.utc)
+    active = [
+        IncidentCandidate(
+            incident_id="i1",
+            incident_code="INC-2026-000001",
+            taluka_id="T015",
+            category_id="C003",
+            status="OPEN",
+            centroid=[1.0, 0.0],
+            created_at=now,
+        )
+    ]
+    near_miss = decide_cluster(
+        taluka_id="T015",
+        category_id="C003",
+        vector=_unit_at_cosine(0.7934),
+        occurred_at=now,
+        active=active,
+        recently_resolved=[],
+        sensitive=False,
+        identity_hiding=False,
+    )
+    assert near_miss.action == "CREATE_NEW"
+    assert near_miss.reason_code == "CREATED_NEW"
+
+    attached = decide_cluster(
+        taluka_id="T015",
+        category_id="C003",
+        vector=_unit_at_cosine(0.81),
+        occurred_at=now,
+        active=active,
+        recently_resolved=[],
+        sensitive=False,
+        identity_hiding=False,
+    )
+    assert attached.action == "ATTACH_ACTIVE"
+    assert attached.score >= 0.81
+
+
+def test_reopened_status_is_dispute_locked():
+    locked, reasons = is_policy_locked(
+        category_id="C001",
+        sensitive=False,
+        identity_hiding=False,
+        auto_resolution_allowed=True,
+        status="REOPENED",
+    )
+    assert locked and "DISPUTE_REOPEN" in reasons

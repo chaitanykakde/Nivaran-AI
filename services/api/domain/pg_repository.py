@@ -37,7 +37,10 @@ class PostgresRepository(Repository):
         self._dsn = dsn.replace("postgresql+psycopg://", "postgresql://")
 
     def _conn(self):
-        return psycopg.connect(self._dsn, autocommit=True, row_factory=dict_row, connect_timeout=15)
+        kwargs = {"autocommit": True, "row_factory": dict_row, "connect_timeout": 15}
+        if __import__("os").environ.get("PGBOUNCER", "0") == "1":
+            kwargs["prepare_threshold"] = None
+        return psycopg.connect(self._dsn, **kwargs)
 
     # --- drafts ----------------------------------------------------------
 

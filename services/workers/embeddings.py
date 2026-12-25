@@ -6,9 +6,8 @@
   hashing (the hashing trick) over word tokens so that semantically overlapping
   text yields vectors with high cosine similarity. This is what makes the
   clustering / RAG tests reproducible without any model or API key.
-* ``gemini`` — real provider placeholder. Intentionally raises
-  ``NotImplementedError`` until wired to the Gemini embeddings endpoint; the
-  worker only computes vectors here (never during Part 1 intake).
+* ``gemini`` — real neural provider via ``gemini-embedding-001``. Production
+  must use this path; hashing is refused when ``EMBEDDING_REQUIRE_NEURAL=1``.
 
 Embeddings are the ONLY place vectors are produced in the system.
 """
@@ -59,6 +58,7 @@ class MockEmbeddingProvider:
 
     def __init__(self, dim: int = DEFAULT_DIM) -> None:
         self.dim = dim
+        self.model = "mock-hashing"
 
     def embed(self, text: str) -> list[float]:
         vec = [0.0] * self.dim
@@ -84,18 +84,15 @@ EMBED_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model
 class GeminiEmbeddingProvider:
     """Real neural provider via Google ``embedContent`` (for an embedding-capable key).
 
-    NOTE: the key currently provisioned for Nivaran only exposes generation models
-    (Interactions API) and NO embedding models, so ``embed`` raises a clear error
-    here; operational backfill/retrieval use the deterministic ``hashing`` provider
-    (same vector space as the live worker). This adapter is ready for a key that
-    does expose e.g. ``gemini-embedding-001`` / ``text-embedding-004``.
+    Production uses this adapter. Timeouts fail the embed call so Component 2
+    can mark ``DEGRADED_VECTOR`` instead of silently hashing.
     """
 
     def __init__(self, dim: int = DEFAULT_DIM, model: str | None = None,
-                 timeout: float = 20.0, max_retries: int = 2) -> None:
+                 timeout: float | None = None, max_retries: int = 2) -> None:
         self.dim = dim
         self.model = model or os.environ.get("GEMINI_EMBED_MODEL", "gemini-embedding-001")
-        self.timeout = timeout
+        self.timeout = float(timeout if timeout is not None else os.environ.get("EMBEDDING_TIMEOUT_SECONDS", "3"))
         self.max_retries = max_retries
 
     def embed(self, text: str) -> list[float]:
@@ -124,9 +121,12 @@ class GeminiEmbeddingProvider:
             except Exception as exc:  # noqa: BLE001 - retry transient, surface the rest
                 last = exc
         raise RuntimeError(
-            f"Gemini embeddings unavailable for this key/model ({self.model}): {last}. "
-            "Use EMBEDDING_PROVIDER=hashing for the deterministic provider."
+            f"Gemini embeddings unavailable for this key/model ({self.model}): {last}."
         )
+
+
+def neural_required() -> bool:
+    return os.environ.get("EMBEDDING_REQUIRE_NEURAL", "0") == "1"
 
 
 def get_embedding_provider(
@@ -134,11 +134,14 @@ def get_embedding_provider(
 ) -> EmbeddingProvider:
     """Factory honoring ``EMBEDDING_PROVIDER`` (default ``mock``).
 
-    ``mock`` / ``hashing`` -> deterministic feature-hashing (offline + operational
-    backfill). ``gemini`` -> real neural embeddings via embedContent.
+    ``mock`` / ``hashing`` -> deterministic feature-hashing (offline tests).
+    ``gemini`` -> real neural embeddings via embedContent.
+    Production sets ``EMBEDDING_REQUIRE_NEURAL=1`` and refuses hashing.
     """
     name = (name or os.environ.get("EMBEDDING_PROVIDER", "mock")).strip().lower()
     if name in ("mock", "hashing"):
+        if neural_required():
+            raise RuntimeError("neural embeddings required; hashing fallback is disabled")
         return MockEmbeddingProvider(dim=dim)
     if name == "gemini":
         return GeminiEmbeddingProvider(dim=dim)

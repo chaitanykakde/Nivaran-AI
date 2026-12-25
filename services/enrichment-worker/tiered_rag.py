@@ -45,10 +45,14 @@ def retrieve_tiered(
     department_id: str,
     complaint_text: str,
     k: int = 5,
-    similarity_floor: float = 0.35,
+    similarity_floor: float | None = None,
     degraded: bool = False,
 ) -> RagSnapshot:
     """Tier 1 category+taluka, tier 2 category+dept, tier 3 pg_trgm."""
+    if similarity_floor is None:
+        import os
+        default_floor = "0.72" if os.environ.get("EMBEDDING_PROVIDER", "mock") == "gemini" else "0.35"
+        similarity_floor = float(os.environ.get("RAG_SIMILARITY_FLOOR", default_floor))
     if degraded or conn is None:
         lexical = _lexical(conn, complaint_text, category_id, k) if conn is not None else []
         health = "DEGRADED_VECTOR" if degraded else ("NOVEL_CASE" if not lexical else "OK")
@@ -64,7 +68,7 @@ def retrieve_tiered(
                 """
                 SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity
                 FROM grievances
-                WHERE status IN ('RESOLVED', 'CLOSED')
+                WHERE status = 'RESOLVED'
                   AND embedding IS NOT NULL
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
@@ -86,7 +90,7 @@ def retrieve_tiered(
                 """
                 SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity
                 FROM grievances
-                WHERE status IN ('RESOLVED', 'CLOSED')
+                WHERE status = 'RESOLVED'
                   AND embedding IS NOT NULL
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
@@ -134,7 +138,7 @@ def _lexical(conn, text: str, category_id: str, k: int, exclude: list[str] | Non
         """
         SELECT grievance_id, similarity(complaint_text, %s) AS sim
         FROM grievances
-        WHERE status IN ('RESOLVED', 'CLOSED')
+        WHERE status = 'RESOLVED'
           AND sensitive = FALSE
           AND identity_hiding = FALSE
           AND category_id = %s

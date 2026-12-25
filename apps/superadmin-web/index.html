@@ -19,7 +19,7 @@
     </div>
     <div id="out"></div>
     <script>
-      const api = window.NIVARAN_API || "http://localhost:8000";
+      const api = window.NIVARAN_API || (location.hostname.endsWith("cloudfront.net") ? "" : "http://localhost:8000");
       document.getElementById("signin").onclick = async () => {
         const password = document.getElementById("password").value;
         const login = await fetch(api + "/api/officer/login", {

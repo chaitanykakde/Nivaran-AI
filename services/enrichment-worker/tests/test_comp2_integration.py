@@ -61,7 +61,7 @@ def test_seed_counts_direct():
         rag = conn.execute(
             """
             SELECT COUNT(*) AS n FROM grievances
-            WHERE status IN ('RESOLVED','CLOSED') AND sensitive = FALSE AND identity_hiding = FALSE
+            WHERE status = 'RESOLVED' AND sensitive = FALSE AND identity_hiding = FALSE
             """
         ).fetchone()["n"]
     assert deps == 20

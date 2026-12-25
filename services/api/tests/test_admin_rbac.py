@@ -39,3 +39,11 @@ def test_officer_token_enforced_and_reopen_flow(monkeypatch):
     reopened = client.post(f"/api/admin/grievances/{grv}/reopen", headers=hdr)
     assert reopened.status_code == 200
     assert reopened.json()["status"] == "IN_REVIEW"
+
+
+def test_analytics_mutations_are_method_not_allowed(monkeypatch):
+    monkeypatch.setenv("OFFICER_API_TOKEN", "secret-officer")
+    hdr = {"Authorization": "Bearer secret-officer"}
+    assert client.post("/api/officer/analytics", headers=hdr).status_code == 405
+    assert client.patch("/api/officer/analytics", headers=hdr).status_code == 405
+    assert client.delete("/api/officer/analytics", headers=hdr).status_code == 405

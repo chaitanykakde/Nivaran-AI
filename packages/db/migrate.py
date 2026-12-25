@@ -15,7 +15,10 @@ def apply_migrations(dsn: str) -> list[str]:
     import psycopg
 
     applied: list[str] = []
-    with psycopg.connect(dsn) as conn:
+    kwargs = {}
+    if __import__("os").environ.get("PGBOUNCER", "0") == "1":
+        kwargs["prepare_threshold"] = None
+    with psycopg.connect(dsn, **kwargs) as conn:
         for path in sorted(SQL_DIR.glob("*.sql")):
             if path.name.startswith("99-"):
                 continue

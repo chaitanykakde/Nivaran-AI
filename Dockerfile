@@ -11,7 +11,7 @@ COPY packages/contracts /app/packages/contracts
 COPY packages/catalog /app/packages/catalog
 COPY packages/db /app/packages/db
 RUN pip install --no-cache-dir /app/packages/contracts /app/packages/catalog /app/packages/db \
-    fastapi uvicorn "psycopg[binary]" boto3 httpx langgraph langgraph-checkpoint-postgres
+    fastapi uvicorn "psycopg[binary]" boto3 httpx langgraph langgraph-checkpoint-postgres redis
 
 FROM python:3.12-slim AS final
 WORKDIR /app

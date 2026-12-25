@@ -39,7 +39,11 @@ def connect(dsn: str | None = None, *, connect_timeout: int = 5) -> Iterator[Any
         raise DatabaseUnavailable("psycopg is not installed") from exc
     target = normalize_dsn(dsn) if dsn else dsn_from_env()
     try:
-        conn = psycopg.connect(target, connect_timeout=connect_timeout)
+        kwargs = {"connect_timeout": connect_timeout}
+        if os.environ.get("PGBOUNCER", "0") == "1":
+            # Transaction pooling cannot keep prepared statements across checkouts.
+            kwargs["prepare_threshold"] = None
+        conn = psycopg.connect(target, **kwargs)
     except Exception as exc:
         raise DatabaseUnavailable(f"postgres unreachable: {exc}") from exc
     try:
