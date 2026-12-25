@@ -22,6 +22,7 @@ from domain.fallback_classifier import (
     extract_taluka,
     policy_for,
 )
+from nivaran_contracts import Urgency
 from domain.goal_llm import AgentLLMError, GoalLLM, ScriptedGoalLLM
 from domain.intent import detect_intent, has_new_fault, wants_file_anyway
 from domain.intake_tools import TOOL_SCHEMAS, IntakeToolbox
@@ -35,6 +36,10 @@ INTENTS = {
     "DRAFT_CORRECTION",
     "UNCLEAR_OR_NON_CIVIC",
 }
+_URGENT = (
+    "urgent", "urgency", "emergency", "immediately", "asap",
+    "तातडी", "जरूरी", "तुरंत", "अत्यावश्यक", "तात्काळ",
+)
 
 
 @dataclass
@@ -109,6 +114,11 @@ class GoalIntakeAgent:
                     raise AgentLLMError("invalid JSON twice")
                 continue
             intent = payload.get("intent") if payload.get("intent") in INTENTS else intent
+            if (
+                draft.intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"}
+                and not has_new_fault(scrubbed_turn)
+            ):
+                intent = draft.intent
             reasoning = payload.get("thought") or reasoning
             if payload.get("detected_language") in {"en", "hi", "mr", "hinglish"}:
                 draft.detected_language = payload["detected_language"]
@@ -153,7 +163,12 @@ class GoalIntakeAgent:
         if intent == "NEW_GRIEVANCE" and draft.intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"}:
             if not has_new_fault(scrubbed_turn):
                 intent = draft.intent
-        if not ok and not tripwire_category(scrubbed_turn):
+        if (
+            draft.intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"}
+            and not has_new_fault(scrubbed_turn)
+        ):
+            intent = draft.intent
+        elif not ok and not tripwire_category(scrubbed_turn):
             intent = "UNCLEAR_OR_NON_CIVIC"
 
         if intent == "RESOLUTION_FEEDBACK":
@@ -245,6 +260,15 @@ class GoalIntakeAgent:
     ) -> AgentTurn:
         lang = draft.detected_language or "en"
         draft.intent = intent if intent in INTENTS else "NEW_GRIEVANCE"
+        if (
+            draft.intent not in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"}
+            and detect_intent(draft.scrubbed_text) == "RESOLUTION_FEEDBACK"
+            and not has_new_fault(scrubbed_turn)
+        ):
+            draft.intent = "RESOLUTION_FEEDBACK"
+        if any(tok in (scrubbed_turn or "").lower() or tok in (draft.scrubbed_text or "") for tok in _URGENT):
+            if draft.urgency in {Urgency.LOW, Urgency.MEDIUM}:
+                draft.urgency = Urgency.HIGH
         sensitive = bool(tripwire_category(draft.scrubbed_text) or draft.sensitive or draft.identity_hiding)
 
         if draft.intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY", "UNCLEAR_OR_NON_CIVIC"}:
@@ -299,10 +323,20 @@ class GoalIntakeAgent:
         if not draft.broad_location_taluka and not waive:
             asked["taluka"] = int(asked.get("taluka", 0)) + 1
             landmark = draft.broad_location_locality or "the place you mentioned"
-            msg = citizen_message or (
-                f"I have noted {landmark}. Which taluka is this in? "
-                "That helps route it to the right local team."
+            ask = (
+                f"I have noted {landmark}. Which Nanded taluka is this in? "
+                "That helps route it to the right local team. "
+                "If you do not know, say so and I can still file it for location triage."
             )
+            premature = bool(citizen_message) and (
+                "confirm" in citizen_message.lower()
+                or "पुष्टि" in citizen_message
+                or "खात्री" in citizen_message
+                or "taluka not known" in citizen_message.lower()
+            )
+            msg = ask if (not citizen_message or premature) else citizen_message
+            if "taluka" not in msg.lower() and "तालुक" not in msg:
+                msg = ask
             return AgentTurn(msg, draft.intent, list(self.toolbox.log), draft.fallback_reason, False, "taluka", reasoning)
 
         if not draft.broad_location_taluka and waive:
