@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'login_page.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 class AnalyticsPage extends StatefulWidget {
@@ -62,18 +63,48 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           ? Center(child: Text(error!))
           : d == null
               ? const Center(child: CircularProgressIndicator())
-              : ListView(
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1180),
+                    child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Card(
-                      color: const Color(0xFFECFDF5),
-                      child: const ListTile(
-                        leading: Icon(Icons.lock_outline),
-                        title: Text('Read-only console'),
-                        subtitle: Text('Writes are rejected by the API with HTTP 405. This desk has no mutate buttons.'),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF4EF),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFCADED4)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: const Color(0xFFCADED4)),
+                            ),
+                            child: const Icon(Icons.lock_outline, color: teal, size: 20),
+                          ),
+                          const SizedBox(width: 14),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Read-only console',
+                                    style: TextStyle(fontWeight: FontWeight.w800, color: ink, fontSize: 15)),
+                                SizedBox(height: 3),
+                                Text('Writes are rejected by the API with HTTP 405. This desk has no mutate buttons.',
+                                    style: TextStyle(color: mutedStrong, fontSize: 12.5, height: 1.35)),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     LayoutBuilder(builder: (context, box) {
                       final cards = [
                         KpiCard(label: 'Grievances', value: pretty(volume['grievances'])),
@@ -129,6 +160,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                       ],
                     ),
                   ],
+                    ),
+                  ),
                 ),
     );
   }

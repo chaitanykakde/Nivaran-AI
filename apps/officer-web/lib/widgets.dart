@@ -2,24 +2,43 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
+/// Small status / priority / SLA / sensitive badge.
+/// Muted semantic fills with a hairline border for crisp definition.
 class StatusChip extends StatelessWidget {
-  const StatusChip(this.label, {super.key, this.tone = ChipTone.neutral});
+  const StatusChip(this.label, {super.key, this.tone = ChipTone.neutral, this.icon});
   final String label;
   final ChipTone tone;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
-    final colors = switch (tone) {
-      ChipTone.good => (const Color(0xFFDCFCE7), const Color(0xFF166534)),
-      ChipTone.warn => (const Color(0xFFFEF3C7), const Color(0xFF92400E)),
-      ChipTone.bad => (const Color(0xFFFEE2E2), const Color(0xFF991B1B)),
-      ChipTone.info => (const Color(0xFFE0E7FF), navy),
-      ChipTone.neutral => (const Color(0xFFF1F5F9), const Color(0xFF334155)),
+    final (bg, fg) = switch (tone) {
+      ChipTone.good => (const Color(0xFFE6F6EC), const Color(0xFF15663B)),
+      ChipTone.warn => (const Color(0xFFFBF1DC), const Color(0xFF8A5A10)),
+      ChipTone.bad => (const Color(0xFFFCE9E9), const Color(0xFF9F2222)),
+      ChipTone.info => (const Color(0xFFE7EDFB), navy),
+      ChipTone.neutral => (const Color(0xFFEEF1F6), const Color(0xFF475569)),
     };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(color: colors.$1, borderRadius: BorderRadius.circular(999)),
-      child: Text(label, style: TextStyle(color: colors.$2, fontSize: 12, fontWeight: FontWeight.w700)),
+      padding: EdgeInsets.fromLTRB(icon == null ? 10 : 8, 4.5, 10, 4.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: fg.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(color: fg, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -41,6 +60,7 @@ ChipTone toneForStatus(String? status) {
   }
 }
 
+/// Headline metric tile used across the operations desk and analytics.
 class KpiCard extends StatelessWidget {
   const KpiCard({super.key, required this.label, required this.value, this.hint});
   final String label;
@@ -51,16 +71,28 @@ class KpiCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label, style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600, fontSize: 12)),
-            const SizedBox(height: 8),
-            Text(value, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: ink)),
+            Text(
+              label.toUpperCase(),
+              style: const TextStyle(
+                color: muted,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+                letterSpacing: 0.6,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: ink, height: 1.0),
+            ),
             if (hint != null) ...[
-              const SizedBox(height: 4),
-              Text(hint!, style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+              const SizedBox(height: 6),
+              Text(hint!, style: const TextStyle(color: muted, fontSize: 12)),
             ],
           ],
         ),
@@ -69,6 +101,7 @@ class KpiCard extends StatelessWidget {
   }
 }
 
+/// Friendly empty state for queues and lists.
 class EmptyState extends StatelessWidget {
   const EmptyState({super.key, required this.title, required this.body});
   final String title;
@@ -82,11 +115,22 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.inbox_outlined, size: 42, color: navy),
-            const SizedBox(height: 12),
-            Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEDF1F8),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: const Icon(Icons.inbox_outlined, size: 34, color: navy),
+            ),
+            const SizedBox(height: 16),
+            Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: ink)),
             const SizedBox(height: 6),
-            Text(body, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF64748B))),
+            Text(
+              body,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: muted, height: 1.4),
+            ),
           ],
         ),
       ),
@@ -94,14 +138,33 @@ class EmptyState extends StatelessWidget {
   }
 }
 
+/// Eyebrow-style section header with a teal accent rule.
 class SectionTitle extends StatelessWidget {
   const SectionTitle(this.text, {super.key});
   final String text;
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10, top: 8),
-      child: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: ink)),
+      padding: const EdgeInsets.only(bottom: 10, top: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 14,
+            decoration: BoxDecoration(color: teal, borderRadius: BorderRadius.circular(2)),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            text.toUpperCase(),
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: ink,
+              letterSpacing: 0.6,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 class CasePage extends StatefulWidget {
@@ -55,7 +56,10 @@ class _CasePageState extends State<CasePage> {
           ? Center(child: Text(error!))
           : d == null
               ? const Center(child: CircularProgressIndicator())
-              : ListView(
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 880),
+                    child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     Card(
@@ -67,14 +71,35 @@ class _CasePageState extends State<CasePage> {
                             Wrap(spacing: 6, runSpacing: 6, children: [
                               StatusChip('${d['status']}', tone: toneForStatus('${d['status']}')),
                               StatusChip('${d['category_id']}', tone: ChipTone.info),
-                              StatusChip('${d['taluka_id']}'),
-                              StatusChip('${d['department_id']}'),
+                              StatusChip('${d['taluka_id']}', icon: Icons.place_outlined),
+                              StatusChip('${d['department_id']}', icon: Icons.apartment_outlined),
                               if (d['rag_badge'] != null) StatusChip('${d['rag_badge']}', tone: ChipTone.info),
-                              if (d['locked'] == true) const StatusChip('LOCKED', tone: ChipTone.bad),
+                              if (d['locked'] == true) const StatusChip('LOCKED', tone: ChipTone.bad, icon: Icons.lock_outline),
                             ]),
-                            const SizedBox(height: 12),
-                            Text('SLA ${shortTime(d['sla_due_at'])} · ${pretty(d['routing_lane'])} · ${pretty(d['reason_code'])}'),
-                            if (d['anon_relay_token'] != null) Text('Relay ${d['anon_relay_token']}'),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                const Icon(Icons.schedule, size: 15, color: muted),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'SLA ${shortTime(d['sla_due_at'])}  ·  ${pretty(d['routing_lane'])}  ·  ${pretty(d['reason_code'])}',
+                                    style: const TextStyle(color: mutedStrong, fontSize: 13, fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (d['anon_relay_token'] != null) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Icon(Icons.shield_outlined, size: 15, color: muted),
+                                  const SizedBox(width: 6),
+                                  Text('Relay ${d['anon_relay_token']}',
+                                      style: const TextStyle(color: mutedStrong, fontSize: 13, fontWeight: FontWeight.w500)),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             const SectionTitle('Citizen report'),
                             Text(pretty(d['complaint_text']), style: Theme.of(context).textTheme.bodyLarge),
@@ -100,11 +125,13 @@ class _CasePageState extends State<CasePage> {
                                 title: Text('#${(p as Map)['grievance_id']}'),
                                 subtitle: Text(pretty(p['resolution_text'] ?? p['complaint_text'])),
                               ),
-                            if ((d['precedents'] as List? ?? []).isEmpty) const Text('NOVEL_CASE / no public precedents'),
+                            if ((d['precedents'] as List? ?? []).isEmpty)
+                              const Text('NOVEL_CASE / no public precedents', style: TextStyle(color: muted)),
                             const SectionTitle('Incident links'),
                             for (final l in (d['incident_links'] as List? ?? []))
                               Text('${(l as Map)['link_type']} · ${l['src_incident_code']} → ${l['dst_incident_code']}'),
-                            if ((d['incident_links'] as List? ?? []).isEmpty) const Text('No linked incidents.'),
+                            if ((d['incident_links'] as List? ?? []).isEmpty)
+                              const Text('No linked incidents.', style: TextStyle(color: muted)),
                           ],
                         ),
                       ),
@@ -124,7 +151,8 @@ class _CasePageState extends State<CasePage> {
                                 title: Text('${(a as Map)['actor_type']} · ${a['action']}'),
                                 subtitle: Text('${shortTime(a['created_at'])} · ${pretty(a['reason_code'])}'),
                               ),
-                            if ((d['audit'] as List? ?? []).isEmpty) const Text('No audit events yet.'),
+                            if ((d['audit'] as List? ?? []).isEmpty)
+                              const Text('No audit events yet.', style: TextStyle(color: muted)),
                           ],
                         ),
                       ),
@@ -168,6 +196,8 @@ class _CasePageState extends State<CasePage> {
                       ),
                     ),
                   ],
+                    ),
+                  ),
                 ),
     );
   }
