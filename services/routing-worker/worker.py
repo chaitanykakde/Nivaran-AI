@@ -93,8 +93,12 @@ def _route_rows(conn, rows) -> int:
                 sib_lane = sibling[0] if not isinstance(sibling, dict) else sibling["routing_lane"]
                 sib_reason = sibling[1] if not isinstance(sibling, dict) else sibling["routing_reason_code"]
                 if sib_lane in {"AI_LANE", "HUMAN_QUEUE"}:
-                    lane = sib_lane
-                    reason = sib_reason or reason
+                    # PROOF_REQUIRED is per-ticket text/policy, never inherited.
+                    if sib_reason == "PROOF_REQUIRED" and reason != "PROOF_REQUIRED":
+                        pass
+                    else:
+                        lane = sib_lane
+                        reason = sib_reason or reason
         conn.execute(
             """
             UPDATE grievances

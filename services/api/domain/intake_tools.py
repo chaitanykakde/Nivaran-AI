@@ -7,10 +7,21 @@ from typing import Any
 
 from nivaran_catalog.pii_scrubber import embedding_text, scrub_text
 from nivaran_catalog.safety_tripwire import upgrade_category
-from nivaran_catalog.talukas import TALUKA_NAMES, taluka_id_for_name, taluka_name_for_id
+from nivaran_catalog.talukas import (
+    TALUKA_DEVANAGARI_ALIASES,
+    TALUKA_NAMES,
+    taluka_id_for_name,
+    taluka_name_for_id,
+)
 from nivaran_contracts import PrivacyMode, Urgency
 
-from domain.fallback_classifier import classify_all, compound_from_hits, extract_exact_place, policy_for
+from domain.fallback_classifier import (
+    classify_all,
+    compound_from_hits,
+    extract_exact_place,
+    policy_for,
+    secondary_supported,
+)
 from domain.intake_catalog import IntakeCatalog, load_intake_catalog, resolve_taluka_query
 from domain.records import DraftRecord
 from security import new_relay_alias
@@ -31,6 +42,8 @@ def _clean_locality(value: str | None) -> str | None:
     text = re.sub(r"\s+", " ", text).strip(" ,.;")
     for name in TALUKA_NAMES:
         text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
+        for alias in TALUKA_DEVANAGARI_ALIASES.get(name, ()):
+            text = text.replace(alias, " ")
     text = re.sub(r"\s+", " ", text).strip(" ,.;")
     if not text or len(text) > 80:
         text = (text or "")[:80].strip()
@@ -143,7 +156,12 @@ class IntakeToolbox:
 
         secondary = patch.get("secondary_category_ids")
         if isinstance(secondary, list):
-            draft.secondary_category_ids = [str(x) for x in secondary if self.catalog.get(str(x))]
+            draft.secondary_category_ids = [
+                str(x)
+                for x in secondary
+                if self.catalog.get(str(x))
+                and secondary_supported(str(x), draft.scrubbed_text, draft.category_id)
+            ]
 
         taluka_id = patch.get("taluka_id")
         taluka_name = patch.get("taluka") or patch.get("broad_location_taluka")
@@ -200,17 +218,24 @@ class IntakeToolbox:
         primary = policy_for(draft.category_id)
         if primary:
             hits.append(primary)
-        for sid in draft.secondary_category_ids:
+        kept_secondary = [
+            sid for sid in draft.secondary_category_ids
+            if secondary_supported(sid, draft.scrubbed_text, draft.category_id)
+        ]
+        draft.secondary_category_ids = kept_secondary
+        for sid in kept_secondary:
             pol = policy_for(sid)
             if pol:
                 hits.append(pol)
-        if not draft.secondary_category_ids:
+        if not kept_secondary:
             hits = classify_all(draft.scrubbed_text) or hits
         is_compound, secondary, joint = compound_from_hits(hits) if hits else (False, [], False)
-        if draft.secondary_category_ids and len({self.catalog.get(draft.category_id).department_id} | {
-            self.catalog.get(s).department_id for s in draft.secondary_category_ids if self.catalog.get(s)
-        }) >= 2:
-            is_compound, secondary, joint = True, list(draft.secondary_category_ids), True
+        secondary = [
+            sid for sid in secondary
+            if secondary_supported(sid, draft.scrubbed_text, draft.category_id)
+        ]
+        if not secondary:
+            is_compound, joint = False, False
 
         draft.is_compound = is_compound
         draft.secondary_category_ids = secondary

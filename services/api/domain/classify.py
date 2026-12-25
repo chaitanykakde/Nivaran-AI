@@ -97,6 +97,7 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
      _p("C027", "Disaster Management / Localised flooding / storm damage", "D019", C.CRITICAL)),
     # --- roads / lighting ---
     (("pothole", "road damage", "damaged road", "road broken", "broken road",
+      "road collapsed", "collapsed road", "road cave",
       "road", "रस्ता", "रस्त्या", "सड़क", "गड्ढा", "खड्डा", "खड्डे"),
      _p("C001", "Roads and Infrastructure / Potholes / damaged roads", "D001", C.HIGH)),
     (("footpath", "sidewalk", "pavement", "पदपथ"),
@@ -211,7 +212,10 @@ def classify_all(scrubbed_text: str | None) -> list[CategoryPolicy]:
     if (
         "C001" not in seen
         and any(tok in text for tok in ("road", "रस्ता", "सड़क"))
-        and any(tok in text for tok in ("damage", "damaged", "broken", "crack", "pothole", "खड्डा"))
+        and any(tok in text for tok in (
+            "damage", "damaged", "broken", "crack", "pothole", "collapsed", "collapse",
+            "खड्डा", "खड्डे", "गड्ढा", "क्षति",
+        ))
     ):
         road = policy_for("C001")
         if road is not None:
@@ -222,6 +226,33 @@ def classify_all(scrubbed_text: str | None) -> list[CategoryPolicy]:
 #: Consequence categories that often co-occur with a primary water leak and are
 #: not independent department hazards unless named as their own fault.
 _CONSEQUENCE_OF_WATER = frozenset({"C004", "C027"})
+_ROAD_DAMAGE = (
+    "pothole", "road damage", "damaged road", "road broken", "broken road",
+    "road collapsed", "collapsed", "collapse", "cave-in", "caved",
+    "खड्डा", "खड्डे", "गड्ढा", "क्षति", "खचल", "तुटलेल", "टूटी सड़क", "सड़क टूट",
+    "रस्ता खराब", "रस्ता तुट", "रस्ता खच",
+)
+
+
+def road_damage_mentioned(text: str | None) -> bool:
+    raw = (text or "").lower()
+    return any(tok in raw for tok in _ROAD_DAMAGE)
+
+
+def secondary_supported(category_id: str, text: str | None, primary_id: str | None = None) -> bool:
+    """Keep a secondary hazard only when the complaint independently names it."""
+    if not category_id or category_id == primary_id:
+        return False
+    raw = text or ""
+    if primary_id in {"C003", "C004"} and category_id in _CONSEQUENCE_OF_WATER:
+        return False
+    if category_id == "C001":
+        return road_damage_mentioned(raw)
+    policy = policy_for(category_id)
+    if policy is None:
+        return False
+    hits = classify_all(raw)
+    return any(hit.category_id == category_id for hit in hits)
 
 
 def compound_from_hits(hits: list[CategoryPolicy]) -> tuple[bool, list[str], bool]:
@@ -452,4 +483,4 @@ def extract_exact_place(text: str | None, taluka: str | None = None) -> str | No
 
 __all__ = ["CategoryPolicy", "ClassifyResult", "classify", "classify_all", "compound_from_hits",
            "policy_for", "extract_taluka", "match_taluka", "extract_locality", "extract_exact_place",
-           "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]
+           "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES", "road_damage_mentioned", "secondary_supported"]

@@ -449,7 +449,11 @@ class DraftService:
             raise DraftServiceError("Draft is not ready to confirm", 409)
         if not draft.category_id:
             raise DraftServiceError("Cannot confirm a draft without a catalog category", 409)
-        sensitive = draft.sensitive or draft.identity_hiding
+        sensitive = (
+            draft.sensitive
+            or draft.identity_hiding
+            or draft.privacy_mode == PrivacyMode.MASKED_RELAY
+        )
         if not draft.broad_location_locality and not sensitive:
             raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
         if not draft.broad_location_taluka and not draft.needs_location_triage and not sensitive:

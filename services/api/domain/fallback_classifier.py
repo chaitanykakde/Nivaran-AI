@@ -16,6 +16,8 @@ from domain.classify import (  # noqa: F401
     extract_taluka,
     match_taluka,
     policy_for,
+    road_damage_mentioned,
+    secondary_supported,
 )
 
 __all__ = [
@@ -30,4 +32,6 @@ __all__ = [
     "extract_taluka",
     "match_taluka",
     "policy_for",
+    "road_damage_mentioned",
+    "secondary_supported",
 ]
