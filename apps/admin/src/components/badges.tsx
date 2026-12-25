@@ -1,6 +1,7 @@
 import clsx from 'clsx'
-import { Lock, ShieldAlert, EyeOff, AlertTriangle, Clock, Activity } from 'lucide-react'
+import { Lock, ShieldAlert, EyeOff, AlertTriangle, Clock, Activity, Check } from 'lucide-react'
 import type { GrievanceStatus, Priority } from '../lib/types'
+import type { HumanStatus, Stage } from '../lib/caseStatus'
 import { useI18n } from '../i18n'
 import { isSlaBreached, timeAgo } from '../lib/format'
 
@@ -182,4 +183,92 @@ export function prettify(s: string): string {
     .replace(/_/g, ' ')
     .toLowerCase()
     .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+/**
+ * HUMAN status pill — the single plain-language status (see lib/caseStatus).
+ * Pass a pre-computed `HumanStatus`; this only renders it. `big` makes it the
+ * prominent header chip.
+ */
+export function HumanStatusBadge({ s, big = false }: { s: HumanStatus; big?: boolean }) {
+  return (
+    <span
+      className={clsx(
+        'chip',
+        TONE_CHIP[s.tone],
+        big && 'h-7 px-3 text-xs font-semibold',
+      )}
+      title={s.hint}
+    >
+      <span className={clsx('h-1.5 w-1.5 rounded-full', TONE_DOT[s.tone])} />
+      {s.label}
+    </span>
+  )
+}
+
+const STAGE_STATE_DOT: Record<Stage['state'], string> = {
+  done: 'bg-emerald-500 text-white',
+  current: 'bg-brand-600 text-white ring-4 ring-brand-500/20',
+  pending: 'bg-zinc-200 text-zinc-400 dark:bg-zinc-700 dark:text-zinc-500',
+  skipped: 'bg-zinc-100 text-zinc-300 dark:bg-zinc-800 dark:text-zinc-600',
+}
+
+/**
+ * Horizontal processing-stage indicator. Reads the stages built by
+ * buildStages() and shows, at a glance, how far a case has travelled.
+ */
+export function StageTimeline({ stages }: { stages: Stage[] }) {
+  return (
+    <ol className="flex items-start">
+      {stages.map((st, i) => {
+        const last = i === stages.length - 1
+        const connectorDone = st.state === 'done'
+        return (
+          <li key={st.key} className={clsx('flex items-start', !last && 'flex-1')}>
+            <div className="flex flex-col items-center">
+              <span
+                className={clsx(
+                  'flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums transition',
+                  STAGE_STATE_DOT[st.state],
+                )}
+              >
+                {st.state === 'done' ? <Check className="h-3.5 w-3.5" /> : i + 1}
+              </span>
+              <span
+                className={clsx(
+                  'mt-1.5 max-w-[72px] text-center text-[10px] font-medium leading-tight',
+                  st.state === 'current'
+                    ? 'text-brand-700 dark:text-brand-300'
+                    : st.state === 'done'
+                      ? 'text-zinc-600 dark:text-zinc-300'
+                      : 'text-zinc-400 dark:text-zinc-500',
+                  st.state === 'skipped' && 'line-through',
+                )}
+              >
+                {st.label}
+              </span>
+            </div>
+            {!last && (
+              <span
+                className={clsx(
+                  'mx-1 mt-3 h-0.5 flex-1 rounded-full',
+                  connectorDone ? 'bg-emerald-400' : 'bg-zinc-200 dark:bg-zinc-700',
+                )}
+              />
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/** Small tone pill for a department-task status. */
+export function TaskStatusPill({ tone, label }: { tone: Tone; label: string }) {
+  return (
+    <span className={clsx('chip', TONE_CHIP[tone])}>
+      <span className={clsx('h-1.5 w-1.5 rounded-full', TONE_DOT[tone])} />
+      {label}
+    </span>
+  )
 }

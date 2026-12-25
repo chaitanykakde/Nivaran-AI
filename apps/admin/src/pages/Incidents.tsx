@@ -23,9 +23,10 @@ import {
   SensitiveBadge,
   SlaBadge,
   Tag,
-  ContextHealthBadge,
+  HumanStatusBadge,
 } from '../components/badges'
 import { NoteModal } from '../components/Modal'
+import { humanStatus } from '../lib/caseStatus'
 import { categoryPriority } from '../data/reference'
 import type { IncidentRow } from '../lib/types'
 
@@ -156,14 +157,12 @@ export default function Incidents() {
                                 <span className="font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                                   #{m.grievance_id}
                                 </span>
-                                <StatusBadge status={m.status} />
+                                <HumanStatusBadge s={humanStatus(m)} />
                                 {m.dispute_count > 0 && (
                                   <Tag label={`${t.live.disputes}: ${m.dispute_count}`} />
                                 )}
                               </div>
                               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
-                                {m.routing_lane && <span>{t.live.lane}: {m.routing_lane}</span>}
-                                <ContextHealthBadge value={m.context_health} />
                                 <span>
                                   {t.live.assigned}:{' '}
                                   {m.assigned_officer ? deptName(m.assigned_officer) : t.common.unassigned}

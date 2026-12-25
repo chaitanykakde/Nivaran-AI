@@ -11,6 +11,10 @@
 
 import type {
   Category,
+  CitizenAccount,
+  CitizenGrievance,
+  CitizenLoginResponse,
+  CitizenSignupResponse,
   ConfirmResponse,
   DraftSessionResponse,
   FeedbackDecision,
@@ -22,6 +26,20 @@ import type {
 const API_BASE: string = (
   import.meta.env.VITE_API_BASE || 'https://dq8boqvd8dkmu.cloudfront.net'
 ).replace(/\/+$/, '')
+
+// --- Citizen JWT (in-memory source of truth for request auth) -------------
+// The AuthProvider owns persistence (localStorage). We keep a module-level
+// copy so request() can attach `Authorization: Bearer` without threading the
+// token through every call site. The token is never logged.
+let citizenToken: string | null = null
+
+export function setCitizenToken(token: string | null): void {
+  citizenToken = token || null
+}
+
+export function getCitizenToken(): string | null {
+  return citizenToken
+}
 
 export class ApiError extends Error {
   status: number
@@ -66,7 +84,17 @@ function uuid(): string {
   })
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  opts?: { auth?: 'required' | 'optional' },
+): Promise<T> {
+  // auth 'required' → citizen endpoints (always send the token; backend 401s if
+  // missing/expired). auth 'optional' → public endpoints that LINK the result to
+  // the account when a token is present (e.g. intake stamping); never blocks
+  // anonymous use.
+  const authHeader: Record<string, string> =
+    opts?.auth && citizenToken ? { Authorization: `Bearer ${citizenToken}` } : {}
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -74,6 +102,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         Accept: 'application/json',
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...authHeader,
         ...(init?.headers || {}),
       },
     })
@@ -152,10 +181,16 @@ export const api = {
       language_code: params.language_code,
       ...(params.privacy_requested ? { privacy_requested: true } : {}),
     }
-    return request<DraftSessionResponse>('/api/intake/session/start', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    })
+    return request<DraftSessionResponse>(
+      '/api/intake/session/start',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      // Optional: when a citizen is logged in, stamp the draft so the resulting
+      // grievance links to their account. Anonymous intake is unaffected.
+      { auth: 'optional' },
+    )
   },
 
   /** Reply to an open session (answer a clarifying question / fill a slot). */
@@ -212,6 +247,70 @@ export const api = {
           ...(params.note ? { note: params.note } : {}),
         }),
       },
+    )
+  },
+
+  // --- Citizen authentication (/api/citizen) ------------------------------
+
+  /** Create an account. Returns the profile — the client logs in afterwards. */
+  signup(body: { email: string; password: string }): Promise<CitizenSignupResponse> {
+    return request<CitizenSignupResponse>('/api/citizen/signup', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  /** Log in. Returns the citizen JWT in `token`. */
+  login(body: { email: string; password: string }): Promise<CitizenLoginResponse> {
+    return request<CitizenLoginResponse>('/api/citizen/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  /** Stateless logout — the client simply discards the token. */
+  logout(): Promise<unknown> {
+    return request('/api/citizen/logout', { method: 'POST' }, { auth: 'required' })
+  },
+
+  /** Always 200 — never reveals whether the email is registered. */
+  requestPasswordReset(email: string): Promise<unknown> {
+    return request('/api/citizen/password-reset/request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    })
+  },
+
+  confirmPasswordReset(token: string, newPassword: string): Promise<unknown> {
+    return request('/api/citizen/password-reset/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ token, new_password: newPassword }),
+    })
+  },
+
+  /** Current account profile (requires a valid citizen token). */
+  me(): Promise<CitizenAccount> {
+    return request<CitizenAccount>('/api/citizen/me', undefined, { auth: 'required' })
+  },
+
+  /** The caller's own grievances. */
+  myGrievances(): Promise<CitizenGrievance[]> {
+    return request<{ grievances: CitizenGrievance[] }>(
+      '/api/citizen/grievances',
+      undefined,
+      { auth: 'required' },
+    ).then((r) => r.grievances ?? [])
+  },
+
+  /** Link a past anonymous grievance to the account via its receipt_token. */
+  claimGrievance(grievanceId: string, receiptToken: string): Promise<unknown> {
+    return request(
+      `/api/citizen/grievances/${encodeURIComponent(grievanceId)}/claim`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ receipt_token: receiptToken }),
+      },
+      { auth: 'required' },
     )
   },
 

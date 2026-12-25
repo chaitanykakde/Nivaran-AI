@@ -292,6 +292,45 @@ export interface ExtraDict {
     reason: string
     noData: string
   }
+  ops: {
+    statusTitle: string
+    processingTitle: string
+    nextStep: string
+    moreTools: string
+    technicalDetails: string
+    showTechnical: string
+    hideTechnical: string
+    departmentTask: string
+    noTask: string
+    taskDue: string
+    taskNotes: string
+    markInspectionDone: string
+    markTaskDone: string
+    markDoneConfirm: string
+    dispatch: string
+    dispatchTitle: string
+    dispatchHint: string
+    reroute: string
+    rerouteTitle: string
+    priority: string
+    priorityTitle: string
+    escalate: string
+    escalateTitle: string
+    requestEvidence: string
+    requestEvidenceTitle: string
+    protectedReview: string
+    protectedReviewConfirm: string
+    closeCase: string
+    closeCaseTitle: string
+    closeCaseHint: string
+    reasonOptional: string
+    authority: string
+    authorityPlaceholder: string
+    notesOptional: string
+    evidenceNote: string
+    noActions: string
+    confirm: string
+  }
 }
 
 export type Dict = BaseDict & ExtraDict
@@ -383,6 +422,45 @@ const extra: ExtraDict = {
     count: 'Count',
     reason: 'Reason code',
     noData: 'No data in range.',
+  },
+  ops: {
+    statusTitle: 'Status',
+    processingTitle: 'Processing stage',
+    nextStep: 'Next step',
+    moreTools: 'More officer tools',
+    technicalDetails: 'Technical details',
+    showTechnical: 'Show technical details',
+    hideTechnical: 'Hide technical details',
+    departmentTask: 'Department task',
+    noTask: 'No department task created yet.',
+    taskDue: 'Due',
+    taskNotes: 'Notes',
+    markInspectionDone: 'Mark inspection done',
+    markTaskDone: 'Mark task done',
+    markDoneConfirm: 'Mark this task as done? The citizen is notified to confirm the fix.',
+    dispatch: 'Dispatch field team',
+    dispatchTitle: 'Dispatch field team',
+    dispatchHint: 'Creates a department work order. The responsible department and due date default from the category playbook.',
+    reroute: 'Reroute department',
+    rerouteTitle: 'Reroute to another department',
+    priority: 'Change priority',
+    priorityTitle: 'Change priority',
+    escalate: 'Escalate',
+    escalateTitle: 'Escalate to authority',
+    requestEvidence: 'Request evidence',
+    requestEvidenceTitle: 'Request evidence',
+    protectedReview: 'Start protected review',
+    protectedReviewConfirm: 'Open the human-only protected review flow for this case?',
+    closeCase: 'Close case (human)',
+    closeCaseTitle: 'Close case',
+    closeCaseHint: 'Human close path — records the resolution with a human officer as the actor. Required for sensitive / identity-hidden cases.',
+    reasonOptional: 'Reason (optional)',
+    authority: 'Authority',
+    authorityPlaceholder: 'e.g. District Collector',
+    notesOptional: 'Notes (optional)',
+    evidenceNote: 'What evidence is needed?',
+    noActions: 'No officer actions are available for this case right now.',
+    confirm: 'Confirm',
   },
 }
 

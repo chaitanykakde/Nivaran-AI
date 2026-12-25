@@ -1,14 +1,41 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Header, type Tab } from './components/Header'
 import { ReportView } from './components/ReportView'
 import { StatusView } from './components/StatusView'
+import { AccountView } from './components/AccountView'
 import { useI18n } from './i18n/useI18n'
 import { HandIcon, ShieldIcon } from './components/icons'
 
+/** A password-reset link lands as ?token=… — read it once, then clean the URL. */
+function readResetToken(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const token = params.get('token')
+    if (token) {
+      params.delete('token')
+      const qs = params.toString()
+      window.history.replaceState(
+        {},
+        '',
+        window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash,
+      )
+    }
+    return token
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
   const { t } = useI18n()
-  const [tab, setTab] = useState<Tab>('report')
+  const [resetToken] = useState<string | null>(readResetToken)
+  const [tab, setTab] = useState<Tab>(resetToken ? 'account' : 'report')
   const [prefillStatusId, setPrefillStatusId] = useState<string | null>(null)
+
+  // Deep link straight to the reset screen when a token is present.
+  useEffect(() => {
+    if (resetToken) setTab('account')
+  }, [resetToken])
 
   function goToStatus(id: string) {
     setPrefillStatusId(id)
@@ -44,8 +71,10 @@ export default function App() {
           <div key={tab} className="animate-fadeup">
             {tab === 'report' ? (
               <ReportView onCheckStatus={goToStatus} />
-            ) : (
+            ) : tab === 'status' ? (
               <StatusView prefillId={prefillStatusId} />
+            ) : (
+              <AccountView resetToken={resetToken} onCheckStatus={goToStatus} />
             )}
           </div>
         </section>

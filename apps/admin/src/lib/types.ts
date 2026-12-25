@@ -169,6 +169,22 @@ export interface CaseDetail {
   incident_links: IncidentLink[]
 }
 
+// --- Department tasks : GET /api/officer/grievances/{id}/tasks --------------
+
+export type TaskStatus = 'pending' | 'in_progress' | 'done' | 'blocked'
+
+export interface DepartmentTask {
+  task_id: string
+  department_id: string | null
+  action_type: string | null
+  status: TaskStatus
+  assigned_officer: string | null
+  due_at: string | null
+  notes: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
 // --- Analytics : GET /api/officer/analytics ---------------------------------
 
 export interface AnalyticsByDepartment {

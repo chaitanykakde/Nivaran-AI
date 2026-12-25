@@ -1,20 +1,23 @@
 import { useI18n } from '../i18n/useI18n'
 import { useTheme } from '../theme/useTheme'
 import { useTts } from '../lib/useTts'
+import { useAuth } from '../auth/AuthContext'
 import {
   HandIcon,
   MoonIcon,
   SpeakerIcon,
   SpeakerMuteIcon,
   SunIcon,
+  UserIcon,
 } from './icons'
 
-export type Tab = 'report' | 'status'
+export type Tab = 'report' | 'status' | 'account'
 
 export function Header({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   const { t } = useI18n()
   const { theme, toggle } = useTheme()
   const tts = useTts()
+  const { isAuthenticated } = useAuth()
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur-md transition-colors duration-200 dark:border-slate-800 dark:bg-slate-950/85">
@@ -43,6 +46,9 @@ export function Header({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
             <TabButton active={tab === 'status'} onClick={() => onTab('status')}>
               {t('navStatus')}
             </TabButton>
+            <TabButton active={tab === 'account'} onClick={() => onTab('account')}>
+              {t('navAccount')}
+            </TabButton>
           </nav>
 
           {/* Read-aloud toggle */}
@@ -68,6 +74,23 @@ export function Header({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
             </button>
           )}
 
+          {/* Account entry point (always visible — mobile + desktop) */}
+          <button
+            type="button"
+            onClick={() => onTab('account')}
+            aria-current={tab === 'account' ? 'page' : undefined}
+            aria-label={t('navAccount')}
+            title={t('navAccount')}
+            className={[
+              'grid h-9 w-9 place-items-center rounded-lg border transition',
+              tab === 'account' || isAuthenticated
+                ? 'border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-900 dark:bg-brand-950/50 dark:text-brand-300'
+                : 'border-slate-300 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:hover:bg-slate-800',
+            ].join(' ')}
+          >
+            <UserIcon width={18} height={18} />
+          </button>
+
           {/* Theme */}
           <button
             type="button"
@@ -87,6 +110,9 @@ export function Header({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
         </TabButton>
         <TabButton active={tab === 'status'} onClick={() => onTab('status')} full>
           {t('navStatus')}
+        </TabButton>
+        <TabButton active={tab === 'account'} onClick={() => onTab('account')} full>
+          {t('navAccount')}
         </TabButton>
       </div>
     </header>

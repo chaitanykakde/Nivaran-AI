@@ -8,13 +8,13 @@ import { getDirectGrievances } from '../lib/api'
 import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState } from '../components/common'
 import {
-  StatusBadge,
   PriorityBadge,
   SensitiveBadge,
   IdentityHiddenBadge,
   SlaBadge,
-  Tag,
+  HumanStatusBadge,
 } from '../components/badges'
+import { humanStatus } from '../lib/caseStatus'
 import { categoryPriority } from '../data/reference'
 import { STATUS_VALUES } from '../lib/types'
 import type { DirectGrievance, GrievanceStatus } from '../lib/types'
@@ -248,11 +248,10 @@ function Row({
         <div className="mt-1 flex flex-wrap items-center gap-1">
           {g.sensitive && <SensitiveBadge />}
           {g.identity_hiding && <IdentityHiddenBadge />}
-          {g.routing_lane && <Tag label={g.routing_lane} />}
         </div>
       </td>
       <td className="px-4 py-3">
-        <StatusBadge status={g.status} />
+        <HumanStatusBadge s={humanStatus(g)} />
       </td>
       <td className="px-4 py-3">
         <div className="max-w-[240px] truncate text-zinc-700 dark:text-zinc-300">{catLabel}</div>

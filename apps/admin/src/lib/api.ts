@@ -159,3 +159,115 @@ export async function getRefTalukas(): Promise<RefTaluka[]> {
   if (!res.ok) await parseError(res)
   return ((await res.json()) as { taluka_ids: RefTaluka[] }).taluka_ids ?? []
 }
+
+// ===========================================================================
+// Resolution-layer officer tools (department tasks + workflow controls).
+// These map 1:1 to the resolution endpoints in officer.py. Additive only —
+// the existing functions above are unchanged.
+// ===========================================================================
+
+import type { DepartmentTask, Priority, TaskStatus } from './types'
+
+/** GET the department task(s) + their status for a grievance. */
+export function getTasks(
+  id: string,
+  token: string,
+): Promise<{ grievance_id: string; tasks: DepartmentTask[] }> {
+  return getJson(`/api/officer/grievances/${encodeURIComponent(id)}/tasks`, token)
+}
+
+/** Create/record a department work order (dispatch a field team). */
+export function dispatchFieldTeam(
+  id: string,
+  token: string,
+  body: {
+    action_type?: string | null
+    department_id?: string | null
+    notes?: string | null
+    due_days?: number | null
+  } = {},
+): Promise<{
+  grievance_id: string
+  task_id: string
+  status: string
+  action_type: string
+  department_id: string
+}> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/dispatch`, token, body)
+}
+
+/** Transition a department task (status=done triggers the citizen-confirm step). */
+export function setTaskStatus(
+  taskId: string,
+  status: TaskStatus,
+  token: string,
+  notes?: string | null,
+): Promise<{ task_id: string; grievance_id: string; status: string; confirmation_notified: unknown }> {
+  return postJson(`/api/officer/tasks/${encodeURIComponent(taskId)}/status`, token, {
+    status,
+    notes: notes ?? null,
+  })
+}
+
+/** Reassign the responsible department. */
+export function rerouteDepartment(
+  id: string,
+  department_id: string,
+  reason: string | null,
+  token: string,
+): Promise<{ grievance_id: string; responsible_department_id: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/reroute-department`, token, {
+    department_id,
+    reason,
+  })
+}
+
+/** Change the grievance priority (LOW | MEDIUM | HIGH | CRITICAL). */
+export function changePriority(
+  id: string,
+  priority: Priority,
+  token: string,
+): Promise<{ grievance_id: string; priority: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/priority`, token, { priority })
+}
+
+/** Escalate to a higher authority. */
+export function escalateToAuthority(
+  id: string,
+  authority: string,
+  reason: string | null,
+  token: string,
+): Promise<{ grievance_id: string; escalated_to: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/escalate`, token, {
+    authority,
+    reason,
+  })
+}
+
+/** Open the human-only protected flow for a sensitive / identity-hidden case. */
+export function startProtectedReview(
+  id: string,
+  token: string,
+): Promise<{ grievance_id: string; status: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/protected-review`, token)
+}
+
+/** Record an evidence request (audit only — no PII stored). */
+export function requestEvidence(
+  id: string,
+  note: string,
+  token: string,
+): Promise<{ grievance_id: string; requested: boolean }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/request-evidence`, token, { note })
+}
+
+/** The human close path — the only close path for locked / sensitive cases. */
+export function humanClose(
+  id: string,
+  resolution_text: string,
+  token: string,
+): Promise<{ grievance_id: string; status: string; resolution_actor: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/close`, token, {
+    resolution_text,
+  })
+}
