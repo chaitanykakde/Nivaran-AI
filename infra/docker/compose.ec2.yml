@@ -122,3 +122,16 @@ services:
     depends_on:
       api:
         condition: service_started
+
+  resolution:
+    image: nivaran-backend:latest
+    container_name: nivaran-resolution
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
+    # one-shot batch sweep (solver_path IS NULL) looped every 60s
+    command: ["sh", "-c", "while true; do python services/resolution-worker/worker.py || true; sleep 60; done"]
+    depends_on:
+      api:
+        condition: service_started

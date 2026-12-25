@@ -31,7 +31,7 @@ echo "==> Writing PgBouncer/Redis/neural runtime env"
 python3 "${APP_DIR}/infra/docker/write_runtime_env.py"
 
 echo "==> Stopping app containers to free RAM for the image build"
-$COMPOSE stop api worker routing outbox reembed sla whatsapp-bot || true
+$COMPOSE stop api worker routing outbox reembed sla resolution || true
 
 echo "==> Building image"
 $COMPOSE build api
