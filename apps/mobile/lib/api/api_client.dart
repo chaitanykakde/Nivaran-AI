@@ -1,12 +1,12 @@
-/// HTTP client for the Nivaran AI intake / grievance API.
+/// HTTP client for live intake, speech, and public grievance APIs.
 ///
-/// Privacy note: this client only ever transmits recognized transcript text and
-/// structured metadata. Raw microphone audio is never recorded, persisted, or
-/// uploaded by the app.
+/// Audio is posted only to `/api/speech/stt` (or streamed to `/stt/live`) and is
+/// never stored by this app. Intake still sends transcript text only.
 library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -14,72 +14,101 @@ import 'package:uuid/uuid.dart';
 import '../config.dart';
 import 'models.dart';
 
-/// Raised for any non-2xx API response (or transport failure). [isRateLimited]
-/// is true for HTTP 429 so the UI can show a friendly "please wait" message.
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.body});
 
   final String message;
   final int? statusCode;
+  final Object? body;
 
   bool get isRateLimited => statusCode == 429;
+  bool get isConflict => statusCode == 409;
 
   @override
   String toString() => 'ApiException($statusCode): $message';
 }
 
-class ApiClient {
+abstract class NivaranApi {
+  String get baseUrl;
+  String newMessageId();
+  Future<DraftSessionResponse> startSession({
+    required String text,
+    required String languageCode,
+    bool privacyRequested = false,
+  });
+  Future<DraftSessionResponse> reply({
+    required String draftId,
+    required String streamToken,
+    required String text,
+  });
+  Future<ConfirmCommitResponse> confirm({
+    required String draftId,
+    required String streamToken,
+  });
+  Future<GrievanceStatus> getGrievance(String grievanceId);
+  Future<void> sendFeedback({
+    required String grievanceId,
+    required String decision,
+    required String receiptToken,
+    String? note,
+  });
+  Future<Map<String, String>> getDepartments();
+  Future<SpeechTranscript> transcribe(Uint8List audio, {String contentType = 'audio/wav'});
+  Future<Uint8List> synthesize(String text, String language);
+  Uri liveSpeechUri();
+  void close();
+}
+
+class ApiClient implements NivaranApi {
   ApiClient({http.Client? httpClient, String? baseUrl})
       : _http = httpClient ?? http.Client(),
-        _baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
+        _baseUrl = (baseUrl ?? AppConfig.apiBaseUrl).replaceAll(RegExp(r'/+$'), '');
 
   final http.Client _http;
   final String _baseUrl;
   final Uuid _uuid = const Uuid();
 
+  @override
+  String get baseUrl => _baseUrl;
+
+  @override
   String newMessageId() => _uuid.v4();
 
+  @override
   void close() => _http.close();
 
-  // --- Intake session -----------------------------------------------------
-
-  /// `POST /api/intake/session/start`
+  @override
   Future<DraftSessionResponse> startSession({
     required String text,
     required String languageCode,
     bool privacyRequested = false,
   }) async {
-    final body = <String, dynamic>{
+    final json = await _postJson('/api/intake/session/start', {
       'channel': AppConfig.channel,
       'message_id': newMessageId(),
       'text': text,
       'transcript_source': AppConfig.transcriptSource,
       'language_code': languageCode,
       'privacy_requested': privacyRequested,
-    };
-    final json = await _postJson('/api/intake/session/start', body);
+    });
     return DraftSessionResponse.fromJson(json);
   }
 
-  /// `POST /api/intake/session/{draft_id}/reply?stream_token=...`
+  @override
   Future<DraftSessionResponse> reply({
     required String draftId,
     required String streamToken,
     required String text,
   }) async {
-    final body = <String, dynamic>{
-      'message_id': newMessageId(),
-      'text': text,
-    };
     final json = await _postJson(
       '/api/intake/session/$draftId/reply',
-      body,
+      {'message_id': newMessageId(), 'text': text},
       query: {'stream_token': streamToken},
     );
     return DraftSessionResponse.fromJson(json);
   }
 
-  /// `POST /api/intake/session/{draft_id}/confirm?stream_token=...`
+  @override
   Future<ConfirmCommitResponse> confirm({
     required String draftId,
     required String streamToken,
@@ -92,58 +121,105 @@ class ApiClient {
     return ConfirmCommitResponse.fromJson(json);
   }
 
-  // --- Grievance lookup + feedback ---------------------------------------
-
-  /// `GET /api/grievances/{grievance_id}`
+  @override
   Future<GrievanceStatus> getGrievance(String grievanceId) async {
-    final json = await _getJson('/api/grievances/$grievanceId');
+    final json = await _getJson('/api/grievances/${normalizeGrievanceId(grievanceId)}');
     return GrievanceStatus.fromJson(json);
   }
 
-  /// `POST /api/grievances/{grievance_id}/feedback`
+  @override
   Future<void> sendFeedback({
     required String grievanceId,
-    required String decision, // "CONFIRM" | "DISPUTE"
+    required String decision,
     required String receiptToken,
     String? note,
   }) async {
-    final body = <String, dynamic>{
+    await _postJson('/api/grievances/${normalizeGrievanceId(grievanceId)}/feedback', {
       'decision': decision,
       'receipt_token': receiptToken,
       if (note != null && note.isNotEmpty) 'note': note,
-    };
-    await _postJson(
-      '/api/grievances/$grievanceId/feedback',
-      body,
-    );
+    });
   }
 
-  // --- Reference data -----------------------------------------------------
-
-  /// `GET /api/reference/talukas`
-  Future<List<String>> getTalukas() async {
-    final json = await _getJson('/api/reference/talukas');
-    final raw = json['talukas'];
+  @override
+  Future<Map<String, String>> getDepartments() async {
+    final json = await _getJson('/api/reference/departments');
+    final raw = json['departments'];
+    final out = <String, String>{};
     if (raw is List) {
-      return raw.map((e) => e.toString()).toList();
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          final id = item['department_id']?.toString();
+          final name = item['department_name']?.toString();
+          if (id != null && name != null) out[id] = name;
+        }
+      }
     }
-    return const [];
+    return out;
   }
 
-  /// `GET /api/reference/categories`
-  Future<List<CategoryRef>> getCategories() async {
-    final json = await _getJson('/api/reference/categories');
-    final raw = json['categories'];
-    if (raw is List) {
-      return raw
-          .whereType<Map<String, dynamic>>()
-          .map(CategoryRef.fromJson)
-          .toList();
+  @override
+  Future<SpeechTranscript> transcribe(
+    Uint8List audio, {
+    String contentType = 'audio/wav',
+  }) async {
+    try {
+      final response = await _http
+          .post(
+            _uri('/api/speech/stt'),
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': contentType,
+            },
+            body: audio,
+          )
+          .timeout(AppConfig.speechTimeout);
+      final json = _decode(response);
+      return SpeechTranscript.fromJson(json);
+    } on TimeoutException {
+      throw ApiException('Speech transcription timed out.');
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('Could not reach the speech service.');
     }
-    return const [];
   }
 
-  // --- Low-level helpers --------------------------------------------------
+  @override
+  Future<Uint8List> synthesize(String text, String language) async {
+    try {
+      final response = await _http
+          .post(
+            _uri('/api/speech/tts'),
+            headers: const {
+              'Accept': 'audio/mpeg',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'text': text, 'language': language}),
+          )
+          .timeout(AppConfig.speechTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException(
+          'Speech playback failed (${response.statusCode}).',
+          statusCode: response.statusCode,
+        );
+      }
+      return response.bodyBytes;
+    } on TimeoutException {
+      throw ApiException('Speech playback timed out.');
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('Could not reach the speech service.');
+    }
+  }
+
+  @override
+  Uri liveSpeechUri() {
+    final base = Uri.parse(_baseUrl);
+    final scheme = base.scheme == 'https' ? 'wss' : 'ws';
+    return base.replace(scheme: scheme, path: '${base.path}/api/speech/stt/live');
+  }
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final base = Uri.parse(_baseUrl);
@@ -174,23 +250,22 @@ class ApiClient {
       throw ApiException('The request timed out. Please check your connection.');
     } on ApiException {
       rethrow;
-    } catch (e) {
+    } catch (_) {
       throw ApiException('Could not reach the server. Please try again.');
     }
   }
 
-  Future<Map<String, dynamic>> _getJson(String path,
-      [Map<String, String>? query]) async {
+  Future<Map<String, dynamic>> _getJson(String path) async {
     try {
       final response = await _http
-          .get(_uri(path, query), headers: const {'Accept': 'application/json'})
+          .get(_uri(path), headers: const {'Accept': 'application/json'})
           .timeout(AppConfig.requestTimeout);
       return _decode(response);
     } on TimeoutException {
       throw ApiException('The request timed out. Please check your connection.');
     } on ApiException {
       rethrow;
-    } catch (e) {
+    } catch (_) {
       throw ApiException('Could not reach the server. Please try again.');
     }
   }
@@ -199,14 +274,17 @@ class ApiClient {
     final status = response.statusCode;
     if (status == 429) {
       throw ApiException(
-        'Too many requests. Please wait a moment and try again.',
+        _errorMessage(response.body) ??
+            'Too many requests. Please wait a moment and try again.',
         statusCode: 429,
+        body: response.body,
       );
     }
     if (status < 200 || status >= 300) {
       throw ApiException(
         _errorMessage(response.body) ?? 'Request failed ($status).',
         statusCode: status,
+        body: response.body,
       );
     }
     if (response.body.isEmpty) return <String, dynamic>{};
@@ -215,7 +293,6 @@ class ApiClient {
     return <String, dynamic>{'data': decoded};
   }
 
-  /// Best-effort extraction of a human-readable message from a FastAPI error.
   String? _errorMessage(String body) {
     if (body.isEmpty) return null;
     try {
@@ -229,11 +306,8 @@ class ApiClient {
             return first['msg'] as String;
           }
         }
-        if (decoded['message'] is String) return decoded['message'] as String;
       }
-    } catch (_) {
-      // Non-JSON body; fall through.
-    }
+    } catch (_) {}
     return null;
   }
 }

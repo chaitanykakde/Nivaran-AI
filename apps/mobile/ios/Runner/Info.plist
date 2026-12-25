@@ -29,7 +29,7 @@
 	     Only the recognized transcript is used; raw audio is never recorded,
 	     stored, or uploaded. -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Nivaran uses your microphone only to transcribe your spoken complaint on this device. No audio is recorded or uploaded.</string>
+	<string>Nivaran uses your microphone to transcribe your spoken complaint. Audio is sent only for transcription and is never stored.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Speech recognition converts your spoken complaint to text on your device so it can be routed to the right department.</string>
 

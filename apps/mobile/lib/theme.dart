@@ -1,89 +1,69 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
-/// Material 3 theme for Nivaran AI — a trustworthy civic palette built around a
-/// deep indigo/blue seed, with rounded cards and comfortable typography.
+/// Light chat canvas + dark immersive live-voice tokens from the Stitch system.
+class AppColors {
+  const AppColors._();
+
+  static const Color canvas = Color(0xFFF8FAFC);
+  static const Color surface = Color(0xFFFFFFFF);
+  static const Color border = Color(0xFFE2E8F0);
+  static const Color indigo = Color(0xFF4F46E5);
+  static const Color indigoDeep = Color(0xFF3730A3);
+  static const Color indigoSoft = Color(0xFFEEF2FF);
+  static const Color emerald = Color(0xFF059669);
+  static const Color emeraldSoft = Color(0xFFECFDF5);
+  static const Color amber = Color(0xFFD97706);
+  static const Color amberSoft = Color(0xFFFEF3C7);
+  static const Color rose = Color(0xFFDC2626);
+  static const Color roseSoft = Color(0xFFFEE2E2);
+  static const Color shield = Color(0xFF1E1B4B);
+  static const Color ink = Color(0xFF0F172A);
+  static const Color muted = Color(0xFF64748B);
+  static const Color liveTop = Color(0xFF0F172A);
+  static const Color liveBottom = Color(0xFF1E1B4B);
+}
+
 class AppTheme {
   const AppTheme._();
 
-  /// Civic primary seed — a calm, institutional indigo-blue.
-  static const Color seed = Color(0xFF1D4ED8);
-  static const Color accent = Color(0xFF0E9F6E); // success / resolved green
+  static const double desktopBreakpoint = 768;
+  static const double chatMaxWidth = 780;
 
-  static ThemeData light() => _build(Brightness.light);
-  static ThemeData dark() => _build(Brightness.dark);
-
-  static ThemeData _build(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: brightness,
-    );
+  static ThemeData light({bool useGoogleFonts = true}) {
     final base = ThemeData(
       useMaterial3: true,
-      colorScheme: scheme,
-      brightness: brightness,
+      brightness: Brightness.light,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppColors.indigo,
+        brightness: Brightness.light,
+        primary: AppColors.indigo,
+        surface: AppColors.surface,
+      ),
+      scaffoldBackgroundColor: AppColors.canvas,
     );
-
+    final textTheme = useGoogleFonts
+        ? GoogleFonts.interTextTheme(base.textTheme).copyWith(
+            displayLarge: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.displayLarge),
+            displayMedium: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.displayMedium),
+            headlineLarge: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.headlineLarge),
+            headlineMedium: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.headlineMedium),
+            headlineSmall: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.headlineSmall),
+            titleLarge: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.titleLarge),
+            titleMedium: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.titleMedium),
+            titleSmall: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.titleSmall),
+          )
+        : base.textTheme;
     return base.copyWith(
-      scaffoldBackgroundColor: scheme.surface,
-      appBarTheme: AppBarTheme(
-        centerTitle: false,
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
+      textTheme: textTheme.apply(
+        fontFamilyFallback: const ['Noto Sans Devanagari', 'Inter'],
+        bodyColor: AppColors.ink,
+        displayColor: AppColors.ink,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.canvas,
+        foregroundColor: AppColors.ink,
         elevation: 0,
-        scrolledUnderElevation: 1,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-        clipBehavior: Clip.antiAlias,
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(52),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          textStyle: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(52),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      ),
-      chipTheme: base.chipTheme.copyWith(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-      ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
       ),
     );
   }

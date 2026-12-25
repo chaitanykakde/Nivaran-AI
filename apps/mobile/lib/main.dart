@@ -1,32 +1,44 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import 'state/app_state.dart';
-import 'screens/home_screen.dart';
+import 'api/api_client.dart';
+import 'screens/intake_shell.dart';
+import 'speech/live_speech_service.dart';
+import 'speech/tts_player.dart';
+import 'state/intake_controller.dart';
+import 'state/receipt_store.dart';
 import 'theme.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const NivaranApp());
 }
 
 class NivaranApp extends StatelessWidget {
-  const NivaranApp({super.key});
+  const NivaranApp({super.key, this.controller, this.useGoogleFonts = true});
+
+  /// Optional injected controller for widget tests.
+  final IntakeController? controller;
+  final bool useGoogleFonts;
 
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
-      create: (_) => AppState(),
-      child: Consumer<AppState>(
-        builder: (context, state, _) {
-          return MaterialApp(
-            title: 'Nivaran AI',
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
-            themeMode: state.themeMode,
-            home: const HomeScreen(),
-          );
-        },
+      create: (_) {
+        if (controller != null) return controller!;
+        final api = ApiClient();
+        return IntakeController(
+          api: api,
+          speech: LiveSpeechService(api),
+          receipts: PrefsReceiptStore(),
+          tts: AudioTtsPlayer(),
+        );
+      },
+      child: MaterialApp(
+        title: 'Nivaran-AI',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(useGoogleFonts: useGoogleFonts),
+        home: const IntakeShell(),
       ),
     );
   }

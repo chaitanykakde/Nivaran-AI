@@ -3,8 +3,8 @@
     <!-- Network access for the Nivaran API. -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
-    <!-- speech_to_text: on-device speech recognition. Only the recognized
-         transcript is used; raw audio is never recorded or uploaded. -->
+    <!-- Microphone capture for live speech transcription. Audio is discarded
+         after STT and is never stored by the app or API. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 
     <application

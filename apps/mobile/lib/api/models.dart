@@ -1,10 +1,8 @@
-/// Typed, null-safe models mirroring the Nivaran AI intake API contract.
-///
-/// Only fields the client consumes are modelled; unknown fields are ignored on
-/// decode so the app stays forward-compatible with server additions.
+/// Typed models for the live Nivaran intake, speech, and public track APIs.
 library;
 
-/// Draft lifecycle status returned by the intake session endpoints.
+import '../config.dart';
+
 enum DraftStatus {
   draft,
   needsInfo,
@@ -31,7 +29,6 @@ enum DraftStatus {
   }
 }
 
-/// The agent's current understanding of the grievance.
 class DraftCard {
   const DraftCard({
     this.categoryId,
@@ -43,6 +40,9 @@ class DraftCard {
     this.privacyMode,
     this.anonRelayToken,
     this.scrubbedSummary,
+    this.detectedLanguage,
+    this.isCompound = false,
+    this.secondaryCategoryIds = const [],
   });
 
   final String? categoryId;
@@ -54,6 +54,9 @@ class DraftCard {
   final String? privacyMode;
   final String? anonRelayToken;
   final String? scrubbedSummary;
+  final String? detectedLanguage;
+  final bool isCompound;
+  final List<String> secondaryCategoryIds;
 
   factory DraftCard.fromJson(Map<String, dynamic> json) {
     return DraftCard(
@@ -66,16 +69,16 @@ class DraftCard {
       privacyMode: json['privacy_mode'] as String?,
       anonRelayToken: json['anon_relay_token'] as String?,
       scrubbedSummary: json['scrubbed_summary'] as String?,
+      detectedLanguage: json['detected_language'] as String?,
+      isCompound: json['is_compound'] as bool? ?? false,
+      secondaryCategoryIds: _stringList(json['secondary_category_ids']),
     );
   }
 
-  /// True when the server forced a masked/anonymous relay (sensitive category
-  /// or explicit privacy request), i.e. the citizen's identity is hidden.
-  bool get isPrivate =>
-      privacyMode == 'MASKED_RELAY' || privacyMode == 'ANONYMOUS';
+  bool get isSensitiveCategory =>
+      categoryId != null && AppConfig.sensitiveCategories.contains(categoryId);
 }
 
-/// Response of `/start`, `/reply` and `/edit`.
 class DraftSessionResponse {
   const DraftSessionResponse({
     required this.draftId,
@@ -86,20 +89,30 @@ class DraftSessionResponse {
     required this.missingRequiredFields,
     this.streamToken,
     this.expiresAt,
+    this.detectedLanguage,
+    this.privacyMode,
+    this.needsLocationTriage = false,
+    this.isCompound = false,
+    this.intent,
+    this.citizenMessage,
+    this.fallbackReason,
   });
 
   final String draftId;
   final DraftStatus status;
   final int loopRound;
-
-  /// Returned ONLY by `/start`. Kept in memory for the life of the session and
-  /// never persisted to disk.
   final String? streamToken;
-
   final DraftCard draftCard;
   final List<String> questions;
   final List<String> missingRequiredFields;
   final DateTime? expiresAt;
+  final String? detectedLanguage;
+  final String? privacyMode;
+  final bool needsLocationTriage;
+  final bool isCompound;
+  final String? intent;
+  final String? citizenMessage;
+  final String? fallbackReason;
 
   factory DraftSessionResponse.fromJson(Map<String, dynamic> json) {
     return DraftSessionResponse(
@@ -113,28 +126,80 @@ class DraftSessionResponse {
       questions: _stringList(json['questions']),
       missingRequiredFields: _stringList(json['missing_required_fields']),
       expiresAt: _parseDate(json['expires_at']),
+      detectedLanguage: json['detected_language'] as String?,
+      privacyMode: json['privacy_mode'] as String?,
+      needsLocationTriage: json['needs_location_triage'] as bool? ?? false,
+      isCompound: json['is_compound'] as bool? ??
+          (json['draft_card'] is Map &&
+              (json['draft_card'] as Map)['is_compound'] == true),
+      intent: json['intent'] as String?,
+      citizenMessage: json['citizen_message'] as String?,
+      fallbackReason: json['fallback_reason'] as String?,
     );
   }
 
-  bool get needsTaluka =>
-      missingRequiredFields.contains('broad_location_taluka');
+  String get agentText {
+    final msg = (citizenMessage ?? '').trim();
+    if (msg.isNotEmpty) return msg;
+    if (questions.isNotEmpty) return questions.join('\n');
+    return '';
+  }
+
+  bool get isConversationalOnly {
+    const skip = {
+      'RESOLUTION_FEEDBACK',
+      'STATUS_INQUIRY',
+      'UNCLEAR_OR_NON_CIVIC',
+      'OTHER',
+    };
+    return skip.contains(intent);
+  }
+
+  bool get showConfirmCard =>
+      status == DraftStatus.awaitingConfirm && !isConversationalOnly;
+
+  String? get effectivePrivacy => privacyMode ?? draftCard.privacyMode;
+
+  bool get showPrivacyShield {
+    final mode = effectivePrivacy;
+    return mode == 'MASKED_RELAY' || draftCard.isSensitiveCategory;
+  }
+
+  String get languageBadge {
+    final code = (detectedLanguage ?? draftCard.detectedLanguage ?? 'en').toLowerCase();
+    if (code.startsWith('hi')) return 'HI';
+    if (code.startsWith('mr')) return 'MR';
+    return 'EN';
+  }
+
+  String capturedChip() {
+    final parts = <String>[
+      if ((draftCard.categoryLabel ?? '').isNotEmpty) draftCard.categoryLabel!,
+      if ((draftCard.broadLocationLocality ?? '').isNotEmpty)
+        draftCard.broadLocationLocality!,
+      if ((draftCard.broadLocationTaluka ?? '').isNotEmpty)
+        draftCard.broadLocationTaluka!,
+    ];
+    return parts.join(' • ');
+  }
 }
 
-/// Response of `/confirm`.
 class ConfirmCommitResponse {
   const ConfirmCommitResponse({
     required this.grievanceId,
     required this.status,
     required this.receiptToken,
     this.submittedAt,
+    this.privacyMode,
+    this.citizenMessage,
   });
 
   final String grievanceId;
   final String status;
-
-  /// Shown ONCE; required for guest Confirm/Dispute feedback.
   final String receiptToken;
   final DateTime? submittedAt;
+  final String? privacyMode;
+  final String? citizenMessage;
 
   factory ConfirmCommitResponse.fromJson(Map<String, dynamic> json) {
     return ConfirmCommitResponse(
@@ -142,11 +207,17 @@ class ConfirmCommitResponse {
       status: json['status'] as String? ?? 'SUBMITTED',
       receiptToken: json['receipt_token'] as String? ?? '',
       submittedAt: _parseDate(json['submitted_at']),
+      privacyMode: json['privacy_mode'] as String?,
+      citizenMessage: json['citizen_message'] as String?,
     );
+  }
+
+  String get displayId {
+    final id = grievanceId.startsWith('#') ? grievanceId.substring(1) : grievanceId;
+    return '#$id';
   }
 }
 
-/// Response of `GET /api/grievances/{id}`.
 class GrievanceStatus {
   const GrievanceStatus({
     required this.grievanceId,
@@ -183,27 +254,78 @@ class GrievanceStatus {
       submittedAt: _parseDate(json['submitted_at']),
     );
   }
+
+  bool get canFeedback =>
+      status == 'RESOLVED' ||
+      status == 'RESOLVED_PENDING_ACK' ||
+      status == 'PARTIALLY_RESOLVED';
 }
 
-/// A category reference entry from `GET /api/reference/categories`.
-class CategoryRef {
-  const CategoryRef({
-    required this.categoryId,
-    required this.label,
-    required this.sensitive,
-  });
+class SpeechTranscript {
+  const SpeechTranscript({required this.transcript, required this.language});
 
-  final String categoryId;
-  final String label;
-  final bool sensitive;
+  final String transcript;
+  final String language;
 
-  factory CategoryRef.fromJson(Map<String, dynamic> json) {
-    return CategoryRef(
-      categoryId: json['category_id'] as String? ?? '',
-      label: json['label'] as String? ?? '',
-      sensitive: json['sensitive'] as bool? ?? false,
+  factory SpeechTranscript.fromJson(Map<String, dynamic> json) {
+    final lang = (json['language'] as String? ?? 'en').toLowerCase();
+    return SpeechTranscript(
+      transcript: (json['transcript'] as String? ?? '').trim(),
+      language: (lang == 'hi' || lang == 'mr' || lang == 'en') ? lang : 'en',
     );
   }
+}
+
+class SavedReceipt {
+  const SavedReceipt({
+    required this.grievanceId,
+    required this.receiptToken,
+    this.categoryLabel,
+    this.status = 'SUBMITTED',
+    this.privacyMode,
+    this.anonRelayToken,
+  });
+
+  final String grievanceId;
+  final String receiptToken;
+  final String? categoryLabel;
+  final String status;
+  final String? privacyMode;
+  final String? anonRelayToken;
+
+  Map<String, dynamic> toJson() => {
+        'grievance_id': grievanceId,
+        'receipt_token': receiptToken,
+        'category_label': categoryLabel,
+        'status': status,
+        'privacy_mode': privacyMode,
+        'anon_relay_token': anonRelayToken,
+      };
+
+  factory SavedReceipt.fromJson(Map<String, dynamic> json) {
+    return SavedReceipt(
+      grievanceId: json['grievance_id'] as String? ?? '',
+      receiptToken: json['receipt_token'] as String? ?? '',
+      categoryLabel: json['category_label'] as String?,
+      status: json['status'] as String? ?? 'SUBMITTED',
+      privacyMode: json['privacy_mode'] as String?,
+      anonRelayToken: json['anon_relay_token'] as String?,
+    );
+  }
+}
+
+class ChatTurn {
+  ChatTurn({
+    required this.text,
+    required this.fromUser,
+    this.languageBadge,
+    this.pending = false,
+  });
+
+  final String text;
+  final bool fromUser;
+  final String? languageBadge;
+  final bool pending;
 }
 
 List<String> _stringList(dynamic value) {
@@ -218,4 +340,19 @@ DateTime? _parseDate(dynamic value) {
     return DateTime.tryParse(value);
   }
   return null;
+}
+
+String normalizeGrievanceId(String raw) {
+  var id = raw.trim().toUpperCase();
+  if (id.startsWith('#')) id = id.substring(1);
+  if (id.startsWith('GRV')) return id;
+  if (RegExp(r'^\d{4}-\d{6}$').hasMatch(id)) return 'GRV-$id';
+  return id;
+}
+
+String departmentLabel(String? id, [Map<String, String>? live]) {
+  if (id == null || id.isEmpty) return '—';
+  final name = live?[id] ?? AppConfig.departmentNames[id];
+  if (name == null) return id;
+  return '$id $name';
 }

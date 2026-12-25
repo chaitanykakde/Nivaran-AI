@@ -1,11 +1,9 @@
 name: nivaran_mobile
-description: "Nivaran AI — audio-first citizen grievance intake (Flutter)."
+description: "Nivaran-AI citizen intake — Flutter Web + Android."
 publish_to: "none"
 version: 1.0.0+1
 
 environment:
-  # Flutter 3.27+ / Dart 3.6+ for the Color.withValues() API and the Material 3
-  # surfaceContainer* color roles used in the theme.
   sdk: ">=3.6.0 <4.0.0"
   flutter: ">=3.27.0"
 
@@ -13,17 +11,15 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.6
-  # Networking against the live Nivaran API.
   http: ^1.2.0
-  # On-device speech-to-text. Only the recognized transcript leaves the device;
-  # raw audio is never recorded, stored, or uploaded.
-  speech_to_text: ^6.6.0
-  # Optional spoken playback of agent clarification questions.
-  flutter_tts: ^3.8.5
-  # Idempotency message ids for the intake contract.
   uuid: ^4.3.3
-  # Lightweight app-wide state (language + theme).
   provider: ^6.1.2
+  google_fonts: ^6.2.1
+  shared_preferences: ^2.3.3
+  record: ^6.0.0
+  audioplayers: ^6.1.0
+  web_socket_channel: ^3.0.1
+  speech_to_text: ^7.5.0
 
 dev_dependencies:
   flutter_test:
