@@ -170,7 +170,7 @@ class PgResolutionStore(ResolutionStore):
               AND status NOT IN ('RESOLVED', 'CLOSED')
               AND (
                     (%s::uuid IS NOT NULL AND incident_id = %s::uuid)
-                 OR (%s IS NOT NULL AND duplicate_cluster_id = %s)
+                 OR (%s::text IS NOT NULL AND duplicate_cluster_id = %s::text)
               )
             ORDER BY grievance_id
             """,
