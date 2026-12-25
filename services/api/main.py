@@ -7,13 +7,14 @@ RBAC are parked for Part 2+.
 
 import os
 
+import catalog_path  # noqa: F401
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from domain.draft_service import DraftServiceError
 from guards.ratelimit import RateLimitMiddleware
-from routers import admin, agent, grievances, intake, reference
+from routers import admin, agent, grievances, intake, officer, reference
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
 
@@ -47,4 +48,5 @@ app.include_router(intake.router)
 app.include_router(grievances.router)
 app.include_router(agent.router)
 app.include_router(admin.router)
+app.include_router(officer.router)
 app.include_router(reference.router)

@@ -1,0 +1,142 @@
+"""Officer login tokens (HMAC) backed by officer_accounts when Postgres is on."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+from dataclasses import dataclass
+
+from fastapi import Header, HTTPException
+
+import catalog_path  # noqa: F401
+from nivaran_db.passwords import verify_password
+
+
+@dataclass(frozen=True)
+class OfficerPrincipal:
+    user_id: str
+    username: str
+    role: str
+    department_id: str | None
+    taluka_scope: str | None
+    can_view_sensitive: bool
+
+    @property
+    def is_super_admin(self) -> bool:
+        return self.role == "SUPER_ADMIN_READONLY"
+
+
+def _secret() -> bytes:
+    raw = os.environ.get("OFFICER_JWT_SECRET") or os.environ.get("OFFICER_API_TOKEN") or ""
+    if not raw:
+        raise HTTPException(status_code=503, detail="Officer auth is not configured")
+    return raw.encode("utf-8")
+
+
+def issue_token(principal: OfficerPrincipal, *, ttl_seconds: int = 8 * 3600) -> str:
+    payload = {
+        "uid": principal.user_id,
+        "usr": principal.username,
+        "role": principal.role,
+        "dept": principal.department_id,
+        "taluka": principal.taluka_scope,
+        "sens": principal.can_view_sensitive,
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+    sig = hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+def parse_token(token: str) -> OfficerPrincipal:
+    try:
+        body, sig = token.split(".", 1)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="invalid officer token") from exc
+    expected = hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        raise HTTPException(status_code=403, detail="invalid officer token")
+    payload = json.loads(base64.urlsafe_b64decode(body.encode()))
+    if int(payload.get("exp", 0)) < int(time.time()):
+        raise HTTPException(status_code=401, detail="officer token expired")
+    return OfficerPrincipal(
+        user_id=str(payload["uid"]),
+        username=str(payload["usr"]),
+        role=str(payload["role"]),
+        department_id=payload.get("dept"),
+        taluka_scope=payload.get("taluka"),
+        can_view_sensitive=bool(payload.get("sens")),
+    )
+
+
+def authenticate(username: str, password: str) -> OfficerPrincipal:
+    """Look up officer_accounts. Fail closed if DB is required and down."""
+    dsn = os.environ.get("DATABASE_URL")
+    persist = os.environ.get("NIVARAN_DB_PERSIST") == "1"
+    if persist:
+        if not dsn:
+            raise HTTPException(status_code=503, detail="DATABASE_URL required for officer login")
+        import psycopg
+
+        try:
+            with psycopg.connect(dsn.replace("postgresql+psycopg://", "postgresql://"), connect_timeout=5) as conn:
+                row = conn.execute(
+                    """
+                    SELECT user_id, username, password_hash, role, department_id, taluka_scope,
+                           can_view_sensitive, is_active
+                    FROM officer_accounts WHERE username = %s
+                    """,
+                    (username,),
+                ).fetchone()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="officer directory unavailable") from exc
+        if not row or not row[7] or not verify_password(password, row[2]):
+            raise HTTPException(status_code=403, detail="invalid officer credentials")
+        return OfficerPrincipal(
+            user_id=str(row[0]),
+            username=row[1],
+            role=row[3],
+            department_id=row[4],
+            taluka_scope=row[5],
+            can_view_sensitive=bool(row[6]),
+        )
+
+    # Offline/dev fallback: shared token username is unused; password must match OFFICER_API_TOKEN.
+    expected = os.environ.get("OFFICER_API_TOKEN")
+    if not expected or password != expected:
+        raise HTTPException(status_code=403, detail="invalid officer credentials")
+    if username == "superadmin":
+        return OfficerPrincipal("offline-super", username, "SUPER_ADMIN_READONLY", None, None, False)
+    dept = "D001"
+    if username.startswith("officer.d") and len(username) >= 11:
+        dept = username.split(".", 1)[1].upper()
+    return OfficerPrincipal("offline-" + username, username, "OFFICER", dept, None, True)
+
+
+def require_officer(authorization: str | None = Header(default=None)) -> OfficerPrincipal:
+    token_env = os.environ.get("OFFICER_API_TOKEN")
+    jwt_secret = os.environ.get("OFFICER_JWT_SECRET")
+    if not token_env and not jwt_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Officer RBAC not configured (set OFFICER_API_TOKEN or OFFICER_JWT_SECRET)",
+        )
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="officer bearer token required")
+    raw = authorization[7:].strip()
+    # Backward-compatible shared token for existing tests.
+    if token_env and raw == token_env:
+        return OfficerPrincipal("shared-officer", "shared-officer", "OFFICER", None, None, True)
+    if token_env and "." not in raw:
+        raise HTTPException(status_code=403, detail="invalid officer token")
+    return parse_token(raw)
+
+
+def require_officer_write(principal: OfficerPrincipal) -> OfficerPrincipal:
+    if principal.is_super_admin:
+        raise HTTPException(status_code=405, detail="SUPER_ADMIN_READONLY cannot mutate")
+    return principal

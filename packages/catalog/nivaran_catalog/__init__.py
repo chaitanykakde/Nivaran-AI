@@ -1,0 +1,28 @@
+"""Closed catalog, policy locks, and deterministic PII scrubbing."""
+
+from .locks import (
+    FALLBACK_DEPARTMENT_ID,
+    LOCKED_CATEGORY_IDS,
+    RAG_PUBLIC_STATUSES,
+    is_policy_locked,
+)
+from .pii_scrubber import ScrubResult, scrub, scrub_text
+from .provider import CatalogProvider, CategoryPolicy, DepartmentRecord, TalukaRecord
+from .talukas import TALUKA_IDS, taluka_id_for_name, taluka_name_for_id
+
+__all__ = [
+    "FALLBACK_DEPARTMENT_ID",
+    "LOCKED_CATEGORY_IDS",
+    "RAG_PUBLIC_STATUSES",
+    "is_policy_locked",
+    "ScrubResult",
+    "scrub",
+    "scrub_text",
+    "CatalogProvider",
+    "CategoryPolicy",
+    "DepartmentRecord",
+    "TalukaRecord",
+    "TALUKA_IDS",
+    "taluka_id_for_name",
+    "taluka_name_for_id",
+]

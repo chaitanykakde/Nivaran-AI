@@ -24,6 +24,16 @@ done
 echo "==> Building + starting containers"
 $COMPOSE up -d --build
 
+echo "==> Waiting for API container"
+for _ in $(seq 1 40); do
+  if $COMPOSE exec -T api python -c "print('api-up')" >/dev/null 2>&1; then break; fi
+  sleep 3
+done
+
+echo "==> Applying DB migrations + idempotent seed"
+$COMPOSE exec -T api python packages/db/migrate.py
+$COMPOSE exec -T api python packages/seed-data/seed.py
+
 echo "==> Waiting for API health"
 ok=0
 for _ in $(seq 1 40); do

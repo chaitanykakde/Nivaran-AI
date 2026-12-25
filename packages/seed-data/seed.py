@@ -16,6 +16,15 @@ from urllib.parse import urlparse
 
 import loader
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+for _extra in (_REPO_ROOT / "packages" / "catalog", _REPO_ROOT / "packages" / "db"):
+    if str(_extra) not in sys.path:
+        sys.path.insert(0, str(_extra))
+
+from nivaran_catalog.pii_scrubber import scrub_text  # noqa: E402
+from nivaran_catalog.talukas import taluka_id_for_name  # noqa: E402
+from nivaran_db.passwords import hash_password  # noqa: E402
+
 try:
     import psycopg
 except ImportError as exc:  # pragma: no cover - environment guard
@@ -120,11 +129,13 @@ def seed_database(csv_dir: Path, dsn: str, apply_ddl: bool = False) -> dict[str,
             for taluka_name in talukas:
                 cur.execute(
                     """
-                    INSERT INTO talukas (taluka_name, updated_at)
-                    VALUES (%s, NOW())
-                    ON CONFLICT (taluka_name) DO UPDATE SET updated_at = NOW()
+                    INSERT INTO talukas (taluka_name, taluka_id, is_active, updated_at)
+                    VALUES (%s, %s, TRUE, NOW())
+                    ON CONFLICT (taluka_name) DO UPDATE SET
+                        taluka_id = COALESCE(talukas.taluka_id, EXCLUDED.taluka_id),
+                        updated_at = NOW()
                     """,
-                    (taluka_name,),
+                    (taluka_name, taluka_id_for_name(taluka_name)),
                 )
 
             for cat in categories.values():
@@ -203,11 +214,31 @@ def seed_database(csv_dir: Path, dsn: str, apply_ddl: bool = False) -> dict[str,
                     {**row.__dict__, "department_id": dept_id},
                 )
 
+            _upsert_historical_grievances(cur, history, departments)
+            _seed_officer_accounts(cur)
+
             counts = {
                 "departments": cur.execute("SELECT COUNT(*) FROM department_directory").fetchone()[0],
                 "categories": cur.execute("SELECT COUNT(*) FROM category_master").fetchone()[0],
                 "talukas": cur.execute("SELECT COUNT(*) FROM talukas").fetchone()[0],
                 "history": cur.execute("SELECT COUNT(*) FROM grievance_history").fetchone()[0],
+                "historical_grievances": cur.execute(
+                    "SELECT COUNT(*) FROM grievances WHERE is_historical = TRUE"
+                ).fetchone()[0],
+                "rag_resolved_closed": cur.execute(
+                    """
+                    SELECT COUNT(*) FROM grievances
+                    WHERE is_historical = TRUE AND status IN ('RESOLVED', 'CLOSED')
+                    """
+                ).fetchone()[0],
+                "rag_public": cur.execute(
+                    """
+                    SELECT COUNT(*) FROM grievances
+                    WHERE status IN ('RESOLVED', 'CLOSED')
+                      AND sensitive = FALSE AND identity_hiding = FALSE
+                    """
+                ).fetchone()[0],
+                "officers": cur.execute("SELECT COUNT(*) FROM officer_accounts").fetchone()[0],
             }
 
             orphans = cur.execute(
@@ -234,6 +265,102 @@ def seed_database(csv_dir: Path, dsn: str, apply_ddl: bool = False) -> dict[str,
     return counts
 
 
+_HISTORY_STATUS = {
+    "Resolved": "RESOLVED",
+    "Closed": "RESOLVED",
+    "In Progress": "IN_REVIEW",
+    "Submitted": "SUBMITTED",
+}
+
+
+def _upsert_historical_grievances(cur, history, departments) -> None:
+    """Copy the 800 fixture rows into unified grievances (is_historical=true)."""
+    for row in history:
+        dept_id = loader.resolve_department(row.department_id, departments)
+        status = _HISTORY_STATUS.get(row.status, "SUBMITTED")
+        complaint = scrub_text(row.complaint_text)
+        cur.execute(
+            """
+            INSERT INTO grievances (
+                grievance_id, category_id, responsible_department_id, broad_location_taluka,
+                broad_location_locality, priority, privacy_mode, sensitive, identity_hiding,
+                scrubbed_summary, complaint_text, resolution_text, status, submitted_at,
+                resolved_at, sla_due_at, is_historical, legacy_source_id, taluka_id, occurred_at
+            ) VALUES (
+                %(grievance_id)s, %(category_id)s, %(department_id)s, %(taluka)s,
+                %(locality)s, %(priority)s, %(privacy_mode)s, %(sensitive)s, %(identity_hiding)s,
+                %(summary)s, %(complaint)s, %(resolution_text)s, %(status)s, %(submitted_at)s,
+                %(resolved_at)s, %(sla_due_at)s, TRUE, %(legacy_source_id)s, %(taluka_id)s, %(submitted_at)s
+            )
+            ON CONFLICT (grievance_id) DO UPDATE SET
+                category_id = EXCLUDED.category_id,
+                responsible_department_id = EXCLUDED.responsible_department_id,
+                broad_location_taluka = EXCLUDED.broad_location_taluka,
+                complaint_text = EXCLUDED.complaint_text,
+                resolution_text = EXCLUDED.resolution_text,
+                status = EXCLUDED.status,
+                sensitive = EXCLUDED.sensitive,
+                identity_hiding = EXCLUDED.identity_hiding,
+                is_historical = TRUE,
+                legacy_source_id = EXCLUDED.legacy_source_id,
+                taluka_id = EXCLUDED.taluka_id,
+                updated_at = NOW()
+            """,
+            {
+                "grievance_id": row.grievance_id,
+                "category_id": row.category_id,
+                "department_id": dept_id,
+                "taluka": row.broad_location_taluka,
+                "locality": row.broad_location_locality,
+                "priority": row.priority,
+                "privacy_mode": "MASKED_RELAY" if (row.sensitive or row.identity_hiding) else "ANONYMOUS",
+                "sensitive": row.sensitive,
+                "identity_hiding": row.identity_hiding,
+                "summary": complaint[:500],
+                "complaint": complaint,
+                "resolution_text": scrub_text(row.resolution_text) if row.resolution_text else None,
+                "status": status,
+                "submitted_at": row.submission_date,
+                "resolved_at": row.resolution_date,
+                "sla_due_at": row.submission_date,
+                "legacy_source_id": row.grievance_id,
+                "taluka_id": taluka_id_for_name(row.broad_location_taluka),
+            },
+        )
+
+
+def _seed_officer_accounts(cur) -> None:
+    password = os.environ.get("OFFICER_SEED_PASSWORD", "nivaran_officer_dev_only")
+    password_hash = hash_password(password)
+    for i in range(1, 21):
+        dept = f"D{i:03d}"
+        cur.execute(
+            """
+            INSERT INTO officer_accounts (
+                username, password_hash, role, department_id, taluka_scope, can_view_sensitive
+            ) VALUES (%s, %s, 'OFFICER', %s, NULL, TRUE)
+            ON CONFLICT (username) DO UPDATE SET
+                department_id = EXCLUDED.department_id,
+                role = 'OFFICER',
+                is_active = TRUE
+            """,
+            (f"officer.{dept.lower()}", password_hash, dept),
+        )
+    cur.execute(
+        """
+        INSERT INTO officer_accounts (
+            username, password_hash, role, department_id, taluka_scope, can_view_sensitive
+        ) VALUES ('superadmin', %s, 'SUPER_ADMIN_READONLY', NULL, NULL, FALSE)
+        ON CONFLICT (username) DO UPDATE SET
+            role = 'SUPER_ADMIN_READONLY',
+            department_id = NULL,
+            taluka_scope = NULL,
+            is_active = TRUE
+        """,
+        (password_hash,),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Seed Nivaran AI synthetic fixtures into Postgres")
     parser.add_argument("--csv-dir", default=None, help="CSV directory (default: fixtures/)")
@@ -254,7 +381,11 @@ def main(argv: list[str] | None = None) -> int:
         f"{counts['departments']} departments, "
         f"{counts['categories']} categories, "
         f"{counts['talukas']} talukas, "
-        f"{counts['history']} history rows"
+        f"{counts['history']} history rows, "
+        f"{counts['historical_grievances']} unified historical grievances, "
+        f"{counts['rag_resolved_closed']} resolved/closed, "
+        f"{counts['rag_public']} public RAG rows, "
+        f"{counts['officers']} officer accounts"
     )
     return 0
 

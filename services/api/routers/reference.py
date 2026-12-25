@@ -1,74 +1,52 @@
-"""Public reference data for client dropdowns (talukas, categories).
-
-Read-only, no auth, no PII — safe to cache on the client. Powers the interactive
-UI (e.g. the taluka dropdown shown when ``broad_location_taluka`` is missing) and
-the category list. Values are the canonical closed sets from the Part 1 schema
-(Nanded district talukas; category master C001–C030), hardcoded so the endpoint
-has no file/DB dependency inside the container.
-"""
+"""Public reference data from CatalogProvider (closed C/D/taluka sets)."""
 
 from __future__ import annotations
 
+import catalog_path  # noqa: F401
 from fastapi import APIRouter
 
-from domain.classify import KNOWN_TALUKAS
+from nivaran_catalog import CatalogProvider
 
 router = APIRouter(prefix="/api/reference", tags=["reference"])
-
-#: Nanded district talukas — single source of truth is the classifier's closed set,
-#: so the UI dropdown and the server-side taluka resolver can never drift apart.
-TALUKAS: list[str] = list(KNOWN_TALUKAS)
-
-#: Category master (id, human label, sensitivity flag). Sensitive categories force
-#: MASKED_RELAY privacy server-side regardless of what the client sends.
-_SENSITIVE = {"C010", "C017", "C018", "C026", "C030"}
-_CATEGORY_LABELS: list[tuple[str, str]] = [
-    ("C001", "Roads and Infrastructure — Potholes / damaged roads"),
-    ("C002", "Roads and Infrastructure — Footpath / sidewalk damage"),
-    ("C003", "Water Supply — Pipeline leakage"),
-    ("C004", "Water Supply — Irregular water supply"),
-    ("C005", "Water Supply — Water quality concern"),
-    ("C006", "Sanitation and Waste — Missed waste collection"),
-    ("C007", "Sanitation and Waste — Open dumping / litter"),
-    ("C008", "Drainage and Flooding — Blocked drainage"),
-    ("C009", "Street Lighting and Electricity — Streetlight not working"),
-    ("C010", "Street Lighting and Electricity — Exposed wire / electrical hazard"),
-    ("C011", "Public Health Services — Public health centre facility issue"),
-    ("C012", "Public Health Services — Unsafe public sanitation condition"),
-    ("C013", "Revenue and Land Records — Delayed certificate / record service"),
-    ("C014", "Revenue and Land Records — Land record correction request"),
-    ("C015", "Rural Civic Services — Gram panchayat service issue"),
-    ("C016", "Municipal Civic Services — Public park / public space maintenance"),
-    ("C017", "Women and Child Welfare — Women safety / harassment concern"),
-    ("C018", "Women and Child Welfare — Child safety / protection concern"),
-    ("C019", "Social Welfare — Welfare scheme application delay"),
-    ("C020", "Education — Government school infrastructure issue"),
-    ("C021", "Transport — Bus stop / public transport facility issue"),
-    ("C022", "Agriculture — Agricultural extension service request"),
-    ("C023", "Agriculture — Irrigation support / canal maintenance"),
-    ("C024", "Animal Husbandry — Veterinary service access issue"),
-    ("C025", "Food and Civil Supplies — Ration shop service grievance"),
-    ("C026", "Public Safety — Threat / immediate public safety concern"),
-    ("C027", "Disaster Management — Localised flooding / storm damage"),
-    ("C028", "District Coordination — Complaint routed to wrong department"),
-    ("C029", "District Coordination — Repeated unresolved civic issue"),
-    ("C030", "Public Health Services — Confidential medical-service access concern"),
-]
+_catalog = CatalogProvider()
 
 
 @router.get("/talukas")
 def talukas() -> dict:
-    return {"talukas": TALUKAS}
+    return {
+        "talukas": _catalog.list_taluka_names(),
+        "taluka_ids": [
+            {"taluka_id": rec.taluka_id, "taluka_name": rec.taluka_name}
+            for rec in (_catalog.taluka_by_name(name) for name in _catalog.list_taluka_names())
+            if rec is not None
+        ],
+    }
 
 
 @router.get("/categories")
 def categories() -> dict:
     return {
         "categories": [
-            {"category_id": cid, "label": label, "sensitive": cid in _SENSITIVE}
-            for cid, label in _CATEGORY_LABELS
+            {
+                "category_id": cat.category_id,
+                "label": cat.category_name,
+                "sensitive": cat.sensitive,
+                "identity_hiding": cat.identity_hiding,
+                "department_id": cat.department_id,
+            }
+            for cat in _catalog.list_categories()
         ]
     }
 
 
-__all__ = ["router", "TALUKAS"]
+@router.get("/departments")
+def departments() -> dict:
+    return {
+        "departments": [
+            {"department_id": d.department_id, "department_name": d.department_name}
+            for d in _catalog.list_departments()
+        ]
+    }
+
+
+__all__ = ["router"]

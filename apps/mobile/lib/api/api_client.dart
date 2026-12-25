@@ -100,7 +100,7 @@ class ApiClient {
     return GrievanceStatus.fromJson(json);
   }
 
-  /// `POST /api/grievances/{grievance_id}/feedback?is_authenticated=false`
+  /// `POST /api/grievances/{grievance_id}/feedback`
   Future<void> sendFeedback({
     required String grievanceId,
     required String decision, // "CONFIRM" | "DISPUTE"
@@ -115,7 +115,6 @@ class ApiClient {
     await _postJson(
       '/api/grievances/$grievanceId/feedback',
       body,
-      query: {'is_authenticated': 'false'},
     );
   }
 

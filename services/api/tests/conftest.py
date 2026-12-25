@@ -11,3 +11,7 @@ os.environ["RATE_LIMIT_PER_MIN"] = "1000000"
 API_DIR = pathlib.Path(__file__).resolve().parents[1]  # services/api
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
+REPO = API_DIR.parents[1]
+for extra in (REPO / "packages" / "catalog", REPO / "packages" / "db"):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))

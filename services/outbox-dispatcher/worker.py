@@ -1,0 +1,104 @@
+"""Transactional outbox dispatcher with sandbox and ANON relay guards."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[2]
+for extra in (_ROOT / "packages" / "db", _ROOT / "services" / "workers"):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
+
+from nivaran_db.conn import connect  # noqa: E402
+from outbox import Notification, SafeOutbox  # noqa: E402
+
+logger = logging.getLogger("nivaran.outbox")
+
+
+def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
+    outbox = outbox or SafeOutbox()
+    sent = 0
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT event_id, event_type, aggregate_id, payload, idempotency_key
+            FROM outbox_events
+            WHERE status = 'PENDING'
+              AND event_type IN ('NOTIFY_CITIZEN', 'NOTIFY_DEPARTMENT')
+              AND next_attempt_at <= NOW()
+            ORDER BY next_attempt_at
+            FOR UPDATE SKIP LOCKED
+            LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+        for event_id, event_type, aggregate_id, payload, idem in rows:
+            data = payload if isinstance(payload, dict) else json.loads(payload)
+            gid = data.get("grievance_id") or aggregate_id
+            g = conn.execute(
+                """
+                SELECT responsible_department_id, identity_hiding, anon_relay_token
+                FROM grievances WHERE grievance_id = %s
+                """,
+                (gid,),
+            ).fetchone()
+            if g is None:
+                conn.execute(
+                    "UPDATE outbox_events SET status='FAILED', retry_count=retry_count+1 WHERE event_id=%s",
+                    (event_id,),
+                )
+                continue
+            dept_id = g[0] if not isinstance(g, dict) else g["responsible_department_id"]
+            identity_hiding = g[1] if not isinstance(g, dict) else g["identity_hiding"]
+            relay = g[2] if not isinstance(g, dict) else g["anon_relay_token"]
+            real = conn.execute(
+                "SELECT is_real_contact FROM department_directory WHERE department_id = %s",
+                (dept_id,),
+            ).fetchone()
+            is_real = bool(real[0] if real and not isinstance(real, dict) else (real or {}).get("is_real_contact"))
+            body = "masked relay" if identity_hiding else "scrubbed update"
+            if identity_hiding and not (relay or "").startswith("ANON-"):
+                is_real = False  # fail closed: never send identity-hiding without ANON token
+            result = outbox.dispatch(
+                Notification(
+                    grievance_id=str(gid),
+                    department_id=str(dept_id),
+                    channel="webhook",
+                    subject=f"{event_type} {gid}",
+                    body=body,
+                ),
+                is_real_contact=is_real,
+            )
+            conn.execute(
+                "UPDATE outbox_events SET status='SENT', sent_at=NOW() WHERE event_id=%s AND idempotency_key=%s",
+                (event_id, idem),
+            )
+            conn.execute(
+                """
+                INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
+                VALUES ('SYSTEM_WORKER', 'SYSTEM_WORKER', 'outbox-dispatcher', 'outbox.dispatched', %s, %s, %s::jsonb)
+                """,
+                (gid, "SANDBOXED" if result.sandboxed else "DELIVERED", json.dumps(result.as_meta())),
+            )
+            sent += 1
+    return sent
+
+
+def main() -> int:
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    once = os.environ.get("OUTBOX_ONCE", "0") == "1"
+    while True:
+        n = dispatch_batch()
+        logger.info("dispatched %s", n)
+        if once:
+            return 0
+        time.sleep(float(os.environ.get("OUTBOX_POLL_SECONDS", "2")))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

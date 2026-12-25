@@ -94,6 +94,4 @@ def test_db_pipeline_persists_embedding_and_audit_rows():
 
         # cleanup
         conn.execute("DELETE FROM grievances WHERE grievance_id = %s", (event.payload.grievance_id,))
-        conn.execute(
-            "DELETE FROM audit_logs WHERE grievance_id = %s", (event.payload.grievance_id,)
-        )
+        # audit_logs is append-only; leave the immutable rows in place.

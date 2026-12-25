@@ -116,11 +116,11 @@ class PostgresRepository(Repository):
                 """INSERT INTO grievances
                    (grievance_id, draft_id, category_id, responsible_department_id, broad_location_taluka,
                     broad_location_locality, priority, privacy_mode, anon_relay_token, sensitive,
-                    identity_hiding, scrubbed_summary, status, langfuse_trace_url, submitted_at, updated_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url, submitted_at, updated_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (g.grievance_id, g.draft_id, g.category_id, g.responsible_department_id, g.broad_location_taluka,
                  g.broad_location_locality, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
-                 g.identity_hiding, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
+                 g.identity_hiding, g.scrubbed_summary, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
                  g.submitted_at, g.updated_at),
             )
         return g

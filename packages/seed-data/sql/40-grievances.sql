@@ -16,7 +16,10 @@ CREATE TABLE IF NOT EXISTS grievances (
     identity_hiding          BOOLEAN     NOT NULL DEFAULT FALSE,
     scrubbed_summary         TEXT,
     status                   VARCHAR(24) NOT NULL DEFAULT 'SUBMITTED'
-                                 CHECK (status IN ('SUBMITTED','IN_REVIEW','RESOLVED','DISPUTED','CLOSED')),
+                                 CHECK (status IN (
+                                     'SUBMITTED','OPEN','IN_REVIEW','WAITING_ON_DEPT',
+                                     'PARTIALLY_RESOLVED','RESOLVED','DISPUTED','REOPENED','CLOSED'
+                                 )),
     ext_metadata             JSONB       NOT NULL DEFAULT '{}',
     submitted_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -288,13 +288,15 @@ class DraftService:
             return self._confirm_cache[draft.draft_id]
         if draft.status != DraftStatus.AWAITING_CONFIRM:
             raise DraftServiceError("Draft is not ready to confirm", 409)
+        if not draft.category_id:
+            raise DraftServiceError("Cannot confirm a draft without a catalog category", 409)
 
         now = self._now()
         grievance_id = self._repo.next_grievance_id(now.year)
         grievance = GrievanceRecord(
             grievance_id=grievance_id,
             draft_id=draft.draft_id,
-            category_id=draft.category_id or "C030",
+            category_id=draft.category_id,
             responsible_department_id=draft.responsible_department_id or "D020",
             category_label=draft.category_label,
             broad_location_taluka=draft.broad_location_taluka,
@@ -375,15 +377,20 @@ class DraftService:
         if g is None:
             raise DraftServiceError("Grievance not found", 404)
 
-        # Guard: guests must present a valid receipt token; logged-in users bypass.
-        if not is_authenticated:
-            if not req.receipt_token or not self._repo.verify_receipt(grievance_id, req.receipt_token):
-                raise DraftServiceError("Valid receipt_token required for guest feedback", 403)
+        # Fail closed: Confirm/Dispute always requires the hashed receipt token.
+        # The former is_authenticated query-string bypass is removed.
+        del is_authenticated
+        if not req.receipt_token or not self._repo.verify_receipt(grievance_id, req.receipt_token):
+            raise DraftServiceError("Valid receipt_token required for feedback", 403)
 
         if req.decision == FeedbackDecision.DISPUTE:
             g.status = GrievanceStatus.DISPUTED
         else:
-            g.status = GrievanceStatus.IN_REVIEW
+            # Citizen CONFIRM accepts the resolution; it does not reopen review.
+            if g.status in (GrievanceStatus.RESOLVED, GrievanceStatus.CLOSED):
+                g.status = GrievanceStatus.CLOSED
+            else:
+                g.status = g.status
         self._repo.save_grievance(g)
         self._audit(f"grievance.feedback.{req.decision.value.lower()}", grievance_id=grievance_id)
         return FeedbackResponse(grievance_id=grievance_id, status=g.status, accepted=True)
@@ -393,6 +400,8 @@ class DraftService:
         g = self._repo.get_grievance(grievance_id)
         if g is None:
             raise DraftServiceError("Grievance not found", 404)
+        if g.status != GrievanceStatus.DISPUTED:
+            raise DraftServiceError("Only DISPUTED grievances can be reopened", 409)
         g.status = GrievanceStatus.IN_REVIEW
         self._repo.save_grievance(g)
         self._audit("grievance.reopened", grievance_id=grievance_id)

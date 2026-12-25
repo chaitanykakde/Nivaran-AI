@@ -44,11 +44,13 @@ def test_extensions_enabled():
     joined = _all_sql()
     assert "create extension if not exists pgcrypto" in joined
     assert "create extension if not exists vector" in joined
+    assert "create extension if not exists pg_trgm" in joined
 
 
 @pytest.mark.parametrize("table", [
     "department_directory", "category_master", "talukas", "grievance_history",
     "intake_drafts", "grievances", "receipt_tokens", "identity_vault", "audit_logs",
+    "incidents", "incident_links", "outbox_events", "processed_messages", "officer_accounts",
 ])
 def test_core_tables_exist(table):
     assert re.search(rf"create table if not exists {table}\b", _all_sql())
@@ -68,8 +70,9 @@ def test_draft_status_check_has_enum_values():
 
 def test_grievance_status_check_has_enum_values():
     ddl = _sql("40-grievances.sql").lower()
-    for val in ("submitted", "in_review", "resolved", "disputed", "closed"):
-        assert f"'{val}'" in ddl
+    joined = _all_sql()
+    for val in ("submitted", "in_review", "resolved", "disputed", "closed", "reopened"):
+        assert f"'{val}'" in joined
 
 
 def test_privacy_mode_check_has_enum_values():

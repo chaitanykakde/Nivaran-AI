@@ -14,18 +14,18 @@ from domain.publisher import build_default_publisher
 from domain.repository import InMemoryRepository, Repository
 from guards.idempotency import IdempotencyGuard
 
-if os.environ.get("NIVARAN_DB_PERSIST") == "1" and os.environ.get("DATABASE_URL"):
-    try:
-        from domain.pg_repository import PostgresRepository
+_ALLOW_INMEMORY = os.environ.get("NIVARAN_ALLOW_INMEMORY", "1") == "1"
+if os.environ.get("NIVARAN_DB_PERSIST") == "1":
+    if not os.environ.get("DATABASE_URL"):
+        raise RuntimeError("NIVARAN_DB_PERSIST=1 requires DATABASE_URL (fail closed)")
+    from domain.pg_repository import PostgresRepository
 
-        _repo: Repository = PostgresRepository(os.environ["DATABASE_URL"])
-    except Exception as exc:  # pragma: no cover - fall back to in-memory
-        import sys
-
-        print(f"[deps] Postgres repo disabled ({exc}); using in-memory", file=sys.stderr)
-        _repo = InMemoryRepository()
-else:
+    _repo: Repository = PostgresRepository(os.environ["DATABASE_URL"])
+elif _ALLOW_INMEMORY:
+    # QUARANTINE: in-memory repo is for offline tests/demo only.
     _repo = InMemoryRepository()
+else:
+    raise RuntimeError("in-memory repository disabled; set NIVARAN_DB_PERSIST=1")
 _publisher = build_default_publisher()
 
 # Opt-in: route classification through the LangGraph intake agent (real LLM +

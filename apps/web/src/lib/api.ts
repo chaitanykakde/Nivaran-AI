@@ -172,7 +172,7 @@ export const api = {
     return request(
       `/api/grievances/${encodeURIComponent(
         params.grievance_id,
-      )}/feedback?is_authenticated=false`,
+      )}/feedback`,
       {
         method: 'POST',
         body: JSON.stringify({

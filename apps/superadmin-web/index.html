@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Nivaran Super Admin (read-only)</title>
+    <style>
+      body { font-family: sans-serif; margin: 24px; background: #f4f7fb; }
+      .card { background: white; padding: 16px; margin: 12px 0; border-radius: 12px; }
+      table { width: 100%; border-collapse: collapse; }
+      td, th { text-align: left; padding: 6px; border-bottom: 1px solid #eee; }
+    </style>
+  </head>
+  <body>
+    <h1>Super Admin analytics</h1>
+    <p>Read-only district view. Writes return HTTP 405.</p>
+    <div class="card">
+      <input id="password" type="password" placeholder="password" />
+      <button id="signin">Sign in as superadmin</button>
+    </div>
+    <div id="out"></div>
+    <script>
+      const api = window.NIVARAN_API || "http://localhost:8000";
+      document.getElementById("signin").onclick = async () => {
+        const password = document.getElementById("password").value;
+        const login = await fetch(api + "/api/officer/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: "superadmin", password }),
+        }).then(r => r.json());
+        const res = await fetch(api + "/api/officer/analytics", {
+          headers: { Authorization: "Bearer " + login.token },
+        });
+        const data = await res.json();
+        const dept = (data.by_department || []).map(r => `<tr><td>${r.department_id}</td><td>${r.n}</td><td>${r.sla_breaches}</td><td>${r.disputes}</td></tr>`).join("");
+        const taluka = (data.by_taluka || []).map(r => `<tr><td>${r.taluka_id}</td><td>${r.n}</td></tr>`).join("");
+        document.getElementById("out").innerHTML = `
+          <div class="card"><h2>Departments</h2><table><tr><th>Dept</th><th>Tickets</th><th>SLA breaches</th><th>Disputes</th></tr>${dept}</table></div>
+          <div class="card"><h2>Talukas</h2><table><tr><th>Taluka</th><th>Tickets</th></tr>${taluka}</table></div>
+          <div class="card">POST_CLOSURE_SPIKE links: ${data.post_closure_spikes ?? 0}</div>`;
+      };
+    </script>
+  </body>
+</html>

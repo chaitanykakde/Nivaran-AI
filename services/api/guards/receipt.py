@@ -14,10 +14,9 @@ from domain.repository import Repository
 def require_receipt_or_login(
     repo: Repository, grievance_id: str, token: str | None, *, is_authenticated: bool
 ) -> None:
-    if is_authenticated:
-        return  # logged-in bypass hook
+    del is_authenticated  # query-string login bypass is disabled
     if not token or not repo.verify_receipt(grievance_id, token):
-        raise HTTPException(status_code=403, detail="valid receipt_token required for guest feedback")
+        raise HTTPException(status_code=403, detail="valid receipt_token required for feedback")
 
 
 __all__ = ["require_receipt_or_login"]

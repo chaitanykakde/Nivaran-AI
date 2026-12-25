@@ -33,7 +33,7 @@ jobs:
         run: |
           python -m venv .venv
           . .venv/bin/activate
-          pip install -e packages/contracts fastapi uvicorn httpx pytest "psycopg[binary]" langgraph boto3
+          pip install -e packages/contracts -e packages/catalog -e packages/db fastapi uvicorn httpx pytest "psycopg[binary]" langgraph boto3
       - name: Offline tests (must pass before deploy)
         run: |
           . .venv/bin/activate
@@ -67,14 +67,21 @@ jobs:
             ]' \
             --query "Command.CommandId" --output text)
           echo "SSM command: $CMD_ID"
-          aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" || true
+          STATUS=Pending
+          for i in $(seq 1 90); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
+              --query "Status" --output text 2>/dev/null || echo Pending)
+            echo "poll=$i status=$STATUS"
+            case "$STATUS" in
+              Success|Failed|Cancelled|TimedOut) break ;;
+            esac
+            sleep 10
+          done
           echo "----- SSM stdout -----"
           aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
             --query "StandardOutputContent" --output text | tail -40
           echo "----- SSM stderr -----"
           aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
             --query "StandardErrorContent" --output text | tail -20
-          STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" \
-            --query "Status" --output text)
           echo "SSM status: $STATUS"
           test "$STATUS" = "Success"

@@ -78,10 +78,11 @@ def test_guest_feedback_without_receipt_is_rejected():
     assert ei.value.status_code == 403
 
 
-def test_logged_in_bypasses_receipt():
+def test_logged_in_query_flag_does_not_bypass_receipt():
     svc = _new_service()
-    # No token, but authenticated -> no raise.
-    require_receipt_or_login(svc._repo, "GRV-2026-000001", None, is_authenticated=True)  # type: ignore
+    with pytest.raises(HTTPException) as ei:
+        require_receipt_or_login(svc._repo, "GRV-2026-000001", None, is_authenticated=True)  # type: ignore
+    assert ei.value.status_code == 403
 
 
 def test_service_guest_dispute_rejected_without_valid_receipt():

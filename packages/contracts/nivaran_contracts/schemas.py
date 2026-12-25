@@ -126,7 +126,7 @@ class FeedbackRequest(BaseModel):
 
     decision: FeedbackDecision
     receipt_token: str | None = Field(
-        default=None, description="Required for guests; logged-in users may bypass."
+        default=None, description="Required for Confirm/Dispute. Query-string login bypass is removed."
     )
     note: str | None = None
 

@@ -15,6 +15,9 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
+    environment:
+      NIVARAN_DB_PERSIST: "1"
+      NIVARAN_ALLOW_INMEMORY: "0"
     ports:
       - "8000:8000"
     healthcheck:
@@ -30,7 +33,42 @@ services:
     restart: unless-stopped
     env_file:
       - /opt/nivaran/.env
-    command: ["python", "services/workers/worker.py"]
+    environment:
+      WORKER_SQS_ENABLED: "1"
+    command: ["python", "services/enrichment-worker/worker.py"]
+    depends_on:
+      api:
+        condition: service_started
+
+  routing:
+    image: nivaran-backend:latest
+    container_name: nivaran-routing
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+    command: ["python", "services/routing-worker/worker.py"]
+    depends_on:
+      api:
+        condition: service_started
+
+  outbox:
+    image: nivaran-backend:latest
+    container_name: nivaran-outbox
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+    command: ["python", "services/outbox-dispatcher/worker.py"]
+    depends_on:
+      api:
+        condition: service_started
+
+  sla:
+    image: nivaran-backend:latest
+    container_name: nivaran-sla
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+    command: ["python", "services/sla-watchdog/worker.py"]
     depends_on:
       api:
         condition: service_started
