@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from deps import get_repo
 from main import app
+from nivaran_contracts import GrievanceStatus
 
 client = TestClient(app)
 
@@ -28,11 +30,18 @@ def test_officer_token_enforced_and_reopen_flow(monkeypatch):
         "channel": "WEB", "message_id": "rbac-1", "text": "garbage dumping problem"}).json()
     did, tok = s["draft_id"], s["stream_token"]
     client.post(f"/api/intake/session/{did}/reply?stream_token={tok}",
-                json={"message_id": "rbac-1r", "text": "near Nanded"})
+                json={"message_id": "rbac-1r", "text": "near the bus stand, Nanded taluka, Nanded district"})
     commit = client.post(f"/api/intake/session/{did}/confirm?stream_token={tok}").json()
     grv = commit["grievance_id"]
-    client.post(f"/api/grievances/{grv}/feedback",
-                json={"decision": "DISPUTE", "receipt_token": commit["receipt_token"]})
+    blocked = client.post(f"/api/grievances/{grv}/feedback",
+                          json={"decision": "DISPUTE", "receipt_token": commit["receipt_token"]})
+    assert blocked.status_code == 409
+    grievance = get_repo().get_grievance(grv)
+    grievance.status = GrievanceStatus.RESOLVED
+    get_repo().save_grievance(grievance)
+    disputed = client.post(f"/api/grievances/{grv}/feedback",
+                           json={"decision": "DISPUTE", "receipt_token": commit["receipt_token"]})
+    assert disputed.status_code == 200
 
     hdr = {"Authorization": "Bearer secret-officer"}
     assert client.get(f"/api/admin/grievances/{grv}", headers=hdr).json()["status"] == "DISPUTED"

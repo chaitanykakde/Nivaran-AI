@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
 
 CONFIDENCE_FLOOR = float(os.environ.get("AI_LANE_CONFIDENCE_FLOOR", "0.70"))
 DRAFT_TIMEOUT = float(os.environ.get("AI_LANE_TIMEOUT_SECONDS", "8"))
+_PROOF_TEXT = re.compile(
+    r"\b(photo|photograph|proof|document|site inspection|site visit|inspect(?:ion)?|field verification)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -19,23 +24,35 @@ class DraftResult:
     confidence: float
 
 
+def proof_required_deterministic(
+    *,
+    complaint_text: str,
+    category_proof_required: bool = False,
+    attachment_invalid: bool = False,
+) -> bool:
+    """PROOF_REQUIRED fires only on catalog policy, explicit text, or attachment checks."""
+    if category_proof_required or attachment_invalid:
+        return True
+    return bool(_PROOF_TEXT.search(complaint_text or ""))
+
+
 def _stub(*, complaint_text: str, precedent_count: int, auto_resolution_allowed: bool) -> DraftResult:
     text = (complaint_text or "").strip()
     if not auto_resolution_allowed:
         return DraftResult("HUMAN_QUEUE", "AUTO_RESOLUTION_DISALLOWED", "", 0.0)
+    if proof_required_deterministic(complaint_text=text):
+        return DraftResult(
+            "HUMAN_QUEUE",
+            "PROOF_REQUIRED",
+            "Field proof required before closure.",
+            0.4,
+        )
     if len(text) < 24 or precedent_count == 0:
         return DraftResult(
             "HUMAN_QUEUE",
             "LOW_CONFIDENCE",
             "Insufficient evidence for auto-draft; escalate with notes.",
             0.2,
-        )
-    if any(token in text.lower() for token in ("photo", "proof", "inspect", "site visit")):
-        return DraftResult(
-            "HUMAN_QUEUE",
-            "PROOF_REQUIRED",
-            "Field proof required before closure.",
-            0.4,
         )
     return DraftResult(
         "AI_LANE",
@@ -45,12 +62,13 @@ def _stub(*, complaint_text: str, precedent_count: int, auto_resolution_allowed:
     )
 
 
-def _gemini_draft(*, complaint_text: str, precedent_count: int) -> DraftResult:
-    from nivaran_catalog.gemini_failover import gemini_api_keys, post_gemini
+def _llm_draft(*, complaint_text: str, precedent_count: int) -> DraftResult:
+    from nivaran_catalog.deepseek_client import deepseek_api_keys
+    from nivaran_catalog.gemini_failover import gemini_api_keys
+    from nivaran_catalog.llm_complete import complete_json_text
 
-    if not gemini_api_keys():
+    if not deepseek_api_keys() and not gemini_api_keys():
         return DraftResult("HUMAN_QUEUE", "LLM_UNAVAILABLE", "Drafter key missing.", 0.0)
-    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     prompt = (
         "You draft a municipal grievance acknowledgement. Never close or resolve the ticket. "
         "Return JSON only with keys: draft_note (short PII-free sentence), "
@@ -58,29 +76,35 @@ def _gemini_draft(*, complaint_text: str, precedent_count: int) -> DraftResult:
         f"precedent_count={precedent_count}\n"
         f"complaint:\n{(complaint_text or '')[:1500]}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     try:
-        resp = post_gemini(
-            url,
-            json_body={"contents": [{"parts": [{"text": prompt}]}]},
-            timeout=DRAFT_TIMEOUT,
-        )
-        raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        raw, _model = complete_json_text(prompt, timeout=DRAFT_TIMEOUT)
         start, end = raw.find("{"), raw.rfind("}")
         data = json.loads(raw[start : end + 1])
     except Exception:
         return DraftResult("HUMAN_QUEUE", "LLM_TIMEOUT", "Drafter timed out or failed.", 0.0)
     confidence = float(data.get("confidence") or 0.0)
     note = str(data.get("draft_note") or "").strip()[:500]
-    if data.get("proof_required"):
-        return DraftResult("HUMAN_QUEUE", "PROOF_REQUIRED", note or "Field proof required.", confidence)
+    # LLM proof_required is advisory only. Deterministic gate already ran in draft_once.
     if data.get("ambiguous") or confidence < CONFIDENCE_FLOOR or not note:
         return DraftResult("HUMAN_QUEUE", "LOW_CONFIDENCE", note or "Low confidence draft.", confidence)
     return DraftResult("AI_LANE", "ELIGIBLE_AUTO", note, confidence)
 
 
-def draft_once(*, complaint_text: str, precedent_count: int, auto_resolution_allowed: bool) -> DraftResult:
+def draft_once(
+    *,
+    complaint_text: str,
+    precedent_count: int,
+    auto_resolution_allowed: bool,
+    category_proof_required: bool = False,
+    attachment_invalid: bool = False,
+) -> DraftResult:
     """Deterministic gate first, then one bounded model pass. Never resolves."""
+    if proof_required_deterministic(
+        complaint_text=complaint_text,
+        category_proof_required=category_proof_required,
+        attachment_invalid=attachment_invalid,
+    ):
+        return DraftResult("HUMAN_QUEUE", "PROOF_REQUIRED", "Field proof required before closure.", 0.4)
     gated = _stub(
         complaint_text=complaint_text,
         precedent_count=precedent_count,
@@ -88,6 +112,7 @@ def draft_once(*, complaint_text: str, precedent_count: int, auto_resolution_all
     )
     if gated.lane != "AI_LANE":
         return gated
-    if os.environ.get("LLM_PROVIDER", "mock").strip().lower() != "gemini":
+    provider = os.environ.get("LLM_PROVIDER", "mock").strip().lower()
+    if provider not in {"deepseek", "gemini", "openai_compat"}:
         return gated
-    return _gemini_draft(complaint_text=complaint_text, precedent_count=precedent_count)
+    return _llm_draft(complaint_text=complaint_text, precedent_count=precedent_count)

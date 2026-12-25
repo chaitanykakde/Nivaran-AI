@@ -1,73 +1,133 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createSpeech, isSpeechSupported, type SpeechController } from './speech'
+import { api, ApiError } from './api'
+import {
+  createLiveSpeech,
+  createRecorder,
+  isSpeechSupported,
+  type LiveSpeechController,
+  type RecorderController,
+} from './speech'
 import type { LanguageCode } from './types'
 
 export interface UseSpeechHandlers {
-  /** Fires continuously with the cumulative recognized text (final + interim). */
-  onInterim?: (text: string) => void
-  /** Fires once when recognition ends, with the final recognized text. */
-  onFinal?: (text: string) => void
+  /** Live words while the citizen is still speaking. */
+  onInterim?: (text: string, language: LanguageCode) => void
+  /** Fires when speech ends (pause or tap-to-stop). */
+  onFinal?: (text: string, language: LanguageCode) => void
 }
 
 /**
- * React hook around the Web Speech API. While listening it streams the
- * cumulative transcript via `onInterim` (so callers can show it live in an
- * editable input) and delivers the settled text via `onFinal` when the user
- * stops. Only transcript text is surfaced — no audio is captured or stored.
+ * Live Deepgram transcription. Interim text streams into the input as the
+ * citizen speaks; a pause finishes the turn. Falls back to clip STT if the
+ * live socket is unavailable. Language is detected automatically.
  */
 export function useSpeech(handlers: UseSpeechHandlers | ((final: string) => void)) {
   const supported = isSpeechSupported()
   const [listening, setListening] = useState(false)
-  const [interim, setInterim] = useState('')
+  const [processing, setProcessing] = useState(false)
+  const [level, setLevel] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  const ctrlRef = useRef<SpeechController | null>(null)
+  const liveRef = useRef<LiveSpeechController | null>(null)
+  const recRef = useRef<RecorderController | null>(null)
+  const modeRef = useRef<'live' | 'clip' | null>(null)
+  const stoppingRef = useRef(false)
 
-  // Normalize the function-or-object form and keep latest handlers in a ref so
-  // the recognition controller never needs to be re-created.
   const handlersRef = useRef<UseSpeechHandlers>({})
   handlersRef.current =
-    typeof handlers === 'function' ? { onFinal: handlers } : handlers
+    typeof handlers === 'function' ? { onFinal: (txt) => handlers(txt) } : handlers
 
   useEffect(() => {
     if (!supported) return
-    ctrlRef.current = createSpeech({
+    recRef.current = createRecorder({
       onStart: () => {
         setError(null)
-        setInterim('')
         setListening(true)
-      },
-      onInterim: (txt) => {
-        setInterim(txt)
-        handlersRef.current.onInterim?.(txt)
-      },
-      onEnd: () => {
-        setListening(false)
-        setInterim('')
       },
       onError: (code) => {
         setListening(false)
-        if (code === 'no-speech') setError(null)
-        else if (code === 'not-allowed' || code === 'service-not-allowed')
-          setError('denied')
+        setProcessing(false)
+        if (code === 'not-allowed' || code === 'service-not-allowed') setError('denied')
         else setError(code)
       },
-      onFinal: (txt) => handlersRef.current.onFinal?.(txt),
     })
-    return () => ctrlRef.current?.abort()
+    return () => {
+      liveRef.current?.abort()
+      recRef.current?.abort()
+    }
   }, [supported])
 
-  const start = useCallback((lang: LanguageCode) => {
-    setError(null)
-    ctrlRef.current?.start(lang)
+  const finishClip = useCallback(async () => {
+    if (stoppingRef.current) return
+    stoppingRef.current = true
+    setListening(false)
+    setProcessing(true)
+    try {
+      const blob = await recRef.current?.stop()
+      if (!blob) {
+        setError('empty')
+        return
+      }
+      const result = await api.transcribe(blob)
+      handlersRef.current.onFinal?.(result.transcript, result.language)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 422) setError('empty')
+      else setError('stt-failed')
+    } finally {
+      setProcessing(false)
+      stoppingRef.current = false
+      modeRef.current = null
+    }
   }, [])
-  const stop = useCallback(() => ctrlRef.current?.stop(), [])
-  const toggle = useCallback(
-    (lang: LanguageCode) => {
-      if (listening) stop()
-      else start(lang)
-    },
-    [listening, start, stop],
-  )
 
-  return { supported, listening, interim, error, start, stop, toggle }
+  const start = useCallback(async () => {
+    setError(null)
+    liveRef.current = createLiveSpeech({
+      onStart: () => {
+        setListening(true)
+        setProcessing(false)
+      },
+      onInterim: (text, language) => handlersRef.current.onInterim?.(text, language),
+      onLevel: (n) => setLevel(n),
+      onFinal: (text, language) => {
+        setListening(false)
+        setProcessing(false)
+        setLevel(0)
+        modeRef.current = null
+        handlersRef.current.onFinal?.(text, language)
+      },
+      onError: (code) => {
+        setListening(false)
+        setProcessing(false)
+        setLevel(0)
+        modeRef.current = null
+        if (code === 'not-allowed' || code === 'service-not-allowed') setError('denied')
+        else if (code === 'empty') setError('empty')
+        else setError(code === 'stt-failed' ? 'stt-failed' : code)
+      },
+    })
+    const liveOk = await liveRef.current.start()
+    if (liveOk) {
+      modeRef.current = 'live'
+      return
+    }
+    modeRef.current = 'clip'
+    await recRef.current?.start()
+  }, [])
+
+  const stop = useCallback(() => {
+    if (modeRef.current === 'live') {
+      setProcessing(true)
+      liveRef.current?.stop()
+      return
+    }
+    void finishClip()
+  }, [finishClip])
+
+  const toggle = useCallback(() => {
+    if (processing) return
+    if (listening) stop()
+    else void start()
+  }, [listening, processing, start, stop])
+
+  return { supported, listening, processing, level, error, start, stop, toggle }
 }

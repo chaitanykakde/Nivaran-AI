@@ -9,11 +9,11 @@ from __future__ import annotations
 from typing import Any
 
 MAX_CLARIFICATION_ROUNDS = 3
-REQUIRED_SLOTS = ("broad_location_taluka",)
+REQUIRED_SLOTS = ("broad_location_taluka", "broad_location_locality")
 
 _QUESTION_BANK = {
     "broad_location_taluka": "Which taluka or nearby landmark is this about?",
-    "broad_location_locality": "What is the exact locality, ward, or street?",
+    "broad_location_locality": "What is the exact place — the road, bus stand, apartment, area, or block?",
     "_context": "Roughly when did this start, and how urgent is it?",
 }
 
@@ -29,8 +29,8 @@ def plan_clarification(state: dict[str, Any], *, max_rounds: int = MAX_CLARIFICA
         questions.append(_QUESTION_BANK["_context"])  # grouped 2nd/3rd question
     questions = questions[:3]  # hard cap: never more than 3 per turn
 
-    cap_reached = round_no >= max_rounds
-    if not missing or cap_reached:
+    # Never skip location: confirm only when taluka and exact place are both filled.
+    if not missing:
         status = "AWAITING_CONFIRM"
         questions = []
     else:

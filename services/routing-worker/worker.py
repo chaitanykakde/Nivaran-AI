@@ -43,20 +43,24 @@ def _route_rows(conn, rows) -> int:
             )
             processed += 1
             continue
+        unmapped = (not record.get("taluka_id")) or bool(record.get("needs_location_triage"))
         decision = evaluate(
             catalog,
             category_id=record["category_id"],
             department_id=record["responsible_department_id"],
             status=record["status"],
             context_health=record.get("context_health"),
+            is_compound=bool(record.get("is_compound")),
+            unmapped_location=unmapped,
         )
         lane = decision.lane
         reason = decision.reason_code
         draft_note = None
         confidence = None
+        complaint = record.get("complaint_text") or record.get("scrubbed_summary") or ""
         if lane == "AI_LANE":
             drafted = draft_once(
-                complaint_text=record.get("complaint_text") or record.get("scrubbed_summary") or "",
+                complaint_text=complaint,
                 precedent_count=len(record.get("precedent_ids") or []),
                 auto_resolution_allowed=decision.auto_resolution_allowed,
             )
@@ -64,6 +68,33 @@ def _route_rows(conn, rows) -> int:
             reason = drafted.reason_code
             draft_note = drafted.draft_note
             confidence = drafted.confidence
+        if (
+            record.get("incident_id")
+            and not decision.locked
+            and reason not in {"PROOF_REQUIRED", "LLM_TIMEOUT", "DEGRADED_VECTOR"}
+            and not record.get("sensitive")
+            and not record.get("identity_hiding")
+        ):
+            sibling = conn.execute(
+                """
+                SELECT routing_lane, routing_reason_code
+                FROM grievances
+                WHERE incident_id = %s
+                  AND grievance_id <> %s
+                  AND routing_lane IS NOT NULL
+                  AND sensitive = FALSE
+                  AND identity_hiding = FALSE
+                ORDER BY submitted_at ASC
+                LIMIT 1
+                """,
+                (record["incident_id"], gid),
+            ).fetchone()
+            if sibling is not None:
+                sib_lane = sibling[0] if not isinstance(sibling, dict) else sibling["routing_lane"]
+                sib_reason = sibling[1] if not isinstance(sibling, dict) else sibling["routing_reason_code"]
+                if sib_lane in {"AI_LANE", "HUMAN_QUEUE"}:
+                    lane = sib_lane
+                    reason = sib_reason or reason
         conn.execute(
             """
             UPDATE grievances

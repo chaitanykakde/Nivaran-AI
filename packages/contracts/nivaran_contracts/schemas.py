@@ -38,6 +38,11 @@ class DraftCard(BaseModel):
     privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
     anon_relay_token: str | None = None  # ANON-xxx when masked/sensitive
     scrubbed_summary: str | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    is_compound: bool = False
+    secondary_category_ids: list[str] = Field(default_factory=list)
 
 
 # --- /start, /reply, /edit requests ---------------------------------------
@@ -91,6 +96,10 @@ class DraftSessionResponse(BaseModel):
     questions: list[str] = Field(default_factory=list, description="2-3 grouped questions when NEEDS_INFO.")
     missing_required_fields: list[str] = Field(default_factory=list)
     expires_at: datetime | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    privacy_mode: PrivacyMode | None = None
 
 
 class ConfirmCommitResponse(BaseModel):
@@ -103,6 +112,11 @@ class ConfirmCommitResponse(BaseModel):
     receipt_token: str = Field(..., description="Shown ONCE; needed for guest Confirm/Dispute.")
     langfuse_trace_url: str | None = None
     submitted_at: datetime
+    privacy_mode: PrivacyMode | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    citizen_message: str | None = None
 
 
 class GrievanceStatusResponse(BaseModel):

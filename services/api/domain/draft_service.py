@@ -31,19 +31,31 @@ from nivaran_contracts import (
     generate_token,
     hash_token,
 )
-from nivaran_contracts.i18n import detect_lang, normalize_lang, tr
+from nivaran_contracts.i18n import detect_intake_language, detect_lang, tr
 from nivaran_contracts.validation import validate_complaint_text
 
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
 from .category_labels import label_for
-from .classify import LOW_CONFIDENCE_CATEGORIES, classify, extract_locality, extract_taluka
+from .classify import (
+    LOW_CONFIDENCE_CATEGORIES,
+    classify,
+    classify_all,
+    compound_from_hits,
+    extract_exact_place,
+    extract_taluka,
+)
+from .intent import detect_intent, wants_file_anyway
 from .publisher import Publisher
 from .records import AuditRecord, DraftRecord, GrievanceRecord
 from .repository import Repository
 
-#: Mandatory slots that gate AWAITING_CONFIRM. Locality stays optional in Part 1.
-_REQUIRED_SLOTS = ("broad_location_taluka",)
+#: Exact incident place remains required. Taluka is asked at most once, then waived.
+_DISPUTE_ALLOWED = frozenset({
+    GrievanceStatus.RESOLVED,
+    GrievanceStatus.RESOLVED_PENDING_ACK,
+    GrievanceStatus.PARTIALLY_RESOLVED,
+})
 
 
 class DraftServiceError(Exception):
@@ -66,16 +78,9 @@ class DraftService:
         self._repo = repo
         self._publisher = publisher
         self._settings = settings or default_settings
-        # Optional LLM intake-agent classifier (text -> CategoryPolicy). When None,
-        # the deterministic keyword classifier is used (offline default).
         self._classifier = classifier
-        # Optional catalog-backed taluka resolver (text -> taluka|None). Unifies
-        # the API with the agent on one closed taluka list; falls back to keywords.
         self._taluka_resolver = taluka_resolver
-        # Ephemeral idempotency cache for /confirm (raw receipt never hits the DB).
         self._confirm_cache: dict[str, ConfirmCommitResponse] = {}
-
-    # --- helpers ---------------------------------------------------------
 
     @staticmethod
     def _now() -> datetime:
@@ -105,54 +110,80 @@ class DraftService:
     def _resolve_privacy(
         *, sensitive: bool, identity_hiding: bool, privacy_requested: bool, is_authenticated: bool
     ) -> tuple[PrivacyMode, str | None]:
-        """Privacy rule hierarchy: sensitive/identity_hiding ALWAYS wins and forces
-        MASKED_RELAY + ANON alias, overriding login state."""
         if sensitive or identity_hiding or privacy_requested:
             return PrivacyMode.MASKED_RELAY, new_relay_alias()
         if is_authenticated:
             return PrivacyMode.IDENTIFIED, None
         return PrivacyMode.ANONYMOUS, None
 
-    def _recompute_slots(self, draft: DraftRecord) -> None:
-        """Set missing_fields + grouped questions, and advance status."""
-        # No usable description yet (input was junk/insufficient): ask for one in-chat
-        # and block confirm. No LLM was called for this draft.
+    def _location_confidence(self, draft: DraftRecord) -> str:
+        if draft.needs_location_triage or not draft.broad_location_taluka:
+            return "LOW"
+        if draft.broad_location_taluka and draft.broad_location_locality:
+            return "HIGH"
+        return "MEDIUM"
+
+    def _recompute_slots(self, draft: DraftRecord, *, latest_text: str = "") -> None:
         lang = draft.language_code
+        draft.detected_language = draft.detected_language or lang
+        draft.location_confidence = self._location_confidence(draft)
+
+        if draft.intent == "RESOLUTION_FEEDBACK":
+            draft.missing_fields = ["intent"]
+            draft.pending_questions = [tr("resolution_feedback", lang)]
+            draft.status = DraftStatus.NEEDS_INFO
+            draft.intake_confidence = "HIGH"
+            return
+        if draft.intent == "STATUS_INQUIRY":
+            draft.missing_fields = ["intent"]
+            draft.pending_questions = [tr("status_inquiry", lang)]
+            draft.status = DraftStatus.NEEDS_INFO
+            draft.intake_confidence = "HIGH"
+            return
+
         if not draft.category_id:
             draft.missing_fields = ["description"]
             draft.pending_questions = [tr("describe", lang)]
             draft.status = DraftStatus.NEEDS_INFO
+            draft.intake_confidence = "LOW"
             return
-        missing = [s for s in _REQUIRED_SLOTS if not getattr(draft, s)]
-        draft.missing_fields = missing
 
-        # Taluka is asked AT MOST ONCE per session (interactive, non-repetitive).
-        # If it is still missing after that single ask, we DO NOT re-ask — we advance
-        # the draft with whatever location we have. A taluka named in any turn (the
-        # complaint OR a one-word reply like "Nanded"/"मुखेड") is auto-filled by
-        # _apply_text, so a genuine answer resolves it immediately without re-prompting.
-        taluka_missing = "broad_location_taluka" in missing
-        ask_taluka = taluka_missing and not draft.taluka_prompted
-
+        draft.intake_confidence = "HIGH" if not draft.is_compound else "MEDIUM"
+        missing: list[str] = []
         questions: list[str] = []
-        if ask_taluka:
-            questions.append(tr("taluka", lang))
-            # A second grouped question keeps turns to 2-3 questions, never 1-by-1.
-            questions.append(tr("when", lang))
-            draft.taluka_prompted = True
-        draft.pending_questions = questions
 
-        cap_reached = draft.loop_round >= self._settings.max_clarification_rounds
-        # Advance to confirm when there's nothing left to ask this turn: either the
-        # required slots are filled, the single taluka ask is spent, or the cap hit.
-        if not questions or cap_reached:
+        taluka_attempts = int(draft.clarification_attempts.get("taluka", 0))
+        waive_taluka = (
+            not draft.broad_location_taluka
+            and (
+                taluka_attempts >= 1
+                or wants_file_anyway(latest_text)
+                or draft.needs_location_triage
+            )
+        )
+        if waive_taluka:
+            draft.needs_location_triage = True
+            draft.location_confidence = "LOW"
+        elif not draft.broad_location_taluka:
+            missing.append("broad_location_taluka")
+            questions.append(tr("taluka", lang))
+            draft.taluka_prompted = True
+            draft.clarification_attempts["taluka"] = taluka_attempts + 1
+
+        if not draft.broad_location_locality:
+            missing.append("broad_location_locality")
+            questions.append(tr("exact_place", lang))
+
+        draft.missing_fields = missing
+        draft.pending_questions = questions
+        if missing:
+            draft.status = DraftStatus.NEEDS_INFO
+        else:
             draft.status = DraftStatus.AWAITING_CONFIRM
             draft.pending_questions = []
-        else:
-            draft.status = DraftStatus.NEEDS_INFO
 
     def _apply_text(self, draft: DraftRecord, raw_text: str) -> str:
-        """Scrub text, merge into the draft, (re)classify, extract taluka."""
+        """Scrub first, then intent, classify, taluka, and clause-bounded locality."""
         result = scrub(raw_text)
         scrubbed = result.scrubbed_text
         draft.scrubbed_text = (
@@ -160,14 +191,23 @@ class DraftService:
         )
         draft.scrubbed_summary = (draft.scrubbed_text or "")[:500]
 
-        # Completeness gate: if the accumulated text is still junk/greetings, do NOT
-        # call the classifier/LLM (saves credits) — we ask for a description instead.
+        intent = detect_intent(scrubbed)
+        if intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"} and draft.intent != "NEW_GRIEVANCE":
+            draft.intent = intent
+            draft.category_id = None
+            return scrubbed
+        if intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"} and not draft.category_id:
+            draft.intent = intent
+            draft.category_id = None
+            return scrubbed
+        if intent == "NEW_GRIEVANCE":
+            draft.intent = "NEW_GRIEVANCE"
+
         ok, _ = validate_complaint_text(draft.scrubbed_text)
         if not ok:
             draft.category_id = None
             return scrubbed
 
-        # Intake-agent (LLM) classifier when configured, else deterministic keywords.
         policy = self._classifier(draft.scrubbed_text) if self._classifier else classify(draft.scrubbed_text)
         if policy is not None:
             from nivaran_catalog.category_canonicalize import canonical_category_id
@@ -178,34 +218,49 @@ class DraftService:
 
                 policy = policy_for(canon) or classify(draft.scrubbed_text) or policy
         if policy is None or policy.category_id in LOW_CONFIDENCE_CATEGORIES:
-            # No civic category, or only the generic coordination bucket (what the
-            # LLM falls back to for junk/vague text): never file a mislabeled grievance.
-            # Leave category unset so _recompute_slots asks for a proper description.
             draft.category_id = None
             return scrubbed
+
+        hits = classify_all(draft.scrubbed_text)
+        if policy.category_id not in {h.category_id for h in hits}:
+            hits = [policy, *[h for h in hits if h.category_id != policy.category_id]]
+        is_compound, secondary, joint = compound_from_hits(hits)
+        draft.is_compound = is_compound
+        draft.secondary_category_ids = secondary
+        draft.joint_work_order = joint
         draft.category_id = policy.category_id
         draft.category_label = policy.category_label
-        draft.responsible_department_id = policy.department_id
-        draft.sensitive = draft.sensitive or policy.sensitive
-        draft.identity_hiding = draft.identity_hiding or policy.identity_hiding
+        draft.responsible_department_id = "D020" if is_compound else policy.department_id
+        draft.sensitive = draft.sensitive or policy.sensitive or any(h.sensitive for h in hits)
+        draft.identity_hiding = draft.identity_hiding or policy.identity_hiding or any(
+            h.identity_hiding for h in hits
+        )
         if draft.urgency == Urgency.MEDIUM:
             draft.urgency = policy.default_priority
 
-        taluka = (
+        previous_taluka = draft.broad_location_taluka
+        turn_taluka = (
+            self._taluka_resolver(scrubbed) if self._taluka_resolver else extract_taluka(scrubbed)
+        ) or extract_taluka(scrubbed)
+        accumulated_taluka = (
             self._taluka_resolver(draft.scrubbed_text)
             if self._taluka_resolver
             else extract_taluka(draft.scrubbed_text)
-        )
-        # The catalog resolver is taluka-only; always keep the deterministic scan
-        # as a fallback so a taluka already in the text is never missed/re-asked.
-        if not taluka:
-            taluka = extract_taluka(draft.scrubbed_text)
+        ) or extract_taluka(draft.scrubbed_text)
+        taluka = turn_taluka or accumulated_taluka
         if taluka:
-            draft.broad_location_taluka = taluka
+            if previous_taluka and turn_taluka and turn_taluka != previous_taluka:
+                draft.broad_location_taluka = turn_taluka
+                replacement = extract_exact_place(scrubbed, turn_taluka)
+                draft.broad_location_locality = replacement
+            else:
+                draft.broad_location_taluka = taluka
 
-        # OPTIONAL locality/landmark (never gates confirm) — only ever adds signal.
-        if not draft.broad_location_locality:
-            locality = extract_locality(draft.scrubbed_text)
+        turn_locality = extract_exact_place(scrubbed, draft.broad_location_taluka)
+        if turn_locality:
+            draft.broad_location_locality = turn_locality
+        elif not draft.broad_location_locality:
+            locality = extract_exact_place(draft.scrubbed_text, draft.broad_location_taluka)
             if locality:
                 draft.broad_location_locality = locality
         return scrubbed
@@ -222,6 +277,11 @@ class DraftService:
             privacy_mode=draft.privacy_mode,
             anon_relay_token=draft.anon_relay_token,
             scrubbed_summary=draft.scrubbed_summary,
+            detected_language=draft.detected_language,
+            intake_confidence=draft.intake_confidence,
+            location_confidence=draft.location_confidence,
+            is_compound=draft.is_compound,
+            secondary_category_ids=list(draft.secondary_category_ids),
         )
 
     def _to_response(self, draft: DraftRecord, *, stream_token: str | None = None) -> DraftSessionResponse:
@@ -234,20 +294,21 @@ class DraftService:
             questions=list(draft.pending_questions),
             missing_required_fields=list(draft.missing_fields),
             expires_at=draft.expires_at,
+            detected_language=draft.detected_language,
+            intake_confidence=draft.intake_confidence,
+            location_confidence=draft.location_confidence,
+            privacy_mode=draft.privacy_mode,
         )
-
-    # --- lifecycle -------------------------------------------------------
 
     def start_session(self, req: StartSessionRequest) -> DraftSessionResponse:
         idempotency_key = f"{req.channel.value}:{req.message_id}"
-
-        # Idempotent dedup by (channel, message_id): return existing draft, no new token.
         existing = self._repo.get_draft_by_idempotency(idempotency_key)
         if existing is not None:
             return self._to_response(existing, stream_token=None)
 
         now = self._now()
         raw_token = generate_token()
+        language = detect_intake_language(req.text, req.language_code)
         draft = DraftRecord(
             draft_id=str(uuid.uuid4()),
             channel=req.channel.value,
@@ -257,9 +318,8 @@ class DraftService:
             created_at=now,
             updated_at=now,
             expires_at=now + timedelta(hours=self._settings.draft_ttl_hours),
-            # Detect from the text too, so a Devanagari complaint gets hi/mr
-            # clarifications even when the client forgot to set language_code.
             language_code=detect_lang(req.text, req.language_code),
+            detected_language=language,
         )
 
         self._apply_text(draft, req.text)
@@ -271,34 +331,33 @@ class DraftService:
         )
         draft.privacy_mode = privacy_mode
         draft.anon_relay_token = alias
-        self._recompute_slots(draft)
+        self._recompute_slots(draft, latest_text=req.text)
 
         self._repo.create_draft(draft)
         self._audit("draft.started", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
         return self._to_response(draft, stream_token=raw_token)
 
     def reply(self, draft: DraftRecord, req: ReplyRequest) -> DraftSessionResponse:
-        if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED):
+        if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED, DraftStatus.EXPIRED_TEST):
             raise DraftServiceError("Draft is closed and cannot accept replies", 409)
 
         draft.loop_round = min(draft.loop_round + 1, self._settings.max_clarification_rounds)
-        # Re-detect language on replies: if the citizen switches to (or first uses)
-        # Marathi/Hindi, later clarifications follow. An explicit prior hi/mr choice
-        # is preserved — a Latin reply never downgrades it back to English.
         draft.language_code = detect_lang(req.text, draft.language_code)
+        detected = detect_intake_language(req.text, draft.detected_language)
+        if detected != "en" or draft.detected_language == "en":
+            draft.detected_language = detected
         self._apply_text(draft, req.text)
-        # Re-evaluate privacy in case a reply pushed it into a sensitive category.
         if (draft.sensitive or draft.identity_hiding) and draft.privacy_mode != PrivacyMode.MASKED_RELAY:
             draft.privacy_mode = PrivacyMode.MASKED_RELAY
             draft.anon_relay_token = draft.anon_relay_token or new_relay_alias()
-        self._recompute_slots(draft)
+        self._recompute_slots(draft, latest_text=req.text)
 
         self._repo.save_draft(draft)
         self._audit("draft.clarified", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
         return self._to_response(draft)
 
     def edit(self, draft: DraftRecord, req: EditRequest) -> DraftSessionResponse:
-        if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED):
+        if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED, DraftStatus.EXPIRED_TEST):
             raise DraftServiceError("Draft is closed and cannot be edited", 409)
 
         if req.category_id is not None:
@@ -308,7 +367,6 @@ class DraftService:
         if req.urgency is not None:
             draft.urgency = req.urgency
         if req.scrubbed_summary is not None:
-            # Citizen-provided edits are scrubbed too (never trust raw text).
             draft.scrubbed_summary = scrub(req.scrubbed_summary).scrubbed_text
 
         self._recompute_slots(draft)
@@ -317,14 +375,16 @@ class DraftService:
         return self._to_response(draft)
 
     def confirm(self, draft: DraftRecord) -> ConfirmCommitResponse:
-        # Idempotent re-confirm: return the cached commit (raw receipt kept only
-        # in-process; it is never persisted — the DB holds the hash alone).
         if draft.status == DraftStatus.SUBMITTED and draft.draft_id in self._confirm_cache:
             return self._confirm_cache[draft.draft_id]
         if draft.status != DraftStatus.AWAITING_CONFIRM:
             raise DraftServiceError("Draft is not ready to confirm", 409)
         if not draft.category_id:
             raise DraftServiceError("Cannot confirm a draft without a catalog category", 409)
+        if not draft.broad_location_locality:
+            raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
+        if not draft.broad_location_taluka and not draft.needs_location_triage:
+            raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
 
         now = self._now()
         grievance_id = self._repo.next_grievance_id(now.year)
@@ -345,6 +405,23 @@ class DraftService:
             status=GrievanceStatus.SUBMITTED,
             submitted_at=now,
             updated_at=now,
+            detected_language=draft.detected_language,
+            intake_confidence=draft.intake_confidence,
+            location_confidence=draft.location_confidence or self._location_confidence(draft),
+            needs_location_triage=draft.needs_location_triage,
+            is_compound=draft.is_compound,
+            secondary_category_ids=list(draft.secondary_category_ids),
+            joint_work_order=draft.joint_work_order,
+            ext_metadata={
+                "detected_language": draft.detected_language,
+                "intake_confidence": draft.intake_confidence,
+                "location_confidence": draft.location_confidence,
+                "needs_location_triage": draft.needs_location_triage,
+                "is_compound": draft.is_compound,
+                "secondary_category_ids": list(draft.secondary_category_ids),
+                "joint_work_order": draft.joint_work_order,
+                "intent": draft.intent,
+            },
         )
         self._repo.create_grievance(grievance)
 
@@ -355,12 +432,10 @@ class DraftService:
             expires_at=now + timedelta(days=self._settings.receipt_ttl_days),
         )
 
-        # Mark draft submitted and revoke the stream token.
         draft.status = DraftStatus.SUBMITTED
         draft.stream_token_hash = None
         self._repo.save_draft(draft)
 
-        # Audit the commit BEFORE publishing, then hand off to Part 2 via SQS.
         self._audit("grievance.committed", draft_id=draft.draft_id, grievance_id=grievance_id,
                     scrubbed_input=draft.scrubbed_summary)
         event = GrievanceSubmittedEvent(
@@ -377,17 +452,23 @@ class DraftService:
         )
         self._publisher.publish(event)
 
+        citizen_message = None
+        if draft.needs_location_triage:
+            citizen_message = tr("unmapped_takeaway", draft.language_code)
         response = ConfirmCommitResponse(
             grievance_id=grievance_id,
             status=GrievanceStatus.SUBMITTED,
             receipt_token=raw_receipt,
             langfuse_trace_url=None,
             submitted_at=now,
+            privacy_mode=draft.privacy_mode,
+            detected_language=draft.detected_language,
+            intake_confidence=draft.intake_confidence,
+            location_confidence=grievance.location_confidence,
+            citizen_message=citizen_message,
         )
         self._confirm_cache[draft.draft_id] = response
         return response
-
-    # --- read-only + feedback -------------------------------------------
 
     def get_status(self, grievance_id: str) -> GrievanceStatusResponse:
         g = self._repo.get_grievance(grievance_id)
@@ -412,17 +493,19 @@ class DraftService:
         if g is None:
             raise DraftServiceError("Grievance not found", 404)
 
-        # Fail closed: Confirm/Dispute always requires the hashed receipt token.
-        # The former is_authenticated query-string bypass is removed.
         del is_authenticated
         if not req.receipt_token or not self._repo.verify_receipt(grievance_id, req.receipt_token):
             raise DraftServiceError("Valid receipt_token required for feedback", 403)
 
         if req.decision == FeedbackDecision.DISPUTE:
+            if g.status not in _DISPUTE_ALLOWED:
+                raise DraftServiceError(
+                    "Only resolved or partially resolved grievances can be disputed",
+                    409,
+                )
             g.status = GrievanceStatus.DISPUTED
             self._route_dispute(grievance_id)
         else:
-            # Citizen CONFIRM accepts the resolution; it does not reopen review.
             if g.status in (GrievanceStatus.RESOLVED, GrievanceStatus.CLOSED):
                 g.status = GrievanceStatus.CLOSED
             else:
@@ -432,7 +515,6 @@ class DraftService:
         return FeedbackResponse(grievance_id=grievance_id, status=g.status, accepted=True)
 
     def officer_reopen(self, grievance_id: str):
-        """Officer action: move a grievance (e.g. DISPUTED) back to human review."""
         g = self._repo.get_grievance(grievance_id)
         if g is None:
             raise DraftServiceError("Grievance not found", 404)
@@ -445,7 +527,6 @@ class DraftService:
         return g
 
     def _route_dispute(self, grievance_id: str) -> None:
-        """DISPUTE always returns to the owning department HUMAN_QUEUE."""
         import json
         import os
 

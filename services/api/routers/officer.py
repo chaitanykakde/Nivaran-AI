@@ -449,7 +449,7 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
     safe_precedents = []
     for p in precedents:
         item = dict(p)
-        if item.get("status") != "RESOLVED" or item.get("sensitive") or item.get("identity_hiding"):
+        if item.get("status") not in {"RESOLVED", "CLOSED"} or item.get("sensitive") or item.get("identity_hiding"):
             continue
         safe_precedents.append(
             {
@@ -467,10 +467,24 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
         "department_id": record["responsible_department_id"],
         "taluka_id": record.get("taluka_id"),
         "complaint_text": record.get("complaint_text") or record.get("scrubbed_summary"),
+        "scrubbed_text": record.get("complaint_text") or record.get("scrubbed_summary"),
         "resolution_text": record.get("resolution_text"),
         "routing_lane": record.get("routing_lane"),
         "reason_code": record.get("routing_reason_code"),
+        "routing_reason_code": record.get("routing_reason_code"),
         "context_health": record.get("context_health"),
+        "detected_language": record.get("detected_language") or record.get("language_code"),
+        "intake_confidence": record.get("intake_confidence"),
+        "location_confidence": record.get("location_confidence"),
+        "embedding_version": record.get("embedding_version"),
+        "precedent_ids": list(record.get("precedent_ids") or []),
+        "precedent_scores": record.get("precedent_scores") or [],
+        "best_active_cosine": record.get("best_active_cosine"),
+        "cluster_decision": record.get("cluster_decision"),
+        "threshold_used": record.get("threshold_used"),
+        "candidate_incident_id": record.get("candidate_incident_id"),
+        "is_compound": record.get("is_compound"),
+        "secondary_category_ids": list(record.get("secondary_category_ids") or []),
         "sensitive": record.get("sensitive"),
         "identity_hiding": record.get("identity_hiding"),
         "anon_relay_token": record.get("anon_relay_token") if record.get("identity_hiding") else None,

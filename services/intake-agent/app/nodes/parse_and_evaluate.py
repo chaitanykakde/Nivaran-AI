@@ -8,10 +8,45 @@ from __future__ import annotations
 
 from typing import Any
 
+import re
+
 from llm_client import LLMClient, LLMError
 from nivaran_catalog.category_canonicalize import canonical_category_id
 from nivaran_catalog.talukas import scan_taluka
+
 from schemas import LLMExtraction
+
+_UI_LOCATION_RE = re.compile(
+    r"^(?P<place>.+?),\s*.+?\s+taluka,\s*.+?\s+district\s*$",
+    re.IGNORECASE,
+)
+_PLACE_RE = re.compile(
+    r"(?:near|beside|opposite|behind|next to)\s+(?:the\s+)?(.{3,60})",
+    re.IGNORECASE,
+)
+
+
+def _scan_exact_place(text: str, taluka: str | None) -> str | None:
+    if not text:
+        return None
+    raw = text.strip()
+    # Accumulated replies are newline-joined; check the latest turn first.
+    latest = raw.split("\n")[-1].strip()
+    for candidate in (latest, raw):
+        ui = _UI_LOCATION_RE.match(candidate)
+        if ui:
+            phrase = ui.group("place").strip(" ,")
+            if phrase and scan_taluka(phrase) is None and len(phrase) >= 3:
+                return phrase[:120]
+        m = _PLACE_RE.search(candidate)
+        if not m:
+            continue
+        phrase = re.split(r"[.\n]", m.group(1), maxsplit=1)[0].strip(" ,")
+        if taluka:
+            phrase = re.sub(rf"\b{re.escape(taluka)}\b", "", phrase, flags=re.IGNORECASE).strip(" ,")
+        if phrase and scan_taluka(phrase) is None:
+            return phrase[:120]
+    return None
 
 
 def parse_and_evaluate(state: dict[str, Any], catalog, llm: LLMClient) -> dict[str, Any]:
@@ -41,10 +76,14 @@ def parse_and_evaluate(state: dict[str, Any], catalog, llm: LLMClient) -> dict[s
     if not taluka:
         taluka = scan_taluka(scrubbed, allowed=allowed)
 
+    locality = ext.broad_location_locality
+    if not locality:
+        locality = _scan_exact_place(scrubbed, taluka)
+
     slots = {
         "category_id": category_id,
         "broad_location_taluka": taluka,
-        "broad_location_locality": ext.broad_location_locality,
+        "broad_location_locality": locality,
         "urgency": ext.urgency.value,
     }
     return {

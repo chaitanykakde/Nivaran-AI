@@ -33,7 +33,7 @@ jobs:
         run: |
           python -m venv .venv
           . .venv/bin/activate
-          pip install -e packages/contracts -e packages/catalog -e packages/db fastapi uvicorn httpx pytest "psycopg[binary]" langgraph boto3
+          pip install -e packages/contracts -e packages/catalog -e packages/db fastapi uvicorn websockets httpx pytest "psycopg[binary]" langgraph boto3
       - name: Offline tests (must pass before deploy)
         run: |
           . .venv/bin/activate

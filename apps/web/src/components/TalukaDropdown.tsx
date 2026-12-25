@@ -56,24 +56,25 @@ function joinSpeech(base: string, spoken: string): string {
 type Mode = 'choose' | 'here' | 'manual'
 
 /**
- * Interactive location step rendered inline in the chat when the agent reports
- * `broad_location_taluka` as missing. Opens with a two-tap context choice:
- *   • "I'm at the spot now" → one-tap geolocation → nearest taluka, auto-filled.
- *   • "It's somewhere else" → manual taluka dropdown.
- * Then an optional voice/text "exact place" field. The taluka (plus any
- * landmark) is submitted as a single /reply.
+ * Interactive location step when taluka or the exact incident place is missing.
+ * Opens with a two-tap context choice:
+ *   • "I'm at the spot now" → geolocation → nearest taluka, then exact place.
+ *   • "It's somewhere else" → taluka dropdown (if needed) + exact place.
+ * Exact place (road, bus stand, apartment, area, block) is required by voice or text.
  */
 export function LocationPanel({
   onSubmit,
   disabled,
+  knownTaluka,
 }: {
   onSubmit: (location: string) => void
   disabled?: boolean
+  knownTaluka?: string | null
 }) {
-  const { t, lang } = useI18n()
+  const { t, setLang } = useI18n()
   const [mode, setMode] = useState<Mode>('choose')
   const [talukas, setTalukas] = useState<string[]>([])
-  const [taluka, setTaluka] = useState('')
+  const [taluka, setTaluka] = useState(knownTaluka || '')
   const [place, setPlace] = useState('')
   const [loadingList, setLoadingList] = useState(true)
   const [locating, setLocating] = useState(false)
@@ -82,12 +83,19 @@ export function LocationPanel({
 
   const placeBaseRef = useRef('')
   const placeSpeech = useSpeech({
-    onInterim: (spoken) => setPlace(joinSpeech(placeBaseRef.current, spoken)),
-    onFinal: (spoken) => setPlace(joinSpeech(placeBaseRef.current, spoken)),
+    onInterim: (spoken, language) => {
+      setLang(language)
+      setPlace(joinSpeech(placeBaseRef.current, spoken))
+    },
+    onFinal: (spoken, language) => {
+      setLang(language)
+      const next = joinSpeech(placeBaseRef.current, spoken)
+      setPlace(next)
+    },
   })
   const onPlaceMic = () => {
     if (!placeSpeech.listening) placeBaseRef.current = place
-    placeSpeech.toggle(lang)
+    placeSpeech.toggle()
   }
 
   useEffect(() => {
@@ -128,14 +136,10 @@ export function LocationPanel({
   }
 
   const submit = () => {
-    if (!taluka || disabled) return
     const p = place.trim()
-    // Compose the full location so the officer sees the precise place:
-    // locality (if any) → taluka → district.
-    const loc = p
-      ? `${p}, ${taluka} taluka, ${DISTRICT} district`
-      : `${taluka} taluka, ${DISTRICT} district`
-    onSubmit(loc)
+    if (!taluka || !p || disabled) return
+    // Exact place is required: road, bus stand, apartment, area, or block.
+    onSubmit(`${p}, ${taluka} taluka, ${DISTRICT} district`)
   }
 
   const inList = talukas.includes(taluka)
@@ -176,7 +180,7 @@ export function LocationPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-sm font-semibold text-brand-800 dark:text-brand-200">
           <PinIcon width={16} height={16} />
-          {t('selectTaluka')}
+          {taluka ? t('exactPlaceLabel') : t('selectTaluka')}
         </div>
         <button
           type="button"
@@ -213,7 +217,7 @@ export function LocationPanel({
       )}
 
       {/* Manual dropdown (fallback / "somewhere else") */}
-      {mode === 'manual' && (
+      {mode === 'manual' && !knownTaluka && (
         <>
           {locMsg && (
             <p className="text-xs font-medium text-amber-700 dark:text-amber-400">{locMsg}</p>
@@ -238,19 +242,19 @@ export function LocationPanel({
         </>
       )}
 
-      {/* Exact place — optional landmark, by voice or text */}
+      {/* Exact place — required landmark, by voice or text */}
       {taluka && (
         <div className="animate-fadeup space-y-1.5">
           <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            {t('exactPlaceLabel')}{' '}
-            <span className="font-normal text-slate-400">({t('noteOptional')})</span>
+            {t('exactPlaceLabel')}
           </label>
           <div className="flex items-end gap-2">
             {placeSpeech.supported && (
               <MicButton
                 size="sm"
                 listening={placeSpeech.listening}
-                disabled={disabled}
+                level={placeSpeech.level}
+                disabled={disabled || placeSpeech.processing}
                 onClick={onPlaceMic}
               />
             )}
@@ -261,7 +265,9 @@ export function LocationPanel({
               onKeyDown={(e) => e.key === 'Enter' && submit()}
               placeholder={t('exactPlacePh')}
               aria-label={t('exactPlaceLabel')}
-              className="input flex-1"
+              className={`input flex-1 transition duration-200 ${
+                placeSpeech.listening ? 'border-brand-500 shadow-glow ring-2 ring-brand-500/25' : ''
+              }`}
             />
           </div>
         </div>
@@ -270,7 +276,7 @@ export function LocationPanel({
       {(taluka || mode === 'manual') && (
         <button
           type="button"
-          disabled={disabled || !taluka}
+          disabled={disabled || !taluka || !place.trim()}
           onClick={submit}
           className="btn-primary w-full gap-2"
         >

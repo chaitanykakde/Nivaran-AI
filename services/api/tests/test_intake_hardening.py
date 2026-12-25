@@ -4,8 +4,8 @@ Exercises the real FastAPI app (InMemoryRepository, keyword classifier) via Test
   * a code snippet and a prompt-injection string both return the needs-description
     clarification (200, NEEDS_INFO) and never file a grievance;
   * a real Marathi complaint classifies;
-  * the taluka is asked AT MOST ONCE — a one-word reply ("Nanded" / "मुखेड") advances
-    the draft to AWAITING_CONFIRM, and an unresolved reply still never re-asks it.
+  * the taluka is asked AT MOST ONCE — a one-word reply ("Nanded" / "मुखेड") fills
+    the taluka, then the exact place is still required before confirm.
 """
 
 from __future__ import annotations
@@ -86,23 +86,30 @@ def test_taluka_asked_once_then_resolved_by_single_reply():
     assert b["status"] == "NEEDS_INFO"
     assert _taluka_question_present(b)                 # asked exactly once, now
     b2 = _reply(b, "Nanded")                       # dropdown-style one-word reply
-    assert b2["status"] == "AWAITING_CONFIRM"          # accepted on a single reply
     assert b2["draft_card"]["broad_location_taluka"] == "Nanded"
-    assert not _taluka_question_present(b2)            # never asked again
+    assert not _taluka_question_present(b2)            # taluka never asked again
+    # "near the market" in the original complaint already names the exact place.
+    assert b2["status"] == "AWAITING_CONFIRM"
+    assert b2["draft_card"]["broad_location_locality"]
 
 
 def test_taluka_asked_once_marathi_reply_resolves():
     b = _start("Street light not working on our lane")
     b2 = _reply(b, "मुखेड")                        # Devanagari taluka selection
-    assert b2["status"] == "AWAITING_CONFIRM"
     assert b2["draft_card"]["broad_location_taluka"] == "Mukhed"
     assert not _taluka_question_present(b2)
+    assert b2["status"] == "NEEDS_INFO"
+    b3 = _reply({**b2, "stream_token": b["stream_token"]}, "बस स्थानकाजवळ, Mukhed taluka, Nanded district")
+    assert b3["status"] == "AWAITING_CONFIRM"
+    assert b3["draft_card"]["broad_location_locality"]
 
 
 def test_taluka_never_reasked_when_reply_has_no_taluka():
     b = _start("Garbage not collected near our street")
     assert _taluka_question_present(b)                 # one ask
     b2 = _reply(b, "it is very urgent, please help soon")  # no taluka in reply
-    # Advances with what we have instead of re-asking the taluka again.
-    assert b2["status"] == "AWAITING_CONFIRM"
+    # Taluka is asked at most once, then waived. Exact place is still required.
     assert not _taluka_question_present(b2)
+    assert "broad_location_taluka" not in b2["missing_required_fields"]
+    assert b2["status"] == "NEEDS_INFO"
+    assert "broad_location_locality" in b2["missing_required_fields"]

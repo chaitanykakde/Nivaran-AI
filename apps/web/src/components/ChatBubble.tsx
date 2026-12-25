@@ -34,7 +34,7 @@ export function ChatBubble({
   const { t } = useI18n()
   const isUser = role === 'user'
   return (
-    <div className={`flex animate-fadeup gap-2.5 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}>
+    <div className={`flex animate-scalein gap-2.5 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}>
       {isUser ? (
         <div
           className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-600 text-xs font-bold text-white"

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useI18n'
 import { useTts } from '../lib/useTts'
 import { api, ApiError } from '../lib/api'
+import { detectLang } from '../lib/detectLang'
 import type {
   ConfirmResponse,
   DraftCard,
@@ -10,6 +11,7 @@ import type {
 } from '../lib/types'
 import { useSpeech } from '../lib/useSpeech'
 import { guardGrievance, guardReply } from '../lib/validate'
+import { isJunkLocked, lockJunk, recordJunkStrike } from '../lib/junkLimit'
 import { MicButton, ListeningBars } from './MicButton'
 import { ChatBubble, TypingBubble } from './ChatBubble'
 import { Composer } from './Composer'
@@ -40,7 +42,7 @@ function joinSpeech(base: string, spoken: string): string {
 }
 
 export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => void }) {
-  const { t, lang } = useI18n()
+  const { t, lang, setLang } = useI18n()
   const tts = useTts()
 
   const [messages, setMessages] = useState<Msg[]>([])
@@ -54,6 +56,8 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
   const [receipt, setReceipt] = useState<ConfirmResponse | null>(null)
   const [forceComposer, setForceComposer] = useState(false)
   const [privacyRequested, setPrivacyRequested] = useState(false)
+  const [junkLocked, setJunkLocked] = useState(() => isJunkLocked())
+  const lockMessage = junkLocked ? t('limitExhausted') : null
 
   const threadRef = useRef<HTMLDivElement | null>(null)
   const spokenRef = useRef<Set<string>>(new Set())
@@ -63,13 +67,21 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
   const [idleText, setIdleText] = useState('')
   const idleBaseRef = useRef('')
   const idleSpeech = useSpeech({
-    onInterim: (spoken) => setIdleText(joinSpeech(idleBaseRef.current, spoken)),
-    onFinal: (spoken) => setIdleText(joinSpeech(idleBaseRef.current, spoken)),
+    onInterim: (spoken, language) => {
+      setLang(language)
+      setIdleText(joinSpeech(idleBaseRef.current, spoken))
+    },
+    onFinal: (spoken, language) => {
+      setLang(language)
+      const next = joinSpeech(idleBaseRef.current, spoken)
+      setIdleText(next)
+      startFromText(next)
+    },
   })
   const onIdleMic = () => {
     if (!idleSpeech.listening) idleBaseRef.current = idleText
     if (error) setError(null)
-    idleSpeech.toggle(lang)
+    idleSpeech.toggle()
   }
 
   const started = session !== null
@@ -108,6 +120,12 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
 
   function handleError(err: unknown) {
     if (err instanceof ApiError) {
+      if (err.isJunkLimited) {
+        lockJunk()
+        setJunkLocked(true)
+        setError(t('limitExhausted'))
+        return
+      }
       if (err.isRateLimited) {
         setCooldown(err.retryAfterSeconds ?? 8)
         setError(t('rateLimited'))
@@ -133,21 +151,28 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
   }
 
   async function startFromText(text: string) {
-    if (loading || cooldown > 0) return
+    if (loading || cooldown > 0 || junkLocked) return
     const guard = guardGrievance(text)
     if (!guard.ok) {
-      setError(t('guardMessage'))
+      if (recordJunkStrike()) {
+        setJunkLocked(true)
+        setError(t('limitExhausted'))
+      } else {
+        setError(t('guardMessage'))
+      }
       return
     }
     setError(null)
     addMsg('user', text.trim())
     setIdleText('')
     idleBaseRef.current = ''
+    const detected = detectLang(text.trim(), lang)
+    if (detected !== lang) setLang(detected)
     setLoading(true)
     try {
       const res = await api.startSession({
         text: text.trim(),
-        language_code: lang,
+        language_code: detected,
         privacy_requested: privacyRequested || undefined,
       })
       applyResponse(res, true)
@@ -159,9 +184,14 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
   }
 
   async function reply(text: string) {
-    if (!session || loading || cooldown > 0) return
+    if (!session || loading || cooldown > 0 || junkLocked) return
     if (!guardReply(text).ok) {
-      setError(t('guardMessage'))
+      if (recordJunkStrike()) {
+        setJunkLocked(true)
+        setError(t('limitExhausted'))
+      } else {
+        setError(t('guardMessage'))
+      }
       return
     }
     setError(null)
@@ -214,6 +244,7 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
     idleBaseRef.current = ''
     setPrivacyRequested(false)
     setForceComposer(false)
+    setJunkLocked(isJunkLocked())
   }
 
   // ---- Submitted ----
@@ -225,7 +256,7 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
 
   // ---- Idle (hero) ----
   if (!started) {
-    const sendDisabled = loading || cooldown > 0
+    const sendDisabled = loading || cooldown > 0 || idleSpeech.processing || junkLocked
     return (
       <div className="flex animate-fadeup flex-col items-center gap-6 py-4 text-center sm:py-8">
         <Stepper current={0} />
@@ -241,13 +272,18 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
 
         <MicButton
           listening={idleSpeech.listening}
-          disabled={!idleSpeech.supported || sendDisabled}
+          level={idleSpeech.level}
+          disabled={!idleSpeech.supported || sendDisabled || junkLocked}
           onClick={onIdleMic}
         />
         <div className="-mt-1 h-6 text-sm font-semibold" aria-live="polite">
-          {idleSpeech.listening ? (
+          {idleSpeech.processing ? (
             <span className="inline-flex items-center gap-2 text-brand-700 dark:text-brand-300">
-              <ListeningBars /> {t('listening')}
+              <ListeningBars level={idleSpeech.level} /> {t('transcribing')}
+            </span>
+          ) : idleSpeech.listening ? (
+            <span className="inline-flex items-center gap-2 text-brand-700 dark:text-brand-300">
+              <ListeningBars level={idleSpeech.level} /> {t('listening')}
             </span>
           ) : idleSpeech.supported ? (
             <span className="text-slate-600 dark:text-slate-300">{t('tapToSpeak')}</span>
@@ -258,6 +294,12 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
 
         {idleSpeech.error === 'denied' && (
           <p className="-mt-3 text-xs text-red-600 dark:text-red-400">{t('micDenied')}</p>
+        )}
+        {idleSpeech.error === 'stt-failed' && (
+          <p className="-mt-3 text-xs text-red-600 dark:text-red-400">{t('speechFailed')}</p>
+        )}
+        {idleSpeech.error === 'empty' && (
+          <p className="-mt-3 text-xs text-amber-700 dark:text-amber-400">{t('speechEmpty')}</p>
         )}
 
         {/* Text box (secondary input) */}
@@ -273,6 +315,7 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
             <textarea
               rows={2}
               value={idleText}
+              disabled={junkLocked}
               onChange={(e) => {
                 setIdleText(e.target.value)
                 if (error) setError(null)
@@ -285,13 +328,17 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
               }}
               placeholder={t('typePlaceholder')}
               aria-label={t('typePlaceholder')}
-              className="input scroll-thin resize-none text-left text-[15px]"
+              className={`input scroll-thin resize-none text-left text-[15px] transition duration-200 ${
+                idleSpeech.listening ? 'border-brand-500 shadow-glow ring-2 ring-brand-500/25' : ''
+              }`}
             />
             <button
               type="button"
               onClick={() => startFromText(idleText)}
               disabled={sendDisabled || !idleText.trim()}
-              className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-xl bg-brand-600 text-white shadow-soft transition hover:bg-brand-700 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none dark:disabled:bg-slate-700"
+              className={`grid h-[52px] w-[52px] shrink-0 place-items-center rounded-xl text-white shadow-soft transition duration-200 hover:bg-brand-700 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none dark:disabled:bg-slate-700 ${
+                idleText.trim() ? 'bg-brand-600 scale-100' : 'bg-brand-600'
+              }`}
               aria-label={t('send')}
               title={t('send')}
             >
@@ -310,7 +357,7 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
           </label>
         </div>
 
-        {error && <ErrorBar text={error} cooldown={cooldown} />}
+        {(error || lockMessage) && <ErrorBar text={error || lockMessage || ''} cooldown={junkLocked ? 0 : cooldown} />}
 
         {/* Secondary CTA — track an existing report */}
         <button
@@ -330,9 +377,10 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
 
   // ---- Conversation ----
   const showTaluka =
-    status === 'NEEDS_INFO' && missing.includes('broad_location_taluka')
+    status === 'NEEDS_INFO' &&
+    (missing.includes('broad_location_taluka') || missing.includes('broad_location_locality'))
   const showComposer =
-    status === 'NEEDS_INFO' || (status === 'AWAITING_CONFIRM' && forceComposer)
+    !junkLocked && (status === 'NEEDS_INFO' || (status === 'AWAITING_CONFIRM' && forceComposer))
   const showReview = status === 'AWAITING_CONFIRM' && !forceComposer
 
   const convStep: 0 | 1 | 2 = status === 'AWAITING_CONFIRM' ? 2 : 1
@@ -357,12 +405,16 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
           </ChatBubble>
         ))}
         {loading && <TypingBubble />}
-        {showTaluka && !loading && (
-          <LocationPanel onSubmit={(loc) => reply(loc)} disabled={loading || cooldown > 0} />
+        {showTaluka && !loading && !junkLocked && (
+          <LocationPanel
+            knownTaluka={card?.broad_location_taluka}
+            onSubmit={(loc) => reply(loc)}
+            disabled={loading || cooldown > 0 || junkLocked}
+          />
         )}
       </div>
 
-      {error && <ErrorBar text={error} cooldown={cooldown} />}
+      {(error || lockMessage) && <ErrorBar text={error || lockMessage || ''} cooldown={junkLocked ? 0 : cooldown} />}
 
       {showReview && card && (
         <DraftReview
@@ -376,7 +428,7 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
       {showComposer && (
         <Composer
           onSend={(text) => reply(text)}
-          disabled={loading || cooldown > 0}
+          disabled={loading || cooldown > 0 || junkLocked}
           sending={loading}
         />
       )}

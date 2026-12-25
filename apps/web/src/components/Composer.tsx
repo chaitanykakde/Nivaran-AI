@@ -14,9 +14,8 @@ function joinSpeech(base: string, spoken: string): string {
 }
 
 /**
- * Reply composer used inside the conversation: voice-first with a text
- * fallback. Recognized speech streams live into the editable box (interim +
- * final) so the user can review/tweak before sending.
+ * Reply composer: live voice-first chat. Words appear while speaking and the
+ * turn is sent automatically when the citizen pauses.
  */
 export function Composer({
   onSend,
@@ -29,17 +28,27 @@ export function Composer({
   sending?: boolean
   placeholder?: string
 }) {
-  const { t, lang } = useI18n()
+  const { t, setLang } = useI18n()
   const [text, setText] = useState('')
   const taRef = useRef<HTMLTextAreaElement | null>(null)
-  // Text that existed in the box when the current dictation started.
   const baseRef = useRef('')
+  const sendRef = useRef(onSend)
+  sendRef.current = onSend
 
-  const { supported, listening, error, toggle } = useSpeech({
-    onInterim: (spoken) => setText(joinSpeech(baseRef.current, spoken)),
-    onFinal: (spoken) => {
+  const { supported, listening, processing, level, error, toggle } = useSpeech({
+    onInterim: (spoken, language) => {
+      setLang(language)
       setText(joinSpeech(baseRef.current, spoken))
-      taRef.current?.focus()
+    },
+    onFinal: (spoken, language) => {
+      setLang(language)
+      const next = joinSpeech(baseRef.current, spoken)
+      setText(next)
+      if (next.trim() && !disabled) {
+        sendRef.current(next.trim())
+        setText('')
+        baseRef.current = ''
+      }
     },
   })
 
@@ -51,8 +60,8 @@ export function Composer({
   }, [text])
 
   const onMic = () => {
-    if (!listening) baseRef.current = text // preserve what was typed/dictated
-    toggle(lang)
+    if (!listening) baseRef.current = text
+    toggle()
   }
 
   const submit = () => {
@@ -65,28 +74,47 @@ export function Composer({
 
   return (
     <div className="space-y-2">
-      {listening && (
+      {(listening || processing) && (
         <div
-          className="flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 dark:bg-brand-950/40 dark:text-brand-300"
+          className="flex animate-popin items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 dark:bg-brand-950/40 dark:text-brand-300"
           aria-live="polite"
         >
-          <ListeningBars />
-          <span>{t('listening')}</span>
+          <ListeningBars level={level} />
+          <span>{listening ? t('listening') : t('transcribing')}</span>
         </div>
       )}
       {error === 'denied' && (
         <p className="px-1 text-xs text-red-600 dark:text-red-400">{t('micDenied')}</p>
       )}
+      {error === 'stt-failed' && (
+        <p className="px-1 text-xs text-red-600 dark:text-red-400">{t('speechFailed')}</p>
+      )}
+      {error === 'empty' && (
+        <p className="px-1 text-xs text-amber-700 dark:text-amber-400">{t('speechEmpty')}</p>
+      )}
       <div className="flex items-end gap-2">
         {supported && (
-          <MicButton size="sm" listening={listening} disabled={disabled} onClick={onMic} />
+          <MicButton
+            size="sm"
+            listening={listening}
+            level={level}
+            disabled={disabled || processing}
+            onClick={onMic}
+          />
         )}
-        <div className="flex flex-1 items-end rounded-2xl border border-slate-300 bg-white px-2 py-1.5 transition focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/25 dark:border-slate-700 dark:bg-slate-900">
+        <div
+          className={[
+            'flex flex-1 items-end rounded-2xl border bg-white px-2 py-1.5 transition duration-200 dark:bg-slate-900',
+            listening
+              ? 'border-brand-500 shadow-glow ring-2 ring-brand-500/25'
+              : 'border-slate-300 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/25 dark:border-slate-700',
+          ].join(' ')}
+        >
           <textarea
             ref={taRef}
             rows={1}
             value={text}
-            disabled={disabled}
+            disabled={disabled || processing}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -101,10 +129,16 @@ export function Composer({
           <button
             type="button"
             onClick={submit}
-            disabled={disabled || !text.trim()}
+            disabled={disabled || processing || !text.trim()}
             aria-label={t('send')}
             title={t('send')}
-            className="mb-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-600 text-white shadow-soft transition hover:bg-brand-700 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none dark:disabled:bg-slate-700"
+            className={[
+              'mb-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white shadow-soft transition duration-200',
+              text.trim()
+                ? 'bg-brand-600 hover:bg-brand-700 hover:scale-105 active:scale-95'
+                : 'bg-slate-300 dark:bg-slate-700',
+              'disabled:cursor-not-allowed disabled:shadow-none',
+            ].join(' ')}
           >
             {sending ? <SpinnerIcon width={18} height={18} /> : <SendIcon width={18} height={18} />}
           </button>

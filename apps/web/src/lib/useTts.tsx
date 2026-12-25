@@ -8,25 +8,18 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { useI18n } from '../i18n/useI18n'
+import { api } from './api'
+import { detectLang } from './detectLang'
 import type { LanguageCode } from './types'
 
 const TTS_KEY = 'nivaran.tts'
 
-const BCP47: Record<LanguageCode, string> = {
-  en: 'en-IN',
-  hi: 'hi-IN',
-  mr: 'mr-IN',
-}
-
 interface TtsValue {
   supported: boolean
   enabled: boolean
-  /** True while an utterance is actively being spoken. */
   speaking: boolean
   toggle: () => void
-  /** Speak text in the currently selected UI language (if enabled). */
-  speak: (text: string) => void
+  speak: (text: string, language?: LanguageCode) => void
   cancel: () => void
 }
 
@@ -40,70 +33,67 @@ function initialEnabled(): boolean {
   } catch {
     /* ignore */
   }
-  return true // default on
-}
-
-/** Picks the best available voice for a BCP-47 language tag. */
-function pickVoice(voices: SpeechSynthesisVoice[], tag: LanguageCode): SpeechSynthesisVoice | undefined {
-  const want = BCP47[tag].toLowerCase()
-  const base = tag.toLowerCase()
-  return (
-    voices.find((v) => v.lang?.toLowerCase() === want) ||
-    voices.find((v) => v.lang?.toLowerCase().startsWith(base + '-')) ||
-    voices.find((v) => v.lang?.toLowerCase().startsWith(base))
-  )
+  return true
 }
 
 export function TtsProvider({ children }: { children: ReactNode }) {
-  const { lang } = useI18n()
-  const supported =
-    typeof window !== 'undefined' && 'speechSynthesis' in window
+  const supported = typeof window !== 'undefined' && typeof Audio !== 'undefined'
   const [enabled, setEnabled] = useState<boolean>(initialEnabled)
   const [speaking, setSpeaking] = useState(false)
-  const voicesRef = useRef<SpeechSynthesisVoice[]>([])
-
-  useEffect(() => {
-    if (!supported) return
-    const load = () => {
-      voicesRef.current = window.speechSynthesis.getVoices()
-    }
-    load()
-    window.speechSynthesis.addEventListener?.('voiceschanged', load)
-    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', load)
-  }, [supported])
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const urlRef = useRef<string | null>(null)
+  const genRef = useRef(0)
 
   const cancel = useCallback(() => {
+    genRef.current += 1
     setSpeaking(false)
-    if (supported) {
+    const audio = audioRef.current
+    if (audio) {
       try {
-        window.speechSynthesis.cancel()
+        audio.pause()
+        audio.src = ''
       } catch {
         /* ignore */
       }
     }
-  }, [supported])
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current)
+      urlRef.current = null
+    }
+  }, [])
 
   const speak = useCallback(
-    (text: string) => {
+    (text: string, language?: LanguageCode) => {
       if (!supported || !enabled || !text.trim()) return
-      try {
-        window.speechSynthesis.cancel()
-        const u = new SpeechSynthesisUtterance(text)
-        u.lang = BCP47[lang]
-        const v = pickVoice(voicesRef.current, lang)
-        if (v) u.voice = v
-        u.rate = 0.98
-        u.pitch = 1
-        u.onstart = () => setSpeaking(true)
-        u.onend = () => setSpeaking(false)
-        u.onerror = () => setSpeaking(false)
-        setSpeaking(true)
-        window.speechSynthesis.speak(u)
-      } catch {
-        setSpeaking(false)
-      }
+      const lang = detectLang(text, language)
+      cancel()
+      const gen = genRef.current
+      setSpeaking(true)
+      void api
+        .synthesize(text, lang)
+        .then((blob) => {
+          if (gen !== genRef.current) return
+          const url = URL.createObjectURL(blob)
+          urlRef.current = url
+          const audio = new Audio(url)
+          audioRef.current = audio
+          audio.onended = () => {
+            if (gen === genRef.current) setSpeaking(false)
+            if (urlRef.current === url) {
+              URL.revokeObjectURL(url)
+              urlRef.current = null
+            }
+          }
+          audio.onerror = () => {
+            if (gen === genRef.current) setSpeaking(false)
+          }
+          return audio.play()
+        })
+        .catch(() => {
+          if (gen === genRef.current) setSpeaking(false)
+        })
     },
-    [supported, enabled, lang],
+    [supported, enabled, cancel],
   )
 
   const toggle = useCallback(() => {
@@ -114,21 +104,12 @@ export function TtsProvider({ children }: { children: ReactNode }) {
       } catch {
         /* ignore */
       }
-      if (!next) {
-        try {
-          window.speechSynthesis.cancel()
-        } catch {
-          /* ignore */
-        }
-      }
+      if (!next) cancel()
       return next
     })
-  }, [])
+  }, [cancel])
 
-  // Stop any speech when the language changes.
-  useEffect(() => {
-    cancel()
-  }, [lang, cancel])
+  useEffect(() => () => cancel(), [cancel])
 
   const value = useMemo<TtsValue>(
     () => ({ supported, enabled, speaking, toggle, speak, cancel }),

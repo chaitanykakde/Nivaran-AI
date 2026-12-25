@@ -41,7 +41,9 @@ def main() -> None:
         "EMBEDDING_TIMEOUT_SECONDS=3",
         "EMBEDDING_VERSION=gemini-embedding-001-v1",
         "RAG_SIMILARITY_FLOOR=0.72",
-        "LLM_PROVIDER=gemini",
+        "LLM_PROVIDER=deepseek",
+        "DEEPSEEK_BASE_URL=https://api-cdn.thehive.ai/api/v3",
+        "DEEPSEEK_MODEL=deepseek-ai/deepseek-v4.1-flash-1214",
     ]
     if route_ready:
         lines.append(f"SQS_ROUTE_READY_URL={route_ready}")

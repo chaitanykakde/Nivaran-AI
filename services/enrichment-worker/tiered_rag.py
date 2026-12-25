@@ -1,8 +1,11 @@
-"""Resolved-only, privacy-isolated tiered RAG."""
+"""Resolved/closed, privacy-isolated tiered RAG with an honest quality floor."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+VECTOR_OK_FLOOR = 0.72
+LEXICAL_OK_FLOOR = 0.45
 
 
 @dataclass(frozen=True)
@@ -55,12 +58,12 @@ def retrieve_tiered(
         similarity_floor = float(os.environ.get("RAG_SIMILARITY_FLOOR", default_floor))
     if degraded or conn is None:
         lexical = _lexical(conn, complaint_text, category_id, k) if conn is not None else []
-        health = "DEGRADED_VECTOR" if degraded else ("NOVEL_CASE" if not lexical else "OK")
+        health = "DEGRADED_VECTOR" if degraded else _health_for(lexical, vector_used=False)
         return RagSnapshot(precedents=lexical, context_health=health)
 
     literal = to_pgvector_literal(vector)
     found: list[Precedent] = []
-    if taluka_id:
+    if taluka_id and taluka_id != "UNMAPPED":
         found.extend(
             _vector_query(
                 conn,
@@ -68,7 +71,7 @@ def retrieve_tiered(
                 """
                 SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity
                 FROM grievances
-                WHERE status = 'RESOLVED'
+                WHERE status IN ('RESOLVED', 'CLOSED')
                   AND embedding IS NOT NULL
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
@@ -90,7 +93,7 @@ def retrieve_tiered(
                 """
                 SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity
                 FROM grievances
-                WHERE status = 'RESOLVED'
+                WHERE status IN ('RESOLVED', 'CLOSED')
                   AND embedding IS NOT NULL
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
@@ -115,9 +118,24 @@ def retrieve_tiered(
     if len(found) < k:
         found.extend(_lexical(conn, complaint_text, category_id, k - len(found), exclude=[p.grievance_id for p in found]))
 
-    if not found:
+    kept = [p for p in found if _passes_floor(p)]
+    if not kept:
         return RagSnapshot(precedents=[], context_health="NOVEL_CASE")
-    return RagSnapshot(precedents=found[:k], context_health="OK")
+    return RagSnapshot(precedents=kept[:k], context_health=_health_for(kept, vector_used=True))
+
+
+def _passes_floor(precedent: Precedent) -> bool:
+    if precedent.tier == "tier3":
+        return precedent.similarity >= LEXICAL_OK_FLOOR
+    return precedent.similarity >= VECTOR_OK_FLOOR
+
+
+def _health_for(precedents: list[Precedent], *, vector_used: bool) -> str:
+    if not precedents:
+        return "NOVEL_CASE"
+    if any(_passes_floor(p) for p in precedents):
+        return "OK"
+    return "NOVEL_CASE"
 
 
 def _vector_query(conn, literal, sql, params, tier, floor) -> list[Precedent]:
@@ -138,7 +156,7 @@ def _lexical(conn, text: str, category_id: str, k: int, exclude: list[str] | Non
         """
         SELECT grievance_id, similarity(complaint_text, %s) AS sim
         FROM grievances
-        WHERE status = 'RESOLVED'
+        WHERE status IN ('RESOLVED', 'CLOSED')
           AND sensitive = FALSE
           AND identity_hiding = FALSE
           AND category_id = %s
@@ -156,5 +174,5 @@ def _lexical(conn, text: str, category_id: str, k: int, exclude: list[str] | Non
             tier="tier3",
         )
         for row in rows
-        if float(_cell(row, "sim", 1) or 0.0) > 0.05
+        if float(_cell(row, "sim", 1) or 0.0) >= LEXICAL_OK_FLOOR
     ]

@@ -43,6 +43,15 @@ class DraftRecord:
     #: True once the taluka clarification has been asked — it is asked AT MOST ONCE
     #: per session (after that the draft advances with whatever location it has).
     taluka_prompted: bool = False
+    clarification_attempts: dict = field(default_factory=dict)
+    detected_language: str = "en"
+    intake_confidence: str = "MEDIUM"
+    location_confidence: str | None = None
+    needs_location_triage: bool = False
+    intent: str = "NEW_GRIEVANCE"
+    is_compound: bool = False
+    secondary_category_ids: list[str] = field(default_factory=list)
+    joint_work_order: bool = False
     ext_metadata: dict = field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -68,6 +77,15 @@ class GrievanceRecord:
     langfuse_trace_url: str | None = None  # Part 2 (nullable/unused in Part 1)
     submitted_at: datetime | None = None
     updated_at: datetime | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    needs_location_triage: bool = False
+    is_compound: bool = False
+    secondary_category_ids: list[str] = field(default_factory=list)
+    joint_work_order: bool = False
+    taluka_id: str | None = None
+    ext_metadata: dict = field(default_factory=dict)
 
 
 @dataclass

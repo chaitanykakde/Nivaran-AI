@@ -7,6 +7,7 @@ Paths follow the blueprint's /api/intake/session/* ingress group.
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import JSONResponse
 
 from nivaran_contracts import (
     ConfirmCommitResponse,
@@ -18,13 +19,33 @@ from nivaran_contracts import (
 
 from deps import get_repo, get_service
 from guards.auth import extract_stream_token, require_stream_token
+from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
 
 router = APIRouter(prefix="/api/intake/session", tags=["intake"])
 
 
+def _junk_block_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={"error": "junk_limited", "detail": JUNK_LIMIT_MESSAGE},
+    )
+
+
+def _guard_junk(request: Request, text: str) -> JSONResponse | None:
+    ip = client_ip(request)
+    if limiter.is_blocked(ip):
+        return _junk_block_response()
+    if is_unwanted_turn(text) and limiter.record_junk(ip):
+        return _junk_block_response()
+    return None
+
+
 @router.post("/start", response_model=DraftSessionResponse, response_model_exclude_none=False)
-def start_session(req: StartSessionRequest) -> DraftSessionResponse:
+def start_session(req: StartSessionRequest, request: Request):
     """Open a draft. Returns the raw stream_token ONCE; dedups by (channel, message_id)."""
+    blocked = _guard_junk(request, req.text)
+    if blocked is not None:
+        return blocked
     return get_service().start_session(req)
 
 
@@ -39,7 +60,10 @@ def reply(
     req: ReplyRequest,
     request: Request,
     stream_token: str | None = Query(default=None),
-) -> DraftSessionResponse:
+):
+    blocked = _guard_junk(request, req.text)
+    if blocked is not None:
+        return blocked
     draft = _authorized_draft(request, draft_id, stream_token)
     return get_service().reply(draft, req)
 

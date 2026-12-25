@@ -34,7 +34,8 @@ deploy_one() {
   echo "==> Syncing apps/$app/dist -> s3://$bucket"
   # Long-cache the hashed assets, no-cache the HTML entrypoint.
   aws s3 sync "$ROOT/apps/$app/dist/" "s3://$bucket/" --delete \
-    --exclude "index.html" --cache-control "public,max-age=31536000,immutable"
+    --exclude "index.html" --exclude "officer-app/*" --exclude "officer-release.apk" \
+    --cache-control "public,max-age=31536000,immutable"
   aws s3 cp "$ROOT/apps/$app/dist/index.html" "s3://$bucket/index.html" \
     --cache-control "no-cache"
   echo "==> Invalidating CloudFront $dist"

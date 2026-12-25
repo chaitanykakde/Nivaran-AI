@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from nivaran_contracts import (
     AiSystemAuditPayload,
     FeedbackRequest,
+    GrievanceStatus,
     PrivacyMode,
     ReplyRequest,
     StartSessionRequest,
@@ -31,7 +32,7 @@ def test_scrub_replaces_each_pii_type_with_typed_placeholder():
     r = scrub("call 9876543210 or me@test.com, PAN ABCDE1234F, aadhaar 1234 5678 9012, flat no 12")
     s = r.scrubbed_text
     assert "[PHONE]" in s
-    assert "[ID_REF]" in s      # email, PAN, aadhaar all collapse to [ID_REF]
+    assert "[EMAIL]" in s and "[PAN]" in s and "[AADHAAR]" in s
     assert "[ADDR_REF]" in s
     assert "9876543210" not in s and "me@test.com" not in s and "ABCDE1234F" not in s
 
@@ -88,15 +89,24 @@ def test_logged_in_query_flag_does_not_bypass_receipt():
 def test_service_guest_dispute_rejected_without_valid_receipt():
     svc = _new_service()
     # Drive a full commit to get a real grievance, then dispute with a wrong token.
-    start = svc.start_session(StartSessionRequest(channel="WEB", message_id="m1", text="water leak"))
+    start = svc.start_session(StartSessionRequest(channel="WEB", message_id="m1", text="water leak near the bus stand"))
     draft = svc._repo.get_draft(start.draft_id)  # type: ignore
-    svc.reply(draft, ReplyRequest(message_id="m2", text="near Nanded, fully stopped"))
+    svc.reply(draft, ReplyRequest(message_id="m2", text="Nanded"))
     commit = svc.confirm(draft)
     with pytest.raises(DraftServiceError) as ei:
         svc.feedback(commit.grievance_id, FeedbackRequest(decision="DISPUTE", receipt_token="bad"),
                      is_authenticated=False)
     assert ei.value.status_code == 403
-    # Correct receipt works.
+    with pytest.raises(DraftServiceError) as blocked:
+        svc.feedback(
+            commit.grievance_id,
+            FeedbackRequest(decision="DISPUTE", receipt_token=commit.receipt_token),
+            is_authenticated=False,
+        )
+    assert blocked.value.status_code == 409
+    grievance = svc._repo.get_grievance(commit.grievance_id)  # type: ignore
+    grievance.status = GrievanceStatus.RESOLVED
+    svc._repo.save_grievance(grievance)
     ok = svc.feedback(commit.grievance_id, FeedbackRequest(decision="DISPUTE", receipt_token=commit.receipt_token),
                       is_authenticated=False)
     assert ok.accepted is True

@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,7 @@ from nivaran_contracts.validation import validate_complaint_text
 from deps import get_intake_service
 from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify, extract_taluka
 from guards.cache import TTLCache
+from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
 from security import scrub
 
 router = APIRouter(prefix="/api/intake/agent", tags=["agent"])
@@ -55,10 +56,21 @@ class AnalyzeResponse(BaseModel):
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-def analyze(req: AnalyzeRequest):
+def analyze(req: AnalyzeRequest, request: Request):
+    ip = client_ip(request)
+    if limiter.is_blocked(ip):
+        return JSONResponse(
+            status_code=429,
+            content={"error": "junk_limited", "detail": JUNK_LIMIT_MESSAGE},
+        )
     # Completeness gate: junk/insufficient input -> ask for a description (no LLM call).
     ok, _reason = validate_complaint_text(req.text)
     if not ok:
+        if is_unwanted_turn(req.text) and limiter.record_junk(ip):
+            return JSONResponse(
+                status_code=429,
+                content={"error": "junk_limited", "detail": JUNK_LIMIT_MESSAGE},
+            )
         return JSONResponse(status_code=200, content={
             "mode": "needs_more_info",
             "questions": [tr("describe", detect_lang(req.text, req.language))],

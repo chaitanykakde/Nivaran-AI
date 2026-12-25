@@ -7,7 +7,7 @@ from .locks import (
     RAG_PUBLIC_STATUSES,
     is_policy_locked,
 )
-from .pii_scrubber import ScrubResult, scrub, scrub_text
+from .pii_scrubber import ScrubResult, embedding_text, scrub, scrub_text
 from .provider import CatalogProvider, CategoryPolicy, DepartmentRecord, TalukaRecord
 from .talukas import (
     TALUKA_DEVANAGARI_ALIASES,
@@ -26,6 +26,7 @@ __all__ = [
     "ScrubResult",
     "scrub",
     "scrub_text",
+    "embedding_text",
     "CatalogProvider",
     "CategoryPolicy",
     "DepartmentRecord",

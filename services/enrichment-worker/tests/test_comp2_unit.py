@@ -215,8 +215,11 @@ def test_default_attach_threshold_is_081():
         sensitive=False,
         identity_hiding=False,
     )
+    # cosine 0.7934 is inside the 0.78 near-miss band; without locality overlap
+    # the hard rule still blocks POST_CLOSURE_SPIKE and records CANDIDATE_RELATED.
     assert near_miss.action == "CREATE_NEW"
-    assert near_miss.reason_code == "CREATED_NEW"
+    assert near_miss.reason_code == "CANDIDATE_RELATED"
+    assert near_miss.best_active_cosine >= 0.78
 
     attached = decide_cluster(
         taluka_id="T015",

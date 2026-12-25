@@ -57,9 +57,12 @@ def test_clarify_then_confirm_with_round_tracking(catalog):
     assert 1 <= len(s["pending_questions"]) <= 3  # 2-3 grouped, never more than 3
     taluka = catalog.list_talukas()[0]
     s = svc.continue_intake("d1", f"it is in {taluka}")
-    assert s["status"] == "AWAITING_CONFIRM"
     assert s["extracted_slots"]["broad_location_taluka"] == taluka
-    assert s["clarification_round"] == 1
+    assert s["status"] == "NEEDS_INFO"
+    s = svc.continue_intake("d1", f"near the bus stand, {taluka} taluka, Nanded district")
+    assert s["status"] == "AWAITING_CONFIRM"
+    assert s["extracted_slots"]["broad_location_locality"]
+    assert s["clarification_round"] == 2
 
 
 def test_round_cap_forces_awaiting_confirm(catalog):
@@ -70,7 +73,7 @@ def test_round_cap_forces_awaiting_confirm(catalog):
         last = svc.continue_intake("d2", "still vague, no location given")
         assert len(last["pending_questions"]) <= 3
     assert last["clarification_round"] <= 3 + 5  # internal counter may advance
-    assert last["status"] == "AWAITING_CONFIRM"
+    assert last["status"] == "NEEDS_INFO"  # never skip missing location
 
 
 def test_manual_edit_and_pause_make_zero_llm_calls(catalog):

@@ -93,7 +93,8 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
       "पूर", "बाढ़", "पाणी साच"),
      _p("C027", "Disaster Management / Localised flooding / storm damage", "D019", C.CRITICAL)),
     # --- roads / lighting ---
-    (("pothole", "road", "रस्ता", "रस्त्या", "सड़क", "गड्ढा", "खड्डा", "खड्डे"),
+    (("pothole", "road damage", "damaged road", "road broken", "broken road",
+      "road", "रस्ता", "रस्त्या", "सड़क", "गड्ढा", "खड्डा", "खड्डे"),
      _p("C001", "Roads and Infrastructure / Potholes / damaged roads", "D001", C.HIGH)),
     (("footpath", "sidewalk", "pavement", "पदपथ"),
      _p("C002", "Roads and Infrastructure / Footpath / sidewalk damage", "D001", C.MEDIUM)),
@@ -163,6 +164,13 @@ def policy_for(category_id: str | None) -> CategoryPolicy | None:
     return None
 
 
+#: Location-only tokens that must not, by themselves, count as a second hazard.
+_WEAK_HAZARD_TOKENS: frozenset[str] = frozenset({
+    "road", "रस्ता", "रस्त्या", "सड़क", "बस", "दिवा", "लाईट", "बत्ती",
+    "नळ", "pipe", "current", "तार", "वीज", "school", "शाळा", "विद्यालय", "स्कूल",
+})
+
+
 def classify(scrubbed_text: str | None) -> CategoryPolicy | None:
     """Map scrubbed text to a canonical CategoryPolicy, or ``None`` when no civic
     keyword matches (caller then asks the citizen to describe the issue). Never
@@ -172,6 +180,41 @@ def classify(scrubbed_text: str | None) -> CategoryPolicy | None:
         if any(k in text for k in keywords):
             return policy
     return None
+
+
+def classify_all(scrubbed_text: str | None) -> list[CategoryPolicy]:
+    """Return every distinct category with a strong hazard keyword, sensitive-first."""
+    text = (scrubbed_text or "").lower()
+    found: list[CategoryPolicy] = []
+    seen: set[str] = set()
+    primary = classify(scrubbed_text)
+    if primary is not None:
+        found.append(primary)
+        seen.add(primary.category_id)
+    for keywords, policy in _RULES:
+        if policy.category_id in seen:
+            continue
+        strong = [k for k in keywords if k not in _WEAK_HAZARD_TOKENS]
+        if any(k in text for k in strong):
+            found.append(policy)
+            seen.add(policy.category_id)
+    if (
+        "C001" not in seen
+        and any(tok in text for tok in ("road", "रस्ता", "सड़क"))
+        and any(tok in text for tok in ("damage", "damaged", "broken", "crack", "pothole", "खड्डा"))
+    ):
+        road = policy_for("C001")
+        if road is not None:
+            found.append(road)
+    return found
+
+
+def compound_from_hits(hits: list[CategoryPolicy]) -> tuple[bool, list[str], bool]:
+    """Compound when 2+ distinct departments are clearly impacted."""
+    departments = {h.department_id for h in hits}
+    secondary = [h.category_id for h in hits[1:]]
+    is_compound = len(departments) >= 2 and len(hits) >= 2
+    return is_compound, secondary, is_compound
 
 
 def extract_taluka(text: str | None) -> str | None:
@@ -207,7 +250,7 @@ _LOCALITY_SUFFIX_RE = re.compile(
 )
 # A short proper-noun phrase right after a locational preposition / landmark word.
 _NEAR_RE = re.compile(
-    r"(?:near|beside|opposite|behind)\s+(?:the\s+)?"
+    r"\b(?:near|beside|opposite|behind)\s+(?:the\s+)?"
     r"([A-Z][\w]*(?:\s+[A-Z][\w]*){0,3})",
     re.IGNORECASE,
 )
@@ -220,13 +263,7 @@ def _ends_in_suffix(phrase: str) -> bool:
 
 
 def extract_locality(text: str | None) -> str | None:
-    """Best-effort OPTIONAL locality/landmark capture (never gates confirm).
-
-    Conservative: a Capitalised phrase ending in a place suffix (``Shivaji Nagar``,
-    ``Station Road``), else a short proper-noun phrase after near/beside/opposite.
-    Returns ``None`` when nothing clearly reads as a place, so it only ever adds
-    signal. A taluka name is never returned here (that is the taluka slot's job).
-    """
+    """Best-effort locality/landmark capture. Clause-bounded, never a taluka."""
     if not text:
         return None
     for m in _LOCALITY_SUFFIX_RE.finditer(text):
@@ -235,11 +272,142 @@ def extract_locality(text: str | None) -> str | None:
             return phrase[:80]
     m = _NEAR_RE.search(text)
     if m:
-        phrase = m.group(1).strip()
+        phrase = _bound_clause(m.group(1).strip())
         if phrase and scan_taluka(phrase) is None:
             return phrase[:80]
     return None
 
 
-__all__ = ["CategoryPolicy", "ClassifyResult", "classify", "policy_for", "extract_taluka",
-           "match_taluka", "extract_locality", "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]
+_UI_LOCATION_RE = re.compile(
+    r"^(?P<place>.+?),\s*.+?\s+taluka,\s*.+?\s+district\s*$",
+    re.IGNORECASE,
+)
+_NEAR_PLACE_RE = re.compile(
+    r"\b(?:near|beside|opposite|behind|next to|at|pe|par)\s+(?:the\s+)?(.{3,80})",
+    re.IGNORECASE,
+)
+_DEVANAGARI_NEAR_RE = re.compile(
+    r"(.{2,40}?)\s*(?:के पास|च्या जवळ|जवळ|नाका)",
+)
+_DEVANAGARI_PLACE_RE = re.compile(
+    r"([\u0900-\u097f]{2,}(?:\s+[\u0900-\u097f]{2,}){0,3}\s*"
+    r"(?:चौक|चौका|रोड|बाजार|बस स्टँड|बस स्टैंड|बस स्थानक|शाळा|मंदिर|रुग्णालय))",
+)
+_CLAUSE_CUT_RE = re.compile(
+    r"[,.;]|\b(?:since|for|and|because|call me|my id|drinking water|say|in)\b",
+    re.IGNORECASE,
+)
+_PLACE_CUE_RE = re.compile(
+    r"(near|beside|opposite|behind|next to|road|street|lane|nagar|colony|chowk|"
+    r"stand|apartment|building|block|ward|gali|market|hospital|school|temple|"
+    r"bus|station|पास|जवळ|रस्ता|नगर|चौक|गल्ली|बस|स्थानक|इमारत|ब्लॉक|वॉर्ड|"
+    r"बाजार|शाळा|मंदिर)",
+    re.IGNORECASE,
+)
+_VAGUE_PLACE_RE = re.compile(
+    r"(not sure|don't know|do not know|no idea|urgent|please help|still happening|"
+    r"our street|our lane|our area|this area|पता नहीं|माहित नाही)",
+    re.IGNORECASE,
+)
+_COMPLAINTISH_RE = re.compile(
+    r"\b(leak|leaking|garbage|pothole|water|drain|streetlight|broken|not working|"
+    r"problem|complaint|supply|stopped)\b",
+    re.IGNORECASE,
+)
+
+
+def _bound_clause(phrase: str) -> str:
+    text = _CLAUSE_CUT_RE.split(phrase, maxsplit=1)[0]
+    text = re.split(r"\s+for\s+\d|\s+for\s+(?:two|three|several)", text, maxsplit=1, flags=re.IGNORECASE)[0]
+    return re.sub(r"\s+", " ", text).strip(" ,.-")
+
+
+def _clean_place_phrase(phrase: str, taluka: str | None) -> str | None:
+    text = _bound_clause(phrase)
+    if taluka:
+        text = re.sub(rf"\b{re.escape(taluka)}\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(taluka|district)\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" ,.-")
+    if not text or len(text) < 3:
+        return None
+    if scan_taluka(text) is not None:
+        return None
+    if _VAGUE_PLACE_RE.search(text):
+        return None
+    if _COMPLAINTISH_RE.search(text) and not _PLACE_CUE_RE.search(text):
+        return None
+    return text[:80]
+
+
+def extract_exact_place(text: str | None, taluka: str | None = None) -> str | None:
+    """Capture the incident landmark/road/block. Required before confirm.
+
+    Prefers a structured UI reply, then a clause-bounded landmark in EN/HI/MR.
+    Complaint tails after a comma or time clause are discarded.
+    """
+    if not text:
+        return None
+    raw = text.strip()
+    latest = raw.split("\n")[-1].strip()
+    for candidate in (latest, raw):
+        ui = _UI_LOCATION_RE.match(candidate)
+        if ui:
+            ui_place = ui.group("place")
+            nested_near = None
+            for match in _NEAR_PLACE_RE.finditer(ui_place):
+                nested_near = match
+            if nested_near:
+                place = _clean_place_phrase(nested_near.group(1), taluka)
+                if place:
+                    return place
+            place = _clean_place_phrase(ui_place, taluka)
+            if place and len(place.split()) <= 8:
+                return place
+        dev_near = _DEVANAGARI_NEAR_RE.search(candidate)
+        if dev_near:
+            place = _clean_place_phrase(dev_near.group(1), taluka)
+            if place:
+                return place
+        dev_place = _DEVANAGARI_PLACE_RE.search(candidate)
+        if dev_place:
+            place = _clean_place_phrase(dev_place.group(1), taluka)
+            if place:
+                return place
+        near = _NEAR_PLACE_RE.search(candidate)
+        if near:
+            place = _clean_place_phrase(near.group(1), taluka)
+            if place:
+                return place
+        found = extract_locality(candidate)
+        if found:
+            cleaned = _clean_place_phrase(found, taluka)
+            if cleaned:
+                return cleaned
+        # Prefer a later landmark cue over a leading apology / correction clause.
+        later_near = None
+        for match in _NEAR_PLACE_RE.finditer(candidate):
+            later_near = match
+        if later_near:
+            place = _clean_place_phrase(later_near.group(1), taluka)
+            if place:
+                return place
+        if _VAGUE_PLACE_RE.search(candidate):
+            continue
+        if scan_taluka(candidate) and len(candidate.split()) <= 2:
+            continue
+        words = candidate.split()
+        if (
+            taluka
+            and 1 <= len(words) <= 8
+            and _PLACE_CUE_RE.search(candidate)
+            and not _COMPLAINTISH_RE.search(candidate)
+        ):
+            place = _clean_place_phrase(candidate, taluka)
+            if place:
+                return place
+    return None
+
+
+__all__ = ["CategoryPolicy", "ClassifyResult", "classify", "classify_all", "compound_from_hits",
+           "policy_for", "extract_taluka", "match_taluka", "extract_locality", "extract_exact_place",
+           "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]

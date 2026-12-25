@@ -6,15 +6,18 @@ export function MicButton({
   disabled,
   onClick,
   size = 'lg',
+  level = 0,
 }: {
   listening: boolean
   disabled?: boolean
   onClick: () => void
   size?: 'lg' | 'sm'
+  level?: number
 }) {
   const { t } = useI18n()
   const lg = size === 'lg'
   const dim = lg ? 'h-24 w-24' : 'h-12 w-12'
+  const pulse = 1 + Math.min(0.18, level * 0.22)
 
   return (
     <div className="relative grid place-items-center">
@@ -22,7 +25,7 @@ export function MicButton({
         <>
           <span
             className={`absolute ${dim} rounded-full bg-brand-500/25 motion-safe:animate-pulsering`}
-            style={{ animationDelay: '0s' }}
+            style={{ animationDelay: '0s', transform: `scale(${pulse})` }}
             aria-hidden="true"
           />
           <span
@@ -72,17 +75,20 @@ export function MicButton({
 }
 
 /** Animated waveform-style bars indicator (indigo accent). */
-export function ListeningBars() {
+export function ListeningBars({ level = 0 }: { level?: number }) {
   const heights = [10, 18, 14, 22, 12]
   return (
     <div className="flex h-5 items-center gap-[3px]" aria-hidden="true">
-      {heights.map((h, i) => (
-        <span
-          key={i}
-          className="w-[3px] origin-center rounded-full bg-brand-600 motion-safe:animate-bars dark:bg-brand-400"
-          style={{ height: h, animationDelay: `${i * 0.12}s` }}
-        />
-      ))}
+      {heights.map((h, i) => {
+        const live = Math.max(0.28, Math.min(1, 0.35 + level * (0.7 + (i % 3) * 0.15)))
+        return (
+          <span
+            key={i}
+            className="w-[3px] origin-center rounded-full bg-brand-600 transition-transform duration-75 dark:bg-brand-400"
+            style={{ height: h, transform: `scaleY(${level > 0.04 ? live : 0.35})` }}
+          />
+        )
+      })}
     </div>
   )
 }

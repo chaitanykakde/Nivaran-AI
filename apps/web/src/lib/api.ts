@@ -5,7 +5,9 @@
 //  - `stream_token` is returned ONLY by /start and is kept in memory by the
 //    caller (ApiError never logs it; we pass it as a query param per contract).
 //  - `receipt_token` is shown ONCE and is never persisted by this client.
-//  - Only transcript TEXT is ever sent — raw audio never leaves the device.
+//  - Intake still sends transcript TEXT. Voice clips go only to /api/speech/stt
+//    for Deepgram transcription and are discarded; they are never stored.
+//  - The Deepgram API key stays on the server.
 
 import type {
   Category,
@@ -40,6 +42,15 @@ export class ApiError extends Error {
 
   get isRateLimited() {
     return this.status === 429
+  }
+
+  get isJunkLimited() {
+    return (
+      this.status === 429 &&
+      !!this.body &&
+      typeof this.body === 'object' &&
+      (this.body as { error?: string }).error === 'junk_limited'
+    )
   }
 }
 
@@ -76,10 +87,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (res.status === 429) {
+    let limitedBody: unknown = null
+    const limitedText = await res.text()
+    if (limitedText) {
+      try {
+        limitedBody = JSON.parse(limitedText)
+      } catch {
+        limitedBody = limitedText
+      }
+    }
+    const junk =
+      limitedBody &&
+      typeof limitedBody === 'object' &&
+      (limitedBody as { error?: string }).error === 'junk_limited'
+    const detail =
+      limitedBody && typeof limitedBody === 'object' && 'detail' in limitedBody
+        ? String((limitedBody as { detail: unknown }).detail)
+        : junk
+          ? 'Your limit is exhausted. Please try after some time.'
+          : 'Rate limited — please wait a moment and try again.'
     const retryAfter = res.headers.get('Retry-After')
     const seconds = retryAfter ? Number.parseInt(retryAfter, 10) : undefined
-    throw new ApiError('Rate limited — please wait a moment and try again.', 429, {
-      retryAfterSeconds: Number.isFinite(seconds) ? seconds : undefined,
+    throw new ApiError(detail, 429, {
+      retryAfterSeconds: junk ? undefined : Number.isFinite(seconds) ? seconds : undefined,
+      body: limitedBody,
     })
   }
 
@@ -194,5 +225,65 @@ export const api = {
     return request<{ categories: Category[] }>('/api/reference/categories').then(
       (r) => r.categories ?? [],
     )
+  },
+
+  async transcribe(blob: Blob): Promise<{ transcript: string; language: LanguageCode }> {
+    let res: Response
+    try {
+      res = await fetch(`${API_BASE}/api/speech/stt`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': blob.type || 'audio/webm',
+        },
+        body: blob,
+      })
+    } catch (err) {
+      throw new ApiError(
+        `Network error — could not reach the service. ${
+          err instanceof Error ? err.message : ''
+        }`.trim(),
+        0,
+      )
+    }
+    const data = await res.json().catch(() => null)
+    if (!res.ok) {
+      const detail =
+        data && typeof data === 'object' && 'detail' in data
+          ? String((data as { detail: unknown }).detail)
+          : `Request failed (${res.status}).`
+      throw new ApiError(detail, res.status, { body: data })
+    }
+    const transcript = String((data as { transcript?: string })?.transcript || '').trim()
+    const language = (data as { language?: LanguageCode })?.language
+    return {
+      transcript,
+      language: language === 'hi' || language === 'mr' || language === 'en' ? language : 'en',
+    }
+  },
+
+  async synthesize(text: string, language: LanguageCode): Promise<Blob> {
+    let res: Response
+    try {
+      res = await fetch(`${API_BASE}/api/speech/tts`, {
+        method: 'POST',
+        headers: {
+          Accept: 'audio/mpeg',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ text, language }),
+      })
+    } catch (err) {
+      throw new ApiError(
+        `Network error — could not reach the service. ${
+          err instanceof Error ? err.message : ''
+        }`.trim(),
+        0,
+      )
+    }
+    if (!res.ok) {
+      throw new ApiError(`Speech playback failed (${res.status}).`, res.status)
+    }
+    return res.blob()
   },
 }

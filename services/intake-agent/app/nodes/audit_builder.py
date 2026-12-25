@@ -13,6 +13,15 @@ from typing import Any
 from nivaran_contracts import AI_SYSTEM_ACTOR
 
 
+def _default_model() -> str:
+    provider = os.environ.get("LLM_PROVIDER", "mock").strip().lower()
+    if provider in {"deepseek", "openai_compat"}:
+        return os.environ.get("DEEPSEEK_MODEL", "deepseek-ai/deepseek-v4.1-flash-1214")
+    if provider == "gemini":
+        return os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    return "mock"
+
+
 def build_audit(state: dict[str, Any], *, model: str | None = None) -> dict[str, Any]:
     slots = state.get("extracted_slots", {})
     locks = state.get("policy_locks", {})
@@ -20,7 +29,7 @@ def build_audit(state: dict[str, Any], *, model: str | None = None) -> dict[str,
     payload = {
         "actor": AI_SYSTEM_ACTOR,
         "action": "intake.parsed",
-        "model": model or os.environ.get("GEMINI_MODEL", "mock"),
+        "model": model or _default_model(),
         "confidence": float(state.get("confidence", 0.0)),
         "reasoning": prior.get("reasoning", ""),  # PII-free, from the LLM node
         "category_id": slots.get("category_id"),

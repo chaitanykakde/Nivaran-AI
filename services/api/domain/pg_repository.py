@@ -42,8 +42,6 @@ class PostgresRepository(Repository):
             kwargs["prepare_threshold"] = None
         return psycopg.connect(self._dsn, **kwargs)
 
-    # --- drafts ----------------------------------------------------------
-
     def create_draft(self, draft: DraftRecord) -> DraftRecord:
         with self._conn() as c:
             c.execute(
@@ -51,18 +49,31 @@ class PostgresRepository(Repository):
                    (draft_id, channel, idempotency_key, status, stream_token_hash, loop_round,
                     category_id, responsible_department_id, broad_location_taluka, broad_location_locality,
                     urgency, privacy_mode, anon_relay_token, scrubbed_summary, scrubbed_text,
-                    pending_questions, missing_fields, created_at, updated_at, expires_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    pending_questions, missing_fields, created_at, updated_at, expires_at,
+                    language_code, detected_language, intake_confidence, location_confidence,
+                    needs_location_triage, clarification_attempts, intent, is_compound,
+                    secondary_category_ids, joint_work_order, ext_metadata)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                           %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (draft.draft_id, draft.channel, draft.idempotency_key, _s(draft.status),
                  draft.stream_token_hash, draft.loop_round, draft.category_id,
                  draft.responsible_department_id, draft.broad_location_taluka, draft.broad_location_locality,
                  _s(draft.urgency), _s(draft.privacy_mode), draft.anon_relay_token, draft.scrubbed_summary,
                  draft.scrubbed_text, Json(draft.pending_questions), Json(draft.missing_fields),
-                 draft.created_at, draft.updated_at, draft.expires_at),
+                 draft.created_at, draft.updated_at, draft.expires_at,
+                 draft.language_code, draft.detected_language, draft.intake_confidence,
+                 draft.location_confidence, draft.needs_location_triage, Json(draft.clarification_attempts),
+                 draft.intent, draft.is_compound, draft.secondary_category_ids, draft.joint_work_order,
+                 Json({
+                     "taluka_prompted": draft.taluka_prompted,
+                     "clarification_attempts": draft.clarification_attempts,
+                     "detected_language": draft.detected_language,
+                 })),
             )
         return draft
 
     def _row_to_draft(self, r: dict) -> DraftRecord:
+        meta = r.get("ext_metadata") or {}
         return DraftRecord(
             draft_id=str(r["draft_id"]), channel=r["channel"], idempotency_key=r["idempotency_key"],
             status=DraftStatus(r["status"]), stream_token_hash=r["stream_token_hash"],
@@ -74,6 +85,18 @@ class PostgresRepository(Repository):
             scrubbed_text=r["scrubbed_text"], pending_questions=r["pending_questions"] or [],
             missing_fields=r["missing_fields"] or [], created_at=r["created_at"],
             updated_at=r["updated_at"], expires_at=r["expires_at"],
+            language_code=r.get("language_code") or "en",
+            detected_language=r.get("detected_language") or r.get("language_code") or "en",
+            intake_confidence=r.get("intake_confidence") or "MEDIUM",
+            location_confidence=r.get("location_confidence"),
+            needs_location_triage=bool(r.get("needs_location_triage")),
+            clarification_attempts=r.get("clarification_attempts") or meta.get("clarification_attempts") or {},
+            taluka_prompted=bool(meta.get("taluka_prompted")),
+            intent=r.get("intent") or "NEW_GRIEVANCE",
+            is_compound=bool(r.get("is_compound")),
+            secondary_category_ids=list(r.get("secondary_category_ids") or []),
+            joint_work_order=bool(r.get("joint_work_order")),
+            ext_metadata=meta,
         )
 
     def get_draft(self, draft_id: str) -> DraftRecord | None:
@@ -88,11 +111,23 @@ class PostgresRepository(Repository):
                    category_id=%s, responsible_department_id=%s, broad_location_taluka=%s,
                    broad_location_locality=%s, urgency=%s, privacy_mode=%s, anon_relay_token=%s,
                    scrubbed_summary=%s, scrubbed_text=%s, pending_questions=%s, missing_fields=%s,
+                   language_code=%s, detected_language=%s, intake_confidence=%s, location_confidence=%s,
+                   needs_location_triage=%s, clarification_attempts=%s, intent=%s, is_compound=%s,
+                   secondary_category_ids=%s, joint_work_order=%s, ext_metadata=%s,
                    updated_at=now() WHERE draft_id=%s""",
                 (_s(draft.status), draft.stream_token_hash, draft.loop_round, draft.category_id,
                  draft.responsible_department_id, draft.broad_location_taluka, draft.broad_location_locality,
                  _s(draft.urgency), _s(draft.privacy_mode), draft.anon_relay_token, draft.scrubbed_summary,
-                 draft.scrubbed_text, Json(draft.pending_questions), Json(draft.missing_fields), draft.draft_id),
+                 draft.scrubbed_text, Json(draft.pending_questions), Json(draft.missing_fields),
+                 draft.language_code, draft.detected_language, draft.intake_confidence,
+                 draft.location_confidence, draft.needs_location_triage, Json(draft.clarification_attempts),
+                 draft.intent, draft.is_compound, draft.secondary_category_ids, draft.joint_work_order,
+                 Json({
+                     "taluka_prompted": draft.taluka_prompted,
+                     "clarification_attempts": draft.clarification_attempts,
+                     "detected_language": draft.detected_language,
+                 }),
+                 draft.draft_id),
             )
         return draft
 
@@ -101,8 +136,6 @@ class PostgresRepository(Repository):
             r = c.execute("SELECT * FROM intake_drafts WHERE idempotency_key=%s LIMIT 1",
                           (idempotency_key,)).fetchone()
         return self._row_to_draft(r) if r else None
-
-    # --- grievances ------------------------------------------------------
 
     def next_grievance_id(self, year: int) -> str:
         with self._conn() as c:
@@ -119,12 +152,17 @@ class PostgresRepository(Repository):
                 """INSERT INTO grievances
                    (grievance_id, draft_id, category_id, responsible_department_id, broad_location_taluka,
                     broad_location_locality, priority, privacy_mode, anon_relay_token, sensitive,
-                    identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url, submitted_at, updated_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url,
+                    submitted_at, updated_at, language_code, detected_language, intake_confidence,
+                    location_confidence, needs_location_triage, is_compound, secondary_category_ids,
+                    joint_work_order, ext_metadata)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (g.grievance_id, g.draft_id, g.category_id, g.responsible_department_id, g.broad_location_taluka,
                  g.broad_location_locality, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
                  g.identity_hiding, g.scrubbed_summary, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
-                 g.submitted_at, g.updated_at),
+                 g.submitted_at, g.updated_at, g.detected_language, g.detected_language, g.intake_confidence,
+                 g.location_confidence, g.needs_location_triage, g.is_compound, g.secondary_category_ids,
+                 g.joint_work_order, Json(g.ext_metadata or {})),
             )
         return g
 
@@ -141,6 +179,15 @@ class PostgresRepository(Repository):
             anon_relay_token=r["anon_relay_token"], sensitive=r["sensitive"], identity_hiding=r["identity_hiding"],
             scrubbed_summary=r["scrubbed_summary"], status=GrievanceStatus(r["status"]),
             langfuse_trace_url=r["langfuse_trace_url"], submitted_at=r["submitted_at"], updated_at=r["updated_at"],
+            detected_language=r.get("detected_language"),
+            intake_confidence=r.get("intake_confidence"),
+            location_confidence=r.get("location_confidence"),
+            needs_location_triage=bool(r.get("needs_location_triage")),
+            is_compound=bool(r.get("is_compound")),
+            secondary_category_ids=list(r.get("secondary_category_ids") or []),
+            joint_work_order=bool(r.get("joint_work_order")),
+            taluka_id=r.get("taluka_id"),
+            ext_metadata=r.get("ext_metadata") or {},
         )
 
     def save_grievance(self, g: GrievanceRecord) -> GrievanceRecord:
@@ -148,8 +195,6 @@ class PostgresRepository(Repository):
             c.execute("UPDATE grievances SET status=%s, updated_at=now() WHERE grievance_id=%s",
                       (_s(g.status), g.grievance_id))
         return g
-
-    # --- receipts --------------------------------------------------------
 
     def add_receipt(self, grievance_id: str, raw_token: str, expires_at: datetime) -> ReceiptRecord:
         th = hash_token(raw_token)
@@ -168,8 +213,6 @@ class PostgresRepository(Repository):
                 (grievance_id,),
             ).fetchall()
         return any(verify_token(raw_token, row["token_hash"]) for row in rows)
-
-    # --- audit -----------------------------------------------------------
 
     def add_audit(self, record: AuditRecord) -> AuditRecord:
         with self._conn() as c:

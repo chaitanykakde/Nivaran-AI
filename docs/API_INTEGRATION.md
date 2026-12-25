@@ -21,7 +21,7 @@ DEEPGRAM_API_KEY=<your own Deepgram key>
 # ONLY if you build the officer/admin screen (not the citizen app)
 OFFICER_API_TOKEN=<officer token — request from the backend/ops team, never commit it>
 ```
-**Never put backend secrets in a client app** (`GEMINI_API_KEY`, `DATABASE_URL`/RDS password, AWS keys, `NIVARAN_*`, `LANGFUSE_*`) — they are server-side only and would be exposed to users.
+**Never put backend secrets in a client app** (`DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `DATABASE_URL`/RDS password, AWS keys, `NIVARAN_*`, `LANGFUSE_*`) — they are server-side only and would be exposed to users.
 
 ## Conventions
 - **Content-Type:** `application/json` for all request bodies; all responses are JSON.

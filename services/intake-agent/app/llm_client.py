@@ -1,10 +1,11 @@
 """Provider-agnostic LLM adapter.
 
-LLM_PROVIDER = gemini | openai_compat | mock
-  - gemini (default in cloud/integration): Google Generative Language REST API,
-    strict JSON mode, validated into LLMExtraction, with timeout + one retry.
+LLM_PROVIDER = deepseek | gemini | openai_compat | mock
+  - deepseek (cloud/integration default): DeepSeek Chat Completions, JSON mode,
+    with Gemini as fallback when DeepSeek is missing or fails.
+  - gemini: Google Generative Language REST API only.
   - mock: deterministic, offline, catalog-grounded keyword matcher for unit tests.
-  - openai_compat: thin OpenAI-compatible chat/JSON adapter (optional).
+  - openai_compat: alias for the DeepSeek OpenAI-compatible adapter.
 
 No raw audio, no embeddings. Only scrubbed text + a compact catalog projection
 are ever sent to the model.
@@ -20,6 +21,7 @@ from schemas import LLMExtraction
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-ai/deepseek-v4.1-flash-1214"
 
 
 def _loads_lenient(text: str) -> dict:
@@ -83,18 +85,12 @@ class GeminiClient(LLMClient):
     def _call(self, prompt: str) -> str:
         """Call the Gemini Interactions API and return the model's text output."""
         from nivaran_catalog.gemini_failover import post_gemini
+        from nivaran_catalog.llm_complete import gemini_interactions_text
 
         body = {"model": self.model, "input": prompt}
         resp = post_gemini(GEMINI_ENDPOINT, json_body=body, timeout=self.timeout)
         resp.raise_for_status()
-        data = resp.json()
-        texts: list[str] = []
-        for step in data.get("steps", []):
-            if step.get("type") == "model_output":
-                for part in step.get("content", []):
-                    if part.get("type") == "text" and part.get("text"):
-                        texts.append(part["text"])
-        return "".join(texts).strip()
+        return gemini_interactions_text(resp.json())
 
     def extract(self, scrubbed_text: str, projection: dict[str, Any]) -> LLMExtraction:
         prompt = _build_prompt(scrubbed_text, projection)
@@ -105,8 +101,82 @@ class GeminiClient(LLMClient):
                 return LLMExtraction.model_validate(_loads_lenient(raw))
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
-        # Deterministic low-confidence fallback keeps the graph alive on LLM failure.
         raise LLMError(f"Gemini extraction failed: {last_err}")
+
+
+class DeepSeekClient(LLMClient):
+    def __init__(
+        self,
+        model: str | None = None,
+        timeout: float = 20.0,
+        max_retries: int = 1,
+    ) -> None:
+        from nivaran_catalog.deepseek_client import deepseek_api_keys, deepseek_model
+
+        if not deepseek_api_keys():
+            raise RuntimeError("DEEPSEEK_API_KEY / DEEPSEEK_API_KEYS is not set")
+        self.model = model or deepseek_model()
+        self.timeout = timeout
+        self.max_retries = max_retries
+
+    def _call(self, prompt: str) -> str:
+        from nivaran_catalog.deepseek_client import deepseek_message_text, post_deepseek_chat
+
+        resp = post_deepseek_chat(prompt, timeout=self.timeout, model=self.model)
+        return deepseek_message_text(resp.json())
+
+    def extract(self, scrubbed_text: str, projection: dict[str, Any]) -> LLMExtraction:
+        prompt = _build_prompt(scrubbed_text, projection)
+        last_err: Exception | None = None
+        for _ in range(self.max_retries + 1):
+            try:
+                raw = self._call(prompt)
+                return LLMExtraction.model_validate(_loads_lenient(raw))
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        raise LLMError(f"DeepSeek extraction failed: {last_err}")
+
+
+class FallbackLLMClient(LLMClient):
+    """DeepSeek primary, Gemini fallback. Records the model that actually answered."""
+
+    def __init__(
+        self,
+        timeout: float = 20.0,
+        max_retries: int = 1,
+    ) -> None:
+        from nivaran_catalog.deepseek_client import deepseek_api_keys, deepseek_model
+        from nivaran_catalog.gemini_failover import gemini_api_keys
+
+        if not deepseek_api_keys() and not gemini_api_keys():
+            raise RuntimeError(
+                "DEEPSEEK_API_KEY is not set and GEMINI_API_KEY / GOOGLE_API_KEY is not set"
+            )
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.model = deepseek_model() if deepseek_api_keys() else (
+            os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        )
+        self._deepseek = DeepSeekClient(timeout=timeout, max_retries=max_retries) if deepseek_api_keys() else None
+        self._gemini = GeminiClient(timeout=timeout, max_retries=max_retries) if gemini_api_keys() else None
+
+    def extract(self, scrubbed_text: str, projection: dict[str, Any]) -> LLMExtraction:
+        last_err: Exception | None = None
+        if self._deepseek is not None:
+            try:
+                result = self._deepseek.extract(scrubbed_text, projection)
+                self.model = self._deepseek.model
+                return result
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        if self._gemini is not None:
+            try:
+                result = self._gemini.extract(scrubbed_text, projection)
+                self.model = self._gemini.model
+                return result
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        raise LLMError(f"DeepSeek primary and Gemini fallback failed: {last_err}")
 
 
 class MockLLMClient(LLMClient):
@@ -149,13 +219,21 @@ class LLMError(RuntimeError):
 
 def build_llm_client(provider: str | None = None) -> LLMClient:
     provider = (provider or os.environ.get("LLM_PROVIDER", "mock")).lower()
+    if provider in ("deepseek", "openai_compat"):
+        return FallbackLLMClient()
     if provider == "gemini":
         return GeminiClient()
     if provider in ("mock", "offline", ""):
         return MockLLMClient()
-    if provider == "openai_compat":
-        raise NotImplementedError("openai_compat provider is a stub for Part 1")
     raise ValueError(f"unknown LLM_PROVIDER: {provider}")
 
 
-__all__ = ["LLMClient", "GeminiClient", "MockLLMClient", "LLMError", "build_llm_client"]
+__all__ = [
+    "LLMClient",
+    "GeminiClient",
+    "DeepSeekClient",
+    "FallbackLLMClient",
+    "MockLLMClient",
+    "LLMError",
+    "build_llm_client",
+]

@@ -36,15 +36,16 @@ def test_full_happy_path_flow():
     assert 1 <= len(body["questions"]) <= 3           # 2-3 grouped questions, never >3
     assert body["draft_card"]["category_id"] == "C003"  # water pipe leak -> Pipeline leakage
 
-    # 2) reply with the missing location -> AWAITING_CONFIRM, no more questions
+    # 2) reply with taluka + exact place -> AWAITING_CONFIRM, no more questions
     r = client.post(f"/api/intake/session/{draft_id}/reply?stream_token={token}", json={
-        "message_id": "flow-1-r", "text": "It is near Nanded bus stand, supply fully stopped",
+        "message_id": "flow-1-r", "text": "central bus stand, Nanded taluka, Nanded district",
     })
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "AWAITING_CONFIRM"
     assert body["questions"] == []
     assert body["draft_card"]["broad_location_taluka"] == "Nanded"
+    assert body["draft_card"]["broad_location_locality"]
 
     # 3) confirm -> #GRV + one-time receipt + SUBMITTED, and SQS handoff published
     r = client.post(f"/api/intake/session/{draft_id}/confirm?stream_token={token}")
@@ -111,12 +112,14 @@ def test_clarification_rounds_capped_at_three():
     token = r.json()["stream_token"]
     assert r.json()["draft_card"]["category_id"] == "C004"
     last = None
-    for i in range(5):  # push well past the cap
+    for i in range(5):  # push well past the old cap
         last = client.post(f"/api/intake/session/{draft_id}/reply?stream_token={token}", json={
             "message_id": f"cap-1-{i}", "text": "it is still happening, not sure of the area",
         }).json()
-    assert last["loop_round"] <= 3
-    assert last["status"] == "AWAITING_CONFIRM"  # cap forces readiness
+    assert last["status"] == "NEEDS_INFO"  # never skip exact location
+    assert "broad_location_locality" in last["missing_required_fields"]
+    blocked = client.post(f"/api/intake/session/{draft_id}/confirm?stream_token={token}")
+    assert blocked.status_code == 409
 
 
 def test_taluka_in_initial_complaint_is_autofilled_without_reasking():
@@ -145,8 +148,9 @@ def test_taluka_in_marathi_complaint_is_autofilled_without_reasking():
     body = r.json()
     assert body["draft_card"]["category_id"] == "C003"
     assert body["draft_card"]["broad_location_taluka"] == "Mukhed"
-    assert body["status"] == "AWAITING_CONFIRM"
-    assert body["questions"] == []
+    assert body["status"] == "NEEDS_INFO"
+    assert "broad_location_locality" in body["missing_required_fields"]
+    assert body["questions"]
 
 
 def test_taluka_named_in_a_reply_is_autofilled():
@@ -160,7 +164,14 @@ def test_taluka_named_in_a_reply_is_autofilled():
         json={"message_id": "taluka-reply-r", "text": "it is in Degloor"},
     ).json()
     assert body["draft_card"]["broad_location_taluka"] == "Degloor"
+    assert body["status"] == "NEEDS_INFO"
+    assert "broad_location_locality" in body["missing_required_fields"]
+    body = client.post(
+        f"/api/intake/session/{draft_id}/reply?stream_token={token}",
+        json={"message_id": "taluka-reply-place", "text": "near the bus stand, Degloor taluka, Nanded district"},
+    ).json()
     assert body["status"] == "AWAITING_CONFIRM"
+    assert body["draft_card"]["broad_location_locality"]
 
 
 def test_junk_input_never_becomes_a_grievance():

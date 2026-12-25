@@ -68,5 +68,15 @@ export function guardGrievance(raw: string): GuardResult {
 export function guardReply(raw: string): GuardResult {
   const text = raw.trim()
   if (!text) return { ok: false, reason: 'empty' }
+  const normalized = text
+    .toLowerCase()
+    .replace(/[!.,?;:'"()\-–—…]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (GREETINGS.has(normalized)) return { ok: false, reason: 'greeting' }
+  const words = normalized.split(' ')
+  if (words.length <= 3 && words.every((w) => GREETINGS.has(w))) {
+    return { ok: false, reason: 'greeting' }
+  }
   return { ok: true }
 }

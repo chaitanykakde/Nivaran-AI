@@ -7,6 +7,7 @@ import sys
 # Effectively disable the global rate limiter for the shared-app tests (they make
 # many requests from one client IP). The dedicated rate-limit test uses its own app.
 os.environ["RATE_LIMIT_PER_MIN"] = "1000000"
+os.environ.setdefault("JUNK_STRIKE_LIMIT", "1000")
 
 API_DIR = pathlib.Path(__file__).resolve().parents[1]  # services/api
 if str(API_DIR) not in sys.path:

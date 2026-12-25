@@ -37,6 +37,8 @@ def evaluate(
     department_id: str | None,
     status: str | None = None,
     context_health: str | None = None,
+    is_compound: bool = False,
+    unmapped_location: bool = False,
 ) -> PolicyDecision:
     policy = catalog.category(category_id)
     if policy is None:
@@ -52,8 +54,9 @@ def evaluate(
             lane="HUMAN_QUEUE",
             reason_code="DEGRADED_POLICY",
         )
-    # Catalog wins over intake tags. D020 only when the category itself maps there.
-    dept = catalog.resolve_department(policy.department_id)
+    # Catalog wins over intake tags. D020 only when the category itself maps there,
+    # or when the complaint is a compound multi-department hazard.
+    dept = "D020" if is_compound else catalog.resolve_department(policy.department_id)
     locked, reasons = is_policy_locked(
         category_id=policy.category_id,
         sensitive=policy.sensitive,
@@ -63,7 +66,20 @@ def evaluate(
         status=status,
         context_health=context_health,
     )
-    reason_code = reasons[0] if reasons else "ELIGIBLE_AUTO"
+    extra: list[str] = list(reasons)
+    if is_compound:
+        extra.append("MULTI_DEPT_COORDINATION")
+        locked = True
+    if unmapped_location:
+        extra.append("UNMAPPED_LOCATION_TRIAGE")
+        locked = True
+    reasons = tuple(dict.fromkeys(extra))
+    if unmapped_location:
+        reason_code = "UNMAPPED_LOCATION_TRIAGE"
+    elif is_compound:
+        reason_code = "MULTI_DEPT_COORDINATION"
+    else:
+        reason_code = reasons[0] if reasons else "ELIGIBLE_AUTO"
     return PolicyDecision(
         category_id=policy.category_id,
         department_id=dept,

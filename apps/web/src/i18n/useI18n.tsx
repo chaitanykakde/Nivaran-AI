@@ -19,11 +19,9 @@ interface I18nValue {
 }
 
 const I18nContext = createContext<I18nValue | null>(null)
-const LANG_KEY = 'nivaran.lang'
 
 function initialLang(): LanguageCode {
-  const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(LANG_KEY) : null
-  if (saved === 'en' || saved === 'hi' || saved === 'mr') return saved
+  // Language is detected from speech/text. No picker is shown by default.
   return 'en'
 }
 
@@ -32,11 +30,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const setLang = useCallback((l: LanguageCode) => {
     setLangState(l)
-    try {
-      localStorage.setItem(LANG_KEY, l)
-    } catch {
-      /* ignore */
-    }
     document.documentElement.lang = l
   }, [])
 
