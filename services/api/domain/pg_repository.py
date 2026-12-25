@@ -71,7 +71,7 @@ class PostgresRepository(Repository):
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
                      "fallback_reason": draft.fallback_reason,
-                 }),
+                 })),
             )
         return draft
 
