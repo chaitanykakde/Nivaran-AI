@@ -71,6 +71,8 @@ class PostgresRepository(Repository):
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
                      "fallback_reason": draft.fallback_reason,
+                     "sensitive": draft.sensitive,
+                     "identity_hiding": draft.identity_hiding,
                  })),
             )
         return draft
@@ -97,6 +99,8 @@ class PostgresRepository(Repository):
             taluka_prompted=bool(meta.get("taluka_prompted")),
             taluka_id=meta.get("taluka_id"),
             fallback_reason=meta.get("fallback_reason"),
+            sensitive=bool(meta.get("sensitive")),
+            identity_hiding=bool(meta.get("identity_hiding")),
             intent=r.get("intent") or "NEW_GRIEVANCE",
             is_compound=bool(r.get("is_compound")),
             secondary_category_ids=list(r.get("secondary_category_ids") or []),
@@ -134,6 +138,8 @@ class PostgresRepository(Repository):
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
                      "fallback_reason": draft.fallback_reason,
+                     "sensitive": draft.sensitive,
+                     "identity_hiding": draft.identity_hiding,
                  }),
                  draft.draft_id),
             )
