@@ -31,12 +31,16 @@ export default function App() {
 
       <Header tab={tab} onTab={setTab} />
 
-      <div className="border-b border-brand-100 bg-brand-50/80 px-4 py-2 text-center text-xs font-semibold tracking-wide text-brand-800 dark:border-brand-900/40 dark:bg-brand-950/40 dark:text-brand-200">
+      <div className="flex items-center justify-center gap-2 border-b border-brand-100 bg-brand-50/80 px-4 py-2 text-center text-xs font-semibold tracking-wide text-brand-800 dark:border-brand-900/40 dark:bg-brand-950/40 dark:text-brand-200">
+        <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+          <span className="absolute inline-flex h-full w-full rounded-full bg-brand-500/60 motion-safe:animate-ping" />
+          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-brand-600" />
+        </span>
         {t('civicBanner')}
       </div>
 
       <main className="mx-auto grid w-full max-w-6xl flex-1 gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <section className="card min-h-[70vh] p-4 sm:p-8">
+        <section className="card min-h-[70vh] p-4 shadow-card-hover sm:p-8">
           <div key={tab} className="animate-fadeup">
             {tab === 'report' ? (
               <ReportView onCheckStatus={goToStatus} />
@@ -62,7 +66,7 @@ export default function App() {
             <ol className="space-y-4 px-5 py-5">
               {steps.map((step) => (
                 <li key={step.n} className="flex gap-3">
-                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 dark:bg-brand-950/60 dark:text-brand-300">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/60 dark:text-brand-300 dark:ring-brand-900/60">
                     {step.n}
                   </span>
                   <div>

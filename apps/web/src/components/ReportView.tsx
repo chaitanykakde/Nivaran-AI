@@ -13,6 +13,7 @@ import { guardGrievance, guardReply } from '../lib/validate'
 import { MicButton, ListeningBars } from './MicButton'
 import { ChatBubble, TypingBubble } from './ChatBubble'
 import { Composer } from './Composer'
+import { Stepper } from './Stepper'
 import { LocationPanel } from './TalukaDropdown'
 import { DraftReview } from './DraftCard'
 import { ReceiptPanel } from './ReceiptPanel'
@@ -227,27 +228,13 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
     const sendDisabled = loading || cooldown > 0
     return (
       <div className="flex animate-fadeup flex-col items-center gap-6 py-4 text-center sm:py-8">
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {[t('stepSpeak'), t('stepAnswer'), t('stepConfirm')].map((label, i) => (
-            <span
-              key={label}
-              className={[
-                'chip',
-                i === 0
-                  ? 'bg-brand-600 text-white'
-                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
-              ].join(' ')}
-            >
-              {i + 1}. {label}
-            </span>
-          ))}
-        </div>
+        <Stepper current={0} />
 
-        <div className="space-y-2">
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
+        <div className="space-y-2.5">
+          <h1 className="text-balance text-[26px] font-extrabold leading-[1.1] tracking-tight text-slate-900 sm:text-[40px] dark:text-white">
             {t('heroTitle')}
           </h1>
-          <p className="mx-auto max-w-lg text-[15px] leading-relaxed text-slate-500 dark:text-slate-400">
+          <p className="mx-auto max-w-lg text-pretty text-[15px] leading-relaxed text-slate-500 dark:text-slate-400">
             {t('heroSub')}
           </p>
         </div>
@@ -348,11 +335,16 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
     status === 'NEEDS_INFO' || (status === 'AWAITING_CONFIRM' && forceComposer)
   const showReview = status === 'AWAITING_CONFIRM' && !forceComposer
 
+  const convStep: 0 | 1 | 2 = status === 'AWAITING_CONFIRM' ? 2 : 1
+
   return (
     <div className="flex animate-fadeup flex-col gap-4">
+      <div className="pb-1">
+        <Stepper current={convStep} />
+      </div>
       <div
         ref={threadRef}
-        className="scroll-thin flex max-h-[52vh] min-h-[240px] flex-col gap-3 overflow-y-auto rounded-2xl bg-slate-50 p-4 dark:bg-slate-950/40 sm:max-h-[56vh]"
+        className="scroll-thin flex max-h-[52vh] min-h-[240px] flex-col gap-3 overflow-y-auto rounded-2xl border border-slate-200/70 bg-slate-50/80 p-4 dark:border-slate-800/80 dark:bg-slate-950/40 sm:max-h-[56vh]"
         aria-live="polite"
       >
         {messages.map((m) => (

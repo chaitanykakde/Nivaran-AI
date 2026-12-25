@@ -15,7 +15,7 @@
     height: 100%;
   }
   body {
-    @apply bg-[#f4f6fb] font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+    @apply bg-[#f3f5fb] font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss01';
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -26,53 +26,82 @@
   h1,
   h2,
   h3 {
-    letter-spacing: -0.02em;
+    letter-spacing: -0.021em;
   }
   * {
     -webkit-tap-highlight-color: transparent;
+  }
+  /* On-brand text selection */
+  ::selection {
+    @apply bg-brand-600/20 text-slate-900 dark:bg-brand-400/25 dark:text-white;
+  }
+  /* Consistent, visible keyboard focus everywhere */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-500/60 ring-offset-2 ring-offset-[#f3f5fb] dark:ring-offset-slate-950;
   }
 }
 
 @layer components {
   .btn {
-    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
+      transition-[background-color,box-shadow,transform,border-color,color] duration-150 ease-out
       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2
       focus-visible:ring-offset-white disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-950;
   }
   /* Primary / confirm — the single indigo accent. */
   .btn-primary {
-    @apply btn bg-brand-600 text-white shadow-soft hover:bg-brand-700 active:scale-[0.98];
+    @apply btn bg-brand-600 text-white shadow-soft hover:bg-brand-700 hover:shadow-glow
+      active:scale-[0.98] active:shadow-card;
   }
   .btn-accent {
-    @apply btn bg-brand-600 text-white shadow-soft hover:bg-brand-700 active:scale-[0.98];
+    @apply btn bg-brand-600 text-white shadow-soft hover:bg-brand-700 hover:shadow-glow
+      active:scale-[0.98] active:shadow-card;
   }
   .btn-ghost {
-    @apply btn bg-transparent text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800;
+    @apply btn bg-transparent text-slate-600 hover:bg-slate-100 active:scale-[0.98] dark:text-slate-300 dark:hover:bg-slate-800;
   }
   .btn-outline {
-    @apply btn border border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50
+    @apply btn border border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50 active:scale-[0.98]
       dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800;
   }
   .card {
-    @apply rounded-3xl border border-slate-200/80 bg-white/95 shadow-card transition-colors duration-200 dark:border-slate-800 dark:bg-slate-900/95;
+    @apply rounded-3xl border border-slate-200/70 bg-white shadow-card transition-[box-shadow,border-color,background-color] duration-200
+      dark:border-slate-800 dark:bg-slate-900/95;
+  }
+  /* Opt-in hover lift for interactive cards. */
+  .card-interactive {
+    @apply card hover:-translate-y-0.5 hover:border-slate-300/80 hover:shadow-card-hover
+      dark:hover:border-slate-700 motion-safe:transition-transform;
   }
   .input {
-    @apply w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900
+    @apply w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 shadow-sm
+      transition-[border-color,box-shadow] duration-150
       placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30
-      dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500
+      dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:shadow-none
       dark:focus:border-brand-500 dark:focus:ring-brand-500/25;
   }
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium;
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold;
   }
 }
 
 /* Thin, unobtrusive scrollbars */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(203 213 225) transparent;
+}
+.dark .scroll-thin {
+  scrollbar-color: rgb(51 65 85) transparent;
+}
 .scroll-thin::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 .scroll-thin::-webkit-scrollbar-thumb {
   @apply rounded-full bg-slate-300 dark:bg-slate-700;
+}
+.scroll-thin:hover::-webkit-scrollbar-thumb {
+  @apply bg-slate-400 dark:bg-slate-600;
 }
 .scroll-thin::-webkit-scrollbar-track {
   background: transparent;

@@ -103,15 +103,18 @@ function StatusCard({ g }: { g: GrievancePublic }) {
   ]
 
   return (
-    <div className="animate-fadeup card overflow-hidden">
-      <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+    <div className="animate-scalein card overflow-hidden">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/60 px-5 py-4 dark:border-slate-800 dark:bg-slate-900/40">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
             {t('yourId')}
           </div>
-          <div className="font-mono text-sm font-bold">{g.grievance_id}</div>
+          <div className="font-mono text-sm font-bold tracking-tight">{g.grievance_id}</div>
         </div>
-        <span className={`chip ${statusStyle(g.status)}`}>{prettyEnum(g.status)}</span>
+        <span className={`chip ${statusStyle(g.status)}`}>
+          <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />
+          {prettyEnum(g.status)}
+        </span>
       </div>
 
       <dl className="divide-y divide-slate-100 px-5 dark:divide-slate-800">

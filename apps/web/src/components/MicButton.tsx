@@ -13,20 +13,26 @@ export function MicButton({
   size?: 'lg' | 'sm'
 }) {
   const { t } = useI18n()
-  const dim = size === 'lg' ? 'h-24 w-24' : 'h-12 w-12'
+  const lg = size === 'lg'
+  const dim = lg ? 'h-24 w-24' : 'h-12 w-12'
 
   return (
     <div className="relative grid place-items-center">
       {listening && (
         <>
           <span
-            className={`absolute ${dim} rounded-full bg-brand-500/25 animate-pulsering`}
+            className={`absolute ${dim} rounded-full bg-brand-500/25 motion-safe:animate-pulsering`}
             style={{ animationDelay: '0s' }}
             aria-hidden="true"
           />
           <span
-            className={`absolute ${dim} rounded-full bg-brand-500/20 animate-pulsering`}
-            style={{ animationDelay: '0.6s' }}
+            className={`absolute ${dim} rounded-full bg-brand-500/20 motion-safe:animate-pulsering`}
+            style={{ animationDelay: '0.65s' }}
+            aria-hidden="true"
+          />
+          <span
+            className={`absolute ${dim} rounded-full bg-brand-500/15 motion-safe:animate-pulsering`}
+            style={{ animationDelay: '1.3s' }}
             aria-hidden="true"
           />
         </>
@@ -38,35 +44,43 @@ export function MicButton({
         aria-pressed={listening}
         aria-label={listening ? t('tapToStop') : t('tapToSpeak')}
         className={[
-          'relative z-10 grid place-items-center rounded-full text-white transition-all',
+          'relative z-10 grid place-items-center rounded-full text-white transition-all duration-200 ease-out',
           dim,
-          'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-950',
+          'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#f3f5fb] dark:focus-visible:ring-offset-slate-950',
           disabled
             ? 'cursor-not-allowed bg-slate-300 dark:bg-slate-700'
             : listening
-              ? 'bg-brand-700 shadow-soft ring-4 ring-brand-500/30 active:scale-95'
-              : 'bg-brand-600 shadow-soft hover:bg-brand-700 hover:scale-[1.03] active:scale-95',
+              ? 'bg-brand-700 shadow-glow ring-4 ring-brand-500/30 active:scale-95'
+              : 'bg-brand-600 shadow-soft hover:bg-brand-700 hover:scale-[1.04] hover:shadow-glow active:scale-95',
         ].join(' ')}
       >
+        {/* Inviting idle sheen on the large mic */}
+        {lg && !listening && !disabled && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-white/25 to-transparent"
+          />
+        )}
         {listening ? (
-          <StopIcon width={size === 'lg' ? 28 : 18} height={size === 'lg' ? 28 : 18} />
+          <StopIcon width={lg ? 28 : 18} height={lg ? 28 : 18} />
         ) : (
-          <MicIcon width={size === 'lg' ? 34 : 22} height={size === 'lg' ? 34 : 22} />
+          <MicIcon width={lg ? 34 : 22} height={lg ? 34 : 22} />
         )}
       </button>
     </div>
   )
 }
 
-/** Animated listening bars indicator (indigo accent). */
+/** Animated waveform-style bars indicator (indigo accent). */
 export function ListeningBars() {
+  const heights = [10, 18, 14, 22, 12]
   return (
-    <div className="flex items-end gap-1" aria-hidden="true">
-      {[0, 1, 2, 3, 4].map((i) => (
+    <div className="flex h-5 items-center gap-[3px]" aria-hidden="true">
+      {heights.map((h, i) => (
         <span
           key={i}
-          className="w-1 rounded-full bg-brand-600 animate-bars dark:bg-brand-400"
-          style={{ height: 16, animationDelay: `${i * 0.12}s` }}
+          className="w-[3px] origin-center rounded-full bg-brand-600 motion-safe:animate-bars dark:bg-brand-400"
+          style={{ height: h, animationDelay: `${i * 0.12}s` }}
         />
       ))}
     </div>

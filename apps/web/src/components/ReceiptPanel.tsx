@@ -16,12 +16,20 @@ export function ReceiptPanel({
   const { t } = useI18n()
   return (
     <div className="animate-fadeup card overflow-hidden">
-      <div className="flex flex-col items-center gap-2 bg-gradient-to-b from-brand-50 to-white px-6 py-7 text-center dark:from-brand-950/40 dark:to-slate-900">
-        <span className="grid h-14 w-14 place-items-center rounded-full bg-brand-100 text-brand-600 dark:bg-brand-900/50 dark:text-brand-300">
-          <CheckCircleIcon width={30} height={30} />
+      <div className="flex flex-col items-center gap-2.5 bg-gradient-to-b from-brand-50 to-white px-6 py-8 text-center dark:from-brand-950/40 dark:to-slate-900">
+        <span className="relative grid h-16 w-16 place-items-center">
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 rounded-full bg-brand-500/20 motion-safe:animate-pulsering"
+          />
+          <span className="animate-scalein grid h-16 w-16 place-items-center rounded-full bg-brand-600 text-white shadow-soft">
+            <CheckCircleIcon width={32} height={32} strokeWidth={2.2} />
+          </span>
         </span>
-        <h2 className="text-lg font-bold">{t('submittedTitle')}</h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400">{t('submittedSub')}</p>
+        <h2 className="text-xl font-extrabold tracking-tight">{t('submittedTitle')}</h2>
+        <p className="max-w-xs text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+          {t('submittedSub')}
+        </p>
       </div>
 
       <div className="space-y-4 px-6 py-5">

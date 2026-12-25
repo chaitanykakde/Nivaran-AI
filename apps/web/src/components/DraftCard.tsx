@@ -43,10 +43,15 @@ export function DraftReview({
   ]
 
   return (
-    <div className="animate-fadeup card overflow-hidden">
-      <div className="border-b border-slate-200/70 bg-gradient-to-r from-brand-600 to-brand-700 px-5 py-4 text-white dark:border-slate-800">
-        <div className="text-sm font-bold">{t('reviewTitle')}</div>
-        <div className="text-xs text-brand-100">{t('reviewSub')}</div>
+    <div className="animate-scalein card overflow-hidden shadow-card-hover">
+      <div className="flex items-center gap-3 border-b border-brand-800/30 bg-gradient-to-r from-brand-600 to-brand-700 px-5 py-4 text-white">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15 ring-1 ring-inset ring-white/20">
+          <CheckIcon width={18} height={18} strokeWidth={2.2} />
+        </span>
+        <div className="min-w-0">
+          <div className="text-sm font-bold">{t('reviewTitle')}</div>
+          <div className="text-xs text-brand-100">{t('reviewSub')}</div>
+        </div>
       </div>
 
       <dl className="divide-y divide-slate-100 px-5 dark:divide-slate-800">

@@ -47,12 +47,12 @@ export function ChatBubble({
       )}
       <div
         className={[
-          'max-w-[80%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed transition-shadow',
+          'max-w-[80%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed transition-shadow duration-200',
           isUser
-            ? 'rounded-tr-sm bg-brand-600 text-white'
+            ? 'rounded-tr-md bg-brand-600 text-white shadow-soft'
             : speaking
-              ? 'rounded-tl-sm bg-white text-slate-800 shadow-card ring-1 ring-brand-300 dark:bg-slate-800 dark:text-slate-100 dark:ring-brand-800'
-              : 'rounded-tl-sm bg-white text-slate-800 shadow-card dark:bg-slate-800 dark:text-slate-100',
+              ? 'rounded-tl-md bg-white text-slate-800 shadow-card ring-1 ring-brand-300 dark:bg-slate-800 dark:text-slate-100 dark:ring-brand-700/70'
+              : 'rounded-tl-md border border-slate-200/70 bg-white text-slate-800 shadow-card dark:border-slate-700/60 dark:bg-slate-800 dark:text-slate-100',
         ].join(' ')}
       >
         <span className="sr-only">{isUser ? t('you') : t('agent')}: </span>
@@ -67,7 +67,7 @@ export function TypingBubble() {
   return (
     <div className="flex animate-fadeup gap-2.5" aria-live="polite">
       <AgentAvatar />
-      <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-sm bg-white px-4 py-3 shadow-card dark:bg-slate-800">
+      <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-md border border-slate-200/70 bg-white px-4 py-3 shadow-card dark:border-slate-700/60 dark:bg-slate-800">
         <span className="sr-only">{t('thinking')}</span>
         {[0, 1, 2].map((i) => (
           <span
