@@ -176,6 +176,12 @@ export const STRINGS = {
     invalidCredentials: 'Invalid email or password.',
     invalidResetToken: 'That reset code is invalid or has expired.',
     sessionExpired: 'Your session has expired. Please sign in again.',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
+    authBadge: 'Citizen Portal',
+    secureNote: 'Your details are encrypted and kept private.',
+    reportsCount: 'reports',
+    reportCount: 'report',
   },
   hi: {
     appName: 'निवारण',
@@ -342,6 +348,12 @@ export const STRINGS = {
     invalidCredentials: 'ईमेल या पासवर्ड गलत है।',
     invalidResetToken: 'यह रीसेट कोड अमान्य या समाप्त हो गया है।',
     sessionExpired: 'आपका सत्र समाप्त हो गया। कृपया फिर साइन इन करें।',
+    showPassword: 'पासवर्ड दिखाएँ',
+    hidePassword: 'पासवर्ड छिपाएँ',
+    authBadge: 'नागरिक पोर्टल',
+    secureNote: 'आपकी जानकारी एन्क्रिप्टेड और निजी रखी जाती है।',
+    reportsCount: 'शिकायतें',
+    reportCount: 'शिकायत',
   },
   mr: {
     appName: 'निवारण',
@@ -508,6 +520,12 @@ export const STRINGS = {
     invalidCredentials: 'ईमेल किंवा पासवर्ड चुकीचा आहे.',
     invalidResetToken: 'हा रीसेट कोड अवैध किंवा कालबाह्य आहे.',
     sessionExpired: 'तुमचे सत्र संपले आहे. कृपया पुन्हा साइन इन करा.',
+    showPassword: 'पासवर्ड दाखवा',
+    hidePassword: 'पासवर्ड लपवा',
+    authBadge: 'नागरिक पोर्टल',
+    secureNote: 'तुमची माहिती एन्क्रिप्टेड आणि खासगी ठेवली जाते.',
+    reportsCount: 'तक्रारी',
+    reportCount: 'तक्रार',
   },
 } as const
 

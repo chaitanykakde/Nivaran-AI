@@ -7,11 +7,17 @@ import { formatDate, prettyEnum, statusStyle, urgencyStyle } from '../lib/format
 import {
   AlertIcon,
   CheckIcon,
+  EyeIcon,
+  EyeOffIcon,
+  HandIcon,
   InboxIcon,
+  KeyIcon,
   LinkIcon,
+  LockIcon,
   LogOutIcon,
+  MailIcon,
+  ShieldIcon,
   SpinnerIcon,
-  UserIcon,
 } from './icons'
 
 // Mirror the backend's rules so we fail fast before the request.
@@ -32,6 +38,7 @@ export function AccountView({
   resetToken?: string | null
   onCheckStatus: (id: string) => void
 }) {
+  const { t } = useI18n()
   const { ready, isAuthenticated } = useAuth()
   const [mode, setMode] = useState<AuthMode>(resetToken ? 'reset' : 'signin')
 
@@ -58,6 +65,10 @@ export function AccountView({
       {mode === 'signup' && <SignUp onMode={setMode} />}
       {mode === 'forgot' && <Forgot onMode={setMode} />}
       {mode === 'reset' && <ResetPassword presetToken={resetToken} onMode={setMode} />}
+      <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-xs text-slate-400 dark:text-slate-500">
+        <LockIcon width={13} height={13} aria-hidden="true" />
+        {t('secureNote')}
+      </p>
     </div>
   )
 }
@@ -65,13 +76,18 @@ export function AccountView({
 // --- shared bits ----------------------------------------------------------
 
 function FormHeader({ title, sub }: { title: string; sub: string }) {
+  const { t } = useI18n()
   return (
-    <div className="mb-5 space-y-1.5 text-center">
-      <span className="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/60 dark:text-brand-300 dark:ring-brand-900/60">
-        <UserIcon width={22} height={22} />
+    <div className="mb-6 flex flex-col items-center text-center">
+      <span className="mb-3.5 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-soft">
+        <HandIcon width={26} height={26} strokeWidth={1.7} />
       </span>
-      <h1 className="text-2xl font-extrabold tracking-tight">{title}</h1>
-      <p className="text-sm text-slate-500 dark:text-slate-400">{sub}</p>
+      <span className="mb-2.5 inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/50 dark:text-brand-300 dark:ring-brand-900/60">
+        <ShieldIcon width={11} height={11} aria-hidden="true" />
+        {t('authBadge')}
+      </span>
+      <h1 className="text-[22px] font-extrabold tracking-tight sm:text-2xl">{title}</h1>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{sub}</p>
     </div>
   )
 }
@@ -84,6 +100,7 @@ function Field({
   onChange,
   placeholder,
   autoComplete,
+  icon,
 }: {
   id: string
   label: string
@@ -92,22 +109,47 @@ function Field({
   onChange: (v: string) => void
   placeholder?: string
   autoComplete?: string
+  icon?: React.ReactNode
 }) {
+  const { t } = useI18n()
+  const isPassword = type === 'password'
+  const [show, setShow] = useState(false)
+  const inputType = isPassword && show ? 'text' : type
+
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
         {label}
       </label>
-      <input
-        id={id}
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        autoComplete={autoComplete}
-        className="input"
-        spellCheck={false}
-      />
+      <div className="relative">
+        {icon && (
+          <span className="pointer-events-none absolute inset-y-0 left-0 grid w-11 place-items-center text-slate-400 dark:text-slate-500">
+            {icon}
+          </span>
+        )}
+        <input
+          id={id}
+          type={inputType}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          className={`input ${icon ? 'pl-11' : ''} ${isPassword ? 'pr-11' : ''}`}
+          spellCheck={false}
+        />
+        {isPassword && (
+          <button
+            type="button"
+            onClick={() => setShow((s) => !s)}
+            aria-label={show ? t('hidePassword') : t('showPassword')}
+            title={show ? t('hidePassword') : t('showPassword')}
+            tabIndex={-1}
+            className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-xl text-slate-400 transition hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300"
+          >
+            {show ? <EyeOffIcon width={18} height={18} /> : <EyeIcon width={18} height={18} />}
+          </button>
+        )}
+      </div>
     </div>
   )
 }
@@ -175,8 +217,8 @@ function SignIn({ onMode }: { onMode: (m: AuthMode) => void }) {
   return (
     <form onSubmit={submit} className="card space-y-4 p-6 sm:p-7">
       <FormHeader title={t('authSignInTitle')} sub={t('authSignInSub')} />
-      <Field id="si-email" label={t('emailLabel')} type="email" value={email} onChange={setEmail} placeholder={t('emailPlaceholder')} autoComplete="email" />
-      <Field id="si-pw" label={t('passwordLabel')} type="password" value={password} onChange={setPassword} autoComplete="current-password" />
+      <Field id="si-email" label={t('emailLabel')} type="email" value={email} onChange={setEmail} placeholder={t('emailPlaceholder')} autoComplete="email" icon={<MailIcon width={18} height={18} />} />
+      <Field id="si-pw" label={t('passwordLabel')} type="password" value={password} onChange={setPassword} autoComplete="current-password" icon={<LockIcon width={18} height={18} />} />
       {error && <ErrorNote text={error} />}
       <button type="submit" disabled={busy} className="btn-primary w-full">
         {busy ? t('signingIn') : t('signInCta')}
@@ -225,9 +267,9 @@ function SignUp({ onMode }: { onMode: (m: AuthMode) => void }) {
   return (
     <form onSubmit={submit} className="card space-y-4 p-6 sm:p-7">
       <FormHeader title={t('authSignUpTitle')} sub={t('authSignUpSub')} />
-      <Field id="su-email" label={t('emailLabel')} type="email" value={email} onChange={setEmail} placeholder={t('emailPlaceholder')} autoComplete="email" />
-      <Field id="su-pw" label={t('passwordLabel')} type="password" value={password} onChange={setPassword} placeholder={t('passwordPlaceholder')} autoComplete="new-password" />
-      <Field id="su-pw2" label={t('confirmPasswordLabel')} type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+      <Field id="su-email" label={t('emailLabel')} type="email" value={email} onChange={setEmail} placeholder={t('emailPlaceholder')} autoComplete="email" icon={<MailIcon width={18} height={18} />} />
+      <Field id="su-pw" label={t('passwordLabel')} type="password" value={password} onChange={setPassword} placeholder={t('passwordPlaceholder')} autoComplete="new-password" icon={<LockIcon width={18} height={18} />} />
+      <Field id="su-pw2" label={t('confirmPasswordLabel')} type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" icon={<LockIcon width={18} height={18} />} />
       {error && <ErrorNote text={error} />}
       <button type="submit" disabled={busy} className="btn-primary w-full">
         {busy ? t('creatingAccount') : t('signUpCta')}
@@ -283,7 +325,7 @@ function Forgot({ onMode }: { onMode: (m: AuthMode) => void }) {
         </>
       ) : (
         <>
-          <Field id="fp-email" label={t('emailLabel')} type="email" value={email} onChange={setEmail} placeholder={t('emailPlaceholder')} autoComplete="email" />
+          <Field id="fp-email" label={t('emailLabel')} type="email" value={email} onChange={setEmail} placeholder={t('emailPlaceholder')} autoComplete="email" icon={<MailIcon width={18} height={18} />} />
           {error && <ErrorNote text={error} />}
           <button type="submit" disabled={busy} className="btn-primary w-full">
             {busy ? t('sending') : t('sendResetLink')}
@@ -351,9 +393,9 @@ function ResetPassword({
         </>
       ) : (
         <>
-          <Field id="rp-token" label={t('resetTokenLabel')} type="text" value={token} onChange={setToken} placeholder={t('resetTokenPlaceholder')} />
-          <Field id="rp-pw" label={t('newPasswordLabel')} type="password" value={password} onChange={setPassword} placeholder={t('passwordPlaceholder')} autoComplete="new-password" />
-          <Field id="rp-pw2" label={t('confirmPasswordLabel')} type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+          <Field id="rp-token" label={t('resetTokenLabel')} type="text" value={token} onChange={setToken} placeholder={t('resetTokenPlaceholder')} icon={<KeyIcon width={18} height={18} />} />
+          <Field id="rp-pw" label={t('newPasswordLabel')} type="password" value={password} onChange={setPassword} placeholder={t('passwordPlaceholder')} autoComplete="new-password" icon={<LockIcon width={18} height={18} />} />
+          <Field id="rp-pw2" label={t('confirmPasswordLabel')} type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" icon={<LockIcon width={18} height={18} />} />
           {error && <ErrorNote text={error} />}
           <button type="submit" disabled={busy} className="btn-primary w-full">
             {busy ? t('updatingPassword') : t('updatePasswordCta')}
@@ -398,34 +440,44 @@ function Dashboard({ onCheckStatus }: { onCheckStatus: (id: string) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const initial = (user?.email?.trim()?.[0] || 'U').toUpperCase()
+  const count = items?.length ?? 0
+
   return (
     <div className="mx-auto w-full max-w-2xl animate-fadeup space-y-5">
       {/* Profile card */}
-      <div className="card flex items-center gap-4 p-5">
-        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-brand-600 text-white shadow-soft">
-          <UserIcon width={24} height={24} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            {t('memberEmail')}
-          </div>
-          <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-            {user?.email}
-          </div>
-          <span
-            className={`chip mt-1 ${
-              user?.is_verified
-                ? 'bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400'
-                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-            }`}
-          >
-            {user?.is_verified ? t('verifiedBadge') : t('unverifiedBadge')}
+      <div className="card overflow-hidden">
+        <div className="flex items-center gap-4 border-b border-slate-100 bg-gradient-to-br from-brand-50/70 via-white to-white p-5 dark:border-slate-800 dark:from-brand-950/30 dark:via-slate-900/95 dark:to-slate-900/95">
+          <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-xl font-bold text-white shadow-soft">
+            {initial}
           </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              {t('memberEmail')}
+            </div>
+            <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              {user?.email}
+            </div>
+            <span
+              className={`chip mt-1.5 ${
+                user?.is_verified
+                  ? 'bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400'
+                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {user?.is_verified ? (
+                <CheckIcon width={12} height={12} aria-hidden="true" />
+              ) : (
+                <ShieldIcon width={12} height={12} aria-hidden="true" />
+              )}
+              {user?.is_verified ? t('verifiedBadge') : t('unverifiedBadge')}
+            </span>
+          </div>
+          <button type="button" onClick={() => void logout()} className="btn-outline shrink-0 gap-2">
+            <LogOutIcon width={16} height={16} />
+            <span className="hidden sm:inline">{t('signOut')}</span>
+          </button>
         </div>
-        <button type="button" onClick={() => void logout()} className="btn-outline shrink-0 gap-2">
-          <LogOutIcon width={16} height={16} />
-          <span className="hidden sm:inline">{t('signOut')}</span>
-        </button>
       </div>
 
       {/* My grievances */}
@@ -433,6 +485,11 @@ function Dashboard({ onCheckStatus }: { onCheckStatus: (id: string) => void }) {
         <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/60 px-5 py-4 dark:border-slate-800 dark:bg-slate-900/40">
           <InboxIcon width={18} height={18} className="text-brand-600 dark:text-brand-300" />
           <h2 className="text-sm font-bold">{t('myGrievancesTitle')}</h2>
+          {!loading && !error && count > 0 && (
+            <span className="ml-auto chip bg-brand-50 text-brand-700 dark:bg-brand-950/50 dark:text-brand-300">
+              {count} {count === 1 ? t('reportCount') : t('reportsCount')}
+            </span>
+          )}
         </div>
 
         {loading ? (
@@ -472,9 +529,12 @@ function Dashboard({ onCheckStatus }: { onCheckStatus: (id: string) => void }) {
             ))}
           </ul>
         ) : (
-          <p className="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-            {t('noGrievances')}
-          </p>
+          <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500">
+              <InboxIcon width={22} height={22} />
+            </span>
+            <p className="max-w-xs text-sm text-slate-500 dark:text-slate-400">{t('noGrievances')}</p>
+          </div>
         )}
       </div>
 

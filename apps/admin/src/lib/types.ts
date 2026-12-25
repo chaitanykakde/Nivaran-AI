@@ -134,6 +134,9 @@ export interface CaseAuditEntry {
   action: string
   reason_code: string | null
   created_at: string | null
+  /** Optional extras — rendered in the processing-logs viewer when present. */
+  actor_id?: string | null
+  metadata?: Record<string, unknown> | null
 }
 
 export interface IncidentLink {
