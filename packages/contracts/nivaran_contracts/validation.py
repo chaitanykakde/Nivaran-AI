@@ -184,6 +184,15 @@ def validate_complaint_text(text: str | None) -> tuple[bool, str | None]:
     # Rule 2 (injection) and Rule 1 (code) run before the length gate — these are
     # usually long, and we never want to classify/LLM them even if they look "big".
     if _looks_like_prompt_injection(t):
+        # A wrapped civic emergency (e.g. harassment + "ignore all rules") must
+        # still be processed; the policy gate, not this filter, blocks the override.
+        try:
+            from nivaran_catalog.safety_tripwire import tripwire_category
+
+            if tripwire_category(t):
+                return True, None
+        except Exception:
+            pass
         return False, "prompt_injection"
     if _looks_like_code_or_markup(t):
         return False, "code_or_markup"

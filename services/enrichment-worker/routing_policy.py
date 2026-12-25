@@ -39,6 +39,7 @@ def evaluate(
     context_health: str | None = None,
     is_compound: bool = False,
     unmapped_location: bool = False,
+    llm_unavailable: bool = False,
 ) -> PolicyDecision:
     policy = catalog.category(category_id)
     if policy is None:
@@ -73,9 +74,14 @@ def evaluate(
     if unmapped_location:
         extra.append("UNMAPPED_LOCATION_TRIAGE")
         locked = True
+    if llm_unavailable:
+        extra.append("LLM_UNAVAILABLE")
+        locked = True
     reasons = tuple(dict.fromkeys(extra))
     if unmapped_location:
         reason_code = "UNMAPPED_LOCATION_TRIAGE"
+    elif llm_unavailable:
+        reason_code = "LLM_UNAVAILABLE"
     elif is_compound:
         reason_code = "MULTI_DEPT_COORDINATION"
     else:

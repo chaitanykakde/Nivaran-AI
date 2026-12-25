@@ -99,6 +99,10 @@ class EnrichmentPipeline:
             record["category_id"] = canonical_id
 
         is_compound = bool(record.get("is_compound"))
+        meta = record.get("ext_metadata") or {}
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        llm_unavailable = (meta or {}).get("fallback_reason") == "LLM_UNAVAILABLE"
         taluka_name = record.get("broad_location_taluka")
         taluka_id = record.get("taluka_id") or catalog.taluka_id(taluka_name)
         unmapped = not taluka_id
@@ -111,6 +115,7 @@ class EnrichmentPipeline:
             status=record["status"],
             is_compound=is_compound,
             unmapped_location=unmapped,
+            llm_unavailable=llm_unavailable,
         )
 
         scrubbed = scrub_text(raw_text)
@@ -156,6 +161,7 @@ class EnrichmentPipeline:
             context_health=context_health,
             is_compound=is_compound,
             unmapped_location=unmapped,
+            llm_unavailable=llm_unavailable,
         )
 
         sla_deadline = datetime.now(timezone.utc) + timedelta(days=decision.sla_days)

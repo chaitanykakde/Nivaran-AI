@@ -100,6 +100,12 @@ class DraftSessionResponse(BaseModel):
     intake_confidence: str | None = None
     location_confidence: str | None = None
     privacy_mode: PrivacyMode | None = None
+    needs_location_triage: bool = False
+    is_compound: bool = False
+    intent: str | None = None
+    citizen_message: str | None = None
+    fallback_reason: str | None = None
+    langfuse_trace_url: str | None = None
 
 
 class ConfirmCommitResponse(BaseModel):
@@ -117,6 +123,9 @@ class ConfirmCommitResponse(BaseModel):
     intake_confidence: str | None = None
     location_confidence: str | None = None
     citizen_message: str | None = None
+    needs_location_triage: bool = False
+    is_compound: bool = False
+    fallback_reason: str | None = None
 
 
 class GrievanceStatusResponse(BaseModel):

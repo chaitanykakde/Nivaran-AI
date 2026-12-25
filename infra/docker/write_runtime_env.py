@@ -42,6 +42,7 @@ def main() -> None:
         "EMBEDDING_VERSION=gemini-embedding-001-v1",
         "RAG_SIMILARITY_FLOOR=0.72",
         "LLM_PROVIDER=deepseek",
+        "NIVARAN_USE_AGENT=1",
         "DEEPSEEK_BASE_URL=https://api-cdn.thehive.ai/api/v3",
         "DEEPSEEK_MODEL=deepseek-ai/deepseek-v4.1-flash-1214",
     ]

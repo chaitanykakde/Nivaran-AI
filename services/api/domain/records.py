@@ -52,6 +52,8 @@ class DraftRecord:
     is_compound: bool = False
     secondary_category_ids: list[str] = field(default_factory=list)
     joint_work_order: bool = False
+    taluka_id: str | None = None
+    fallback_reason: str | None = None
     ext_metadata: dict = field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None

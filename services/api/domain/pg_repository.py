@@ -65,10 +65,13 @@ class PostgresRepository(Repository):
                  draft.location_confidence, draft.needs_location_triage, Json(draft.clarification_attempts),
                  draft.intent, draft.is_compound, draft.secondary_category_ids, draft.joint_work_order,
                  Json({
+                     **(draft.ext_metadata or {}),
                      "taluka_prompted": draft.taluka_prompted,
                      "clarification_attempts": draft.clarification_attempts,
                      "detected_language": draft.detected_language,
-                 })),
+                     "taluka_id": draft.taluka_id,
+                     "fallback_reason": draft.fallback_reason,
+                 }),
             )
         return draft
 
@@ -92,6 +95,8 @@ class PostgresRepository(Repository):
             needs_location_triage=bool(r.get("needs_location_triage")),
             clarification_attempts=r.get("clarification_attempts") or meta.get("clarification_attempts") or {},
             taluka_prompted=bool(meta.get("taluka_prompted")),
+            taluka_id=meta.get("taluka_id"),
+            fallback_reason=meta.get("fallback_reason"),
             intent=r.get("intent") or "NEW_GRIEVANCE",
             is_compound=bool(r.get("is_compound")),
             secondary_category_ids=list(r.get("secondary_category_ids") or []),
@@ -123,9 +128,12 @@ class PostgresRepository(Repository):
                  draft.location_confidence, draft.needs_location_triage, Json(draft.clarification_attempts),
                  draft.intent, draft.is_compound, draft.secondary_category_ids, draft.joint_work_order,
                  Json({
+                     **(draft.ext_metadata or {}),
                      "taluka_prompted": draft.taluka_prompted,
                      "clarification_attempts": draft.clarification_attempts,
                      "detected_language": draft.detected_language,
+                     "taluka_id": draft.taluka_id,
+                     "fallback_reason": draft.fallback_reason,
                  }),
                  draft.draft_id),
             )

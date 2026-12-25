@@ -115,3 +115,6 @@ def test_compound_and_unmapped_policy_locks():
     unmapped = evaluate(catalog, category_id="C003", department_id="D002", unmapped_location=True)
     assert unmapped.lane == "HUMAN_QUEUE"
     assert unmapped.reason_code == "UNMAPPED_LOCATION_TRIAGE"
+    fallback = evaluate(catalog, category_id="C003", department_id="D002", llm_unavailable=True)
+    assert fallback.lane == "HUMAN_QUEUE"
+    assert fallback.reason_code == "LLM_UNAVAILABLE"

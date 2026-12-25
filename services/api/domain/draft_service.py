@@ -74,12 +74,14 @@ class DraftService:
         settings: Settings | None = None,
         classifier=None,
         taluka_resolver=None,
+        intake_agent=None,
     ) -> None:
         self._repo = repo
         self._publisher = publisher
         self._settings = settings or default_settings
         self._classifier = classifier
         self._taluka_resolver = taluka_resolver
+        self._intake_agent = intake_agent
         self._confirm_cache: dict[str, ConfirmCommitResponse] = {}
 
     @staticmethod
@@ -181,6 +183,58 @@ class DraftService:
         else:
             draft.status = DraftStatus.AWAITING_CONFIRM
             draft.pending_questions = []
+
+    def _run_agent_turn(self, draft: DraftRecord, raw_text: str) -> None:
+        """PII-scrub, then let the goal-based agent reason with grounded tools."""
+        result = scrub(raw_text)
+        scrubbed = result.scrubbed_text
+        draft.scrubbed_text = (
+            f"{draft.scrubbed_text}\n{scrubbed}" if draft.scrubbed_text else scrubbed
+        )
+        draft.scrubbed_summary = (draft.scrubbed_text or "")[:500]
+        turn = self._intake_agent.run_turn(draft, scrubbed)
+        draft.intent = turn.intent
+        draft.fallback_reason = turn.fallback_reason or draft.fallback_reason
+        draft.pending_questions = [turn.citizen_message] if turn.citizen_message else []
+        draft.ext_metadata["agent_tools"] = turn.tool_log
+        draft.ext_metadata["agent_reasoning"] = turn.reasoning
+        draft.ext_metadata["fallback_reason"] = draft.fallback_reason
+        if turn.asked_slot:
+            draft.missing_fields = [
+                "broad_location_taluka" if turn.asked_slot == "taluka"
+                else "broad_location_locality" if turn.asked_slot == "landmark"
+                else turn.asked_slot
+            ]
+        else:
+            draft.missing_fields = []
+        if turn.ready_for_confirm and draft.category_id:
+            draft.status = DraftStatus.AWAITING_CONFIRM
+            draft.pending_questions = [turn.citizen_message] if turn.citizen_message else []
+        else:
+            draft.status = DraftStatus.NEEDS_INFO
+        try:
+            from pathlib import Path
+            import sys
+
+            agent_dir = str(Path(__file__).resolve().parents[2] / "intake-agent" / "app")
+            if agent_dir not in sys.path:
+                sys.path.insert(0, agent_dir)
+            from observability import trace_intake
+
+            draft.ext_metadata["langfuse_trace_url"] = trace_intake(
+                draft.draft_id,
+                draft.scrubbed_text or "",
+                {
+                    "intent": draft.intent,
+                    "tools": turn.tool_log,
+                    "policy_gate": draft.ext_metadata.get("policy_gate"),
+                    "detected_language": draft.detected_language,
+                    "intake_confidence": draft.intake_confidence,
+                    "location_confidence": draft.location_confidence,
+                },
+            )
+        except Exception:
+            draft.ext_metadata["langfuse_trace_url"] = None
 
     def _apply_text(self, draft: DraftRecord, raw_text: str) -> str:
         """Scrub first, then intent, classify, taluka, and clause-bounded locality."""
@@ -298,6 +352,12 @@ class DraftService:
             intake_confidence=draft.intake_confidence,
             location_confidence=draft.location_confidence,
             privacy_mode=draft.privacy_mode,
+            needs_location_triage=draft.needs_location_triage,
+            is_compound=draft.is_compound,
+            intent=draft.intent,
+            citizen_message=(draft.pending_questions[0] if draft.pending_questions else None),
+            fallback_reason=draft.fallback_reason or draft.ext_metadata.get("fallback_reason"),
+            langfuse_trace_url=draft.ext_metadata.get("langfuse_trace_url"),
         )
 
     def start_session(self, req: StartSessionRequest) -> DraftSessionResponse:
@@ -322,7 +382,10 @@ class DraftService:
             detected_language=language,
         )
 
-        self._apply_text(draft, req.text)
+        if self._intake_agent is not None:
+            self._run_agent_turn(draft, req.text)
+        else:
+            self._apply_text(draft, req.text)
         privacy_mode, alias = self._resolve_privacy(
             sensitive=draft.sensitive,
             identity_hiding=draft.identity_hiding,
@@ -331,7 +394,8 @@ class DraftService:
         )
         draft.privacy_mode = privacy_mode
         draft.anon_relay_token = alias
-        self._recompute_slots(draft, latest_text=req.text)
+        if self._intake_agent is None:
+            self._recompute_slots(draft, latest_text=req.text)
 
         self._repo.create_draft(draft)
         self._audit("draft.started", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
@@ -346,11 +410,15 @@ class DraftService:
         detected = detect_intake_language(req.text, draft.detected_language)
         if detected != "en" or draft.detected_language == "en":
             draft.detected_language = detected
-        self._apply_text(draft, req.text)
+        if self._intake_agent is not None:
+            self._run_agent_turn(draft, req.text)
+        else:
+            self._apply_text(draft, req.text)
         if (draft.sensitive or draft.identity_hiding) and draft.privacy_mode != PrivacyMode.MASKED_RELAY:
             draft.privacy_mode = PrivacyMode.MASKED_RELAY
             draft.anon_relay_token = draft.anon_relay_token or new_relay_alias()
-        self._recompute_slots(draft, latest_text=req.text)
+        if self._intake_agent is None:
+            self._recompute_slots(draft, latest_text=req.text)
 
         self._repo.save_draft(draft)
         self._audit("draft.clarified", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
@@ -381,9 +449,10 @@ class DraftService:
             raise DraftServiceError("Draft is not ready to confirm", 409)
         if not draft.category_id:
             raise DraftServiceError("Cannot confirm a draft without a catalog category", 409)
-        if not draft.broad_location_locality:
+        sensitive = draft.sensitive or draft.identity_hiding
+        if not draft.broad_location_locality and not sensitive:
             raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
-        if not draft.broad_location_taluka and not draft.needs_location_triage:
+        if not draft.broad_location_taluka and not draft.needs_location_triage and not sensitive:
             raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
 
         now = self._now()
@@ -421,6 +490,10 @@ class DraftService:
                 "secondary_category_ids": list(draft.secondary_category_ids),
                 "joint_work_order": draft.joint_work_order,
                 "intent": draft.intent,
+                "fallback_reason": draft.fallback_reason or draft.ext_metadata.get("fallback_reason"),
+                "embedding_text": draft.ext_metadata.get("embedding_text"),
+                "agent_tools": draft.ext_metadata.get("agent_tools"),
+                "policy_gate": draft.ext_metadata.get("policy_gate"),
             },
         )
         self._repo.create_grievance(grievance)
@@ -459,13 +532,16 @@ class DraftService:
             grievance_id=grievance_id,
             status=GrievanceStatus.SUBMITTED,
             receipt_token=raw_receipt,
-            langfuse_trace_url=None,
             submitted_at=now,
             privacy_mode=draft.privacy_mode,
             detected_language=draft.detected_language,
             intake_confidence=draft.intake_confidence,
             location_confidence=grievance.location_confidence,
             citizen_message=citizen_message,
+            needs_location_triage=draft.needs_location_triage,
+            is_compound=draft.is_compound,
+            fallback_reason=draft.fallback_reason or draft.ext_metadata.get("fallback_reason"),
+            langfuse_trace_url=draft.ext_metadata.get("langfuse_trace_url"),
         )
         self._confirm_cache[draft.draft_id] = response
         return response

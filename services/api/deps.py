@@ -33,6 +33,7 @@ _publisher = build_default_publisher()
 _classifier = None
 _taluka_resolver = None
 _intake_service = None
+_goal_agent = None
 if os.environ.get("NIVARAN_USE_AGENT") == "1":
     try:
         from domain.agent_bridge import (
@@ -40,10 +41,14 @@ if os.environ.get("NIVARAN_USE_AGENT") == "1":
             build_intake_service,
             build_taluka_resolver,
         )
+        from domain.goal_agent import GoalIntakeAgent
+        from domain.goal_llm import build_goal_llm
+        from domain.intake_tools import IntakeToolbox
 
         _classifier = build_agent_classifier()
         _taluka_resolver = build_taluka_resolver()
         _intake_service = build_intake_service()
+        _goal_agent = GoalIntakeAgent(_repo, llm=build_goal_llm(), toolbox=IntakeToolbox(_repo))
     except Exception as exc:  # pragma: no cover - degrade gracefully to keywords
         import sys
 
@@ -51,8 +56,16 @@ if os.environ.get("NIVARAN_USE_AGENT") == "1":
         _classifier = None
         _taluka_resolver = None
         _intake_service = None
+        _goal_agent = None
 
-_service = DraftService(_repo, _publisher, settings, classifier=_classifier, taluka_resolver=_taluka_resolver)
+_service = DraftService(
+    _repo,
+    _publisher,
+    settings,
+    classifier=_classifier,
+    taluka_resolver=_taluka_resolver,
+    intake_agent=_goal_agent,
+)
 _idempotency = IdempotencyGuard()
 
 
