@@ -214,7 +214,7 @@ class PgResolutionStore(ResolutionStore):
                 action,
                 grievance_id,
                 reason_code,
-                json.dumps(metadata or {}),
+                json.dumps(metadata or {}, default=str),
             ),
         )
 
@@ -234,7 +234,7 @@ class PgResolutionStore(ResolutionStore):
             VALUES (%s, 'CITIZEN_NOTIFY', 'GRIEVANCE', %s, %s::jsonb)
             ON CONFLICT (idempotency_key) DO NOTHING
             """,
-            (record.idempotency_key, record.grievance_id, json.dumps(payload)),
+            (record.idempotency_key, record.grievance_id, json.dumps(payload, default=str)),
         )
         return None
 
