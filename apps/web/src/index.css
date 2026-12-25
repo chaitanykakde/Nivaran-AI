@@ -15,7 +15,7 @@
     height: 100%;
   }
   body {
-    @apply bg-slate-50 font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+    @apply bg-[#f4f6fb] font-sans text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss01';
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -54,7 +54,7 @@
       dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800;
   }
   .card {
-    @apply rounded-2xl border border-slate-200 bg-white shadow-card transition-colors duration-200 dark:border-slate-800 dark:bg-slate-900;
+    @apply rounded-3xl border border-slate-200/80 bg-white/95 shadow-card transition-colors duration-200 dark:border-slate-800 dark:bg-slate-900/95;
   }
   .input {
     @apply w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900

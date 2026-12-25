@@ -18,7 +18,7 @@ import type {
 } from './types'
 
 const API_BASE: string = (
-  import.meta.env.VITE_API_BASE || 'http://43.205.217.182:8000'
+  import.meta.env.VITE_API_BASE || 'https://dq8boqvd8dkmu.cloudfront.net'
 ).replace(/\/+$/, '')
 
 export class ApiError extends Error {

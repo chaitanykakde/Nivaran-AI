@@ -4,6 +4,6 @@ import 'package:nivaran_officer_web/main.dart';
 void main() {
   testWidgets('officer web login screen renders', (tester) async {
     await tester.pumpWidget(const OfficerApp());
-    expect(find.text('Officer sign in'), findsOneWidget);
+    expect(find.text('Officer / Admin sign in'), findsOneWidget);
   });
 }

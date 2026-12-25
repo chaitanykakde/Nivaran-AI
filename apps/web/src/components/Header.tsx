@@ -24,7 +24,7 @@ export function Header({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur-md transition-colors duration-200 dark:border-slate-800 dark:bg-slate-950/85">
-      <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
         {/* Brand / identity */}
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-600 text-white shadow-soft">
@@ -89,7 +89,7 @@ export function Header({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
       </div>
 
       {/* Tabs (mobile) */}
-      <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-2 sm:hidden">
+      <div className="mx-auto flex max-w-6xl gap-1 px-4 pb-2 sm:hidden">
         <TabButton active={tab === 'report'} onClick={() => onTab('report')} full>
           {t('navReport')}
         </TabButton>

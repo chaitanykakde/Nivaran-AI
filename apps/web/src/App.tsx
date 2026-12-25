@@ -3,6 +3,7 @@ import { Header, type Tab } from './components/Header'
 import { ReportView } from './components/ReportView'
 import { StatusView } from './components/StatusView'
 import { useI18n } from './i18n/useI18n'
+import { HandIcon, ShieldIcon } from './components/icons'
 
 export default function App() {
   const { t } = useI18n()
@@ -14,21 +15,28 @@ export default function App() {
     setTab('status')
   }
 
+  const steps = [
+    { n: '1', title: t('how1Title'), body: t('how1Body') },
+    { n: '2', title: t('how2Title'), body: t('how2Body') },
+    { n: '3', title: t('how3Title'), body: t('how3Body') },
+  ]
+
   return (
     <div className="flex min-h-full flex-col">
-      {/* Ambient background accents */}
-      <div
-        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
-        aria-hidden="true"
-      >
-        <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-brand-300/25 blur-3xl dark:bg-brand-800/15" />
-        <div className="absolute -right-24 top-44 h-72 w-72 rounded-full bg-brand-400/15 blur-3xl dark:bg-brand-900/20" />
+      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(79,70,229,0.16),transparent_42%),radial-gradient(circle_at_bottom_right,rgba(14,116,144,0.12),transparent_38%)]" />
+        <div className="absolute -left-24 -top-24 h-80 w-80 rounded-full bg-brand-300/20 blur-3xl dark:bg-brand-800/20" />
+        <div className="absolute -right-16 top-52 h-72 w-72 rounded-full bg-cyan-300/15 blur-3xl dark:bg-cyan-900/20" />
       </div>
 
       <Header tab={tab} onTab={setTab} />
 
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
-        <div className="card p-4 sm:p-7">
+      <div className="border-b border-brand-100 bg-brand-50/80 px-4 py-2 text-center text-xs font-semibold tracking-wide text-brand-800 dark:border-brand-900/40 dark:bg-brand-950/40 dark:text-brand-200">
+        {t('civicBanner')}
+      </div>
+
+      <main className="mx-auto grid w-full max-w-6xl flex-1 gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <section className="card min-h-[70vh] p-4 sm:p-8">
           <div key={tab} className="animate-fadeup">
             {tab === 'report' ? (
               <ReportView onCheckStatus={goToStatus} />
@@ -36,15 +44,50 @@ export default function App() {
               <StatusView prefillId={prefillStatusId} />
             )}
           </div>
-        </div>
+        </section>
+
+        <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+          <div className="card overflow-hidden">
+            <div className="bg-gradient-to-br from-brand-700 to-brand-900 px-5 py-5 text-white">
+              <div className="flex items-center gap-3">
+                <span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/15">
+                  <HandIcon width={22} height={22} strokeWidth={1.7} />
+                </span>
+                <div>
+                  <div className="text-sm font-extrabold">{t('orgName')}</div>
+                  <div className="text-xs text-brand-100">{t('howTitle')}</div>
+                </div>
+              </div>
+            </div>
+            <ol className="space-y-4 px-5 py-5">
+              {steps.map((step) => (
+                <li key={step.n} className="flex gap-3">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 dark:bg-brand-950/60 dark:text-brand-300">
+                    {step.n}
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{step.title}</div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{step.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          <div className="card p-5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+              <ShieldIcon width={16} height={16} />
+              {t('helpTitle')}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{t('helpBody')}</p>
+            <p className="mt-3 text-xs font-medium text-brand-700 dark:text-brand-300">{t('langsNote')}</p>
+          </div>
+        </aside>
       </main>
 
-      <footer className="mx-auto w-full max-w-3xl px-4 pb-8 text-center text-xs text-slate-400 sm:px-6">
+      <footer className="mx-auto w-full max-w-6xl px-4 pb-8 text-center text-xs text-slate-400 sm:px-6">
         <p>
-          <span className="font-semibold text-slate-500 dark:text-slate-400">
-            {t('appName')}
-          </span>{' '}
-          — {t('poweredBy')}
+          <span className="font-semibold text-slate-500 dark:text-slate-400">{t('appName')}</span> — {t('poweredBy')}
         </p>
       </footer>
     </div>

@@ -227,11 +227,27 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
     const sendDisabled = loading || cooldown > 0
     return (
       <div className="flex animate-fadeup flex-col items-center gap-6 py-4 text-center sm:py-8">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {[t('stepSpeak'), t('stepAnswer'), t('stepConfirm')].map((label, i) => (
+            <span
+              key={label}
+              className={[
+                'chip',
+                i === 0
+                  ? 'bg-brand-600 text-white'
+                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+              ].join(' ')}
+            >
+              {i + 1}. {label}
+            </span>
+          ))}
+        </div>
+
         <div className="space-y-2">
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
             {t('heroTitle')}
           </h1>
-          <p className="mx-auto max-w-md text-[15px] text-slate-500 dark:text-slate-400">
+          <p className="mx-auto max-w-lg text-[15px] leading-relaxed text-slate-500 dark:text-slate-400">
             {t('heroSub')}
           </p>
         </div>
@@ -258,7 +274,7 @@ export function ReportView({ onCheckStatus }: { onCheckStatus: (id: string) => v
         )}
 
         {/* Text box (secondary input) */}
-        <div className="w-full max-w-lg space-y-3">
+        <div className="w-full max-w-xl space-y-3">
           {idleSpeech.supported && (
             <div className="flex items-center gap-3 text-xs font-medium uppercase tracking-wide text-slate-400">
               <span className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />

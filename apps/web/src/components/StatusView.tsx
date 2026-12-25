@@ -41,7 +41,7 @@ export function StatusView({ prefillId }: { prefillId?: string | null }) {
   return (
     <div className="space-y-5">
       <div className="space-y-1.5 text-center">
-        <h1 className="text-2xl font-extrabold tracking-tight">{t('statusTitle')}</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{t('statusTitle')}</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">{t('statusSub')}</p>
       </div>
 
