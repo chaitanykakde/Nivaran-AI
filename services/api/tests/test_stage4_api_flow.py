@@ -119,6 +119,50 @@ def test_clarification_rounds_capped_at_three():
     assert last["status"] == "AWAITING_CONFIRM"  # cap forces readiness
 
 
+def test_taluka_in_initial_complaint_is_autofilled_without_reasking():
+    # A complaint that ALREADY names its taluka must NOT be asked for it again:
+    # the taluka slot is auto-filled and the draft goes straight to confirm.
+    r = _start(mid="taluka-en", text="water pipe leaking in Mukhed near Gandhi Nagar")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["draft_card"]["category_id"] == "C003"
+    assert body["draft_card"]["broad_location_taluka"] == "Mukhed"
+    # The optional locality is captured too (never gates confirm).
+    assert body["draft_card"]["broad_location_locality"] == "Gandhi Nagar"
+    assert body["status"] == "AWAITING_CONFIRM"
+    assert body["questions"] == []
+    assert "broad_location_taluka" not in body["missing_required_fields"]
+
+
+def test_taluka_in_marathi_complaint_is_autofilled_without_reasking():
+    # Devanagari (mr) taluka spelling must be recognised too — citizens rarely
+    # write the taluka in English — so the agent never re-asks for a named place.
+    r = client.post("/api/intake/session/start", json={
+        "channel": "WEB", "message_id": "taluka-mr", "language_code": "mr",
+        "text": "मुखेड मध्ये पाण्याची पाईप गळती आहे",
+    })
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["draft_card"]["category_id"] == "C003"
+    assert body["draft_card"]["broad_location_taluka"] == "Mukhed"
+    assert body["status"] == "AWAITING_CONFIRM"
+    assert body["questions"] == []
+
+
+def test_taluka_named_in_a_reply_is_autofilled():
+    # Taluka supplied in a reply (not the first message) is captured just as well.
+    r = _start(mid="taluka-reply", text="streetlight not working on our street")
+    draft_id = r.json()["draft_id"]
+    token = r.json()["stream_token"]
+    assert r.json()["status"] == "NEEDS_INFO"
+    body = client.post(
+        f"/api/intake/session/{draft_id}/reply?stream_token={token}",
+        json={"message_id": "taluka-reply-r", "text": "it is in Degloor"},
+    ).json()
+    assert body["draft_card"]["broad_location_taluka"] == "Degloor"
+    assert body["status"] == "AWAITING_CONFIRM"
+
+
 def test_junk_input_never_becomes_a_grievance():
     # Gibberish / non-civic text has no category -> the agent keeps asking for a
     # proper description and never reaches AWAITING_CONFIRM (no false grievances).

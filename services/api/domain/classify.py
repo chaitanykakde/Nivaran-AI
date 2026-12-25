@@ -14,9 +14,12 @@ safety categories are checked FIRST so they are never shadowed by a generic word
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from nivaran_contracts import Urgency
+
+from nivaran_catalog.talukas import scan_taluka
 
 
 @dataclass(frozen=True)
@@ -171,26 +174,71 @@ def classify(scrubbed_text: str | None) -> CategoryPolicy | None:
 
 
 def extract_taluka(text: str | None) -> str | None:
-    """Match the first known Nanded taluka named in the text (case-insensitive)."""
-    low = (text or "").lower()
-    for taluka in KNOWN_TALUKAS:
-        if taluka.lower() in low:
-            return taluka
-    return None
+    """Match the first known Nanded taluka named in the text.
+
+    Robust to English (case-insensitive, word-boundary) AND common Devanagari
+    spellings (hi/mr), so a taluka already present in the complaint is auto-filled
+    and never redundantly re-asked. Returns the canonical English spelling.
+    """
+    return scan_taluka(text)
 
 
 def match_taluka(text: str | None, talukas) -> str | None:
     """Match against an explicit CLOSED taluka list (the catalog's list).
 
     Used to unify the API and the intake agent on the exact same valid talukas.
-    Case-insensitive substring match; returns the catalog's canonical spelling.
+    Resolves English/Devanagari names to canonical, then returns the catalog's
+    own spelling only when the taluka is in ``talukas``.
     """
-    low = (text or "").lower()
-    for t in talukas:
-        if t and t.lower() in low:
-            return t
+    return scan_taluka(text, allowed=talukas)
+
+
+#: Locality/landmark suffixes — a place name usually ends in one of these.
+_LOCALITY_SUFFIXES: tuple[str, ...] = (
+    "nagar", "colony", "chowk", "chawl", "wadi", "vasti", "basti", "peth",
+    "road", "marg", "gali", "galli",
+)
+# A proper-noun phrase (1-4 Capitalised words) whose LAST word is / ends in a
+# place suffix — captures the whole "Shivaji Nagar" / "Stationroad", not the bare
+# suffix. Anchored on an initial capital so ordinary prose words don't match.
+_LOCALITY_SUFFIX_RE = re.compile(
+    r"\b([A-Z][\w]*(?:\s+[A-Z][\w]*){0,3})\b",
+)
+# A short proper-noun phrase right after a locational preposition / landmark word.
+_NEAR_RE = re.compile(
+    r"(?:near|beside|opposite|behind)\s+(?:the\s+)?"
+    r"([A-Z][\w]*(?:\s+[A-Z][\w]*){0,3})",
+    re.IGNORECASE,
+)
+
+
+def _ends_in_suffix(phrase: str) -> bool:
+    last = phrase.split()[-1].lower()
+    return any(last == sfx or (len(last) > len(sfx) + 1 and last.endswith(sfx))
+               for sfx in _LOCALITY_SUFFIXES)
+
+
+def extract_locality(text: str | None) -> str | None:
+    """Best-effort OPTIONAL locality/landmark capture (never gates confirm).
+
+    Conservative: a Capitalised phrase ending in a place suffix (``Shivaji Nagar``,
+    ``Station Road``), else a short proper-noun phrase after near/beside/opposite.
+    Returns ``None`` when nothing clearly reads as a place, so it only ever adds
+    signal. A taluka name is never returned here (that is the taluka slot's job).
+    """
+    if not text:
+        return None
+    for m in _LOCALITY_SUFFIX_RE.finditer(text):
+        phrase = m.group(1).strip()
+        if _ends_in_suffix(phrase) and scan_taluka(phrase) is None:
+            return phrase[:80]
+    m = _NEAR_RE.search(text)
+    if m:
+        phrase = m.group(1).strip()
+        if phrase and scan_taluka(phrase) is None:
+            return phrase[:80]
     return None
 
 
 __all__ = ["CategoryPolicy", "ClassifyResult", "classify", "policy_for", "extract_taluka",
-           "match_taluka", "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]
+           "match_taluka", "extract_locality", "KNOWN_TALUKAS", "LOW_CONFIDENCE_CATEGORIES"]

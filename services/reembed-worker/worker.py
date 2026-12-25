@@ -144,7 +144,8 @@ def retry_degraded(limit: int = 10) -> int:
             SELECT grievance_id, complaint_text, scrubbed_summary
             FROM grievances
             WHERE is_historical = FALSE
-              AND (embedding IS NULL OR context_health = 'DEGRADED_VECTOR')
+              AND (embedding IS NULL OR context_health = 'DEGRADED_VECTOR'
+                   OR routing_reason_code = 'DEGRADED_VECTOR')
             ORDER BY updated_at
             LIMIT %s
             """,
@@ -167,6 +168,8 @@ def retry_degraded(limit: int = 10) -> int:
                 SET embedding = %s::vector, embedding_model = %s, embedding_version = %s,
                     content_hash = %s, context_health = CASE
                         WHEN context_health = 'DEGRADED_VECTOR' THEN 'OK' ELSE context_health END,
+                    routing_reason_code = CASE
+                        WHEN routing_reason_code = 'DEGRADED_VECTOR' THEN NULL ELSE routing_reason_code END,
                     updated_at = NOW()
                 WHERE grievance_id = %s
                 """,

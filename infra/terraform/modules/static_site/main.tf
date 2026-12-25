@@ -60,6 +60,30 @@ locals {
   has_webhook = var.webhook_origin_domain != null
 }
 
+# SPA routing at the edge: rewrite extensionless frontend paths to the app's
+# index.html, while passing /api and /webhook straight through (so their real
+# HTTP status + JSON body reach the client, not the intake HTML page).
+resource "aws_cloudfront_function" "spa_router" {
+  name    = "${local.name}-spa-router"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = <<-JS
+    function handler(event) {
+      var request = event.request;
+      var uri = request.uri;
+      if (uri.indexOf('/api') === 0 || uri.indexOf('/webhook') === 0) { return request; }
+      var lastSeg = uri.substring(uri.lastIndexOf('/') + 1);
+      if (lastSeg.indexOf('.') !== -1) { return request; }
+      if (uri.indexOf('/officer-app') === 0) {
+        request.uri = '/officer-app/index.html';
+      } else {
+        request.uri = '/index.html';
+      }
+      return request;
+    }
+  JS
+}
+
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
   default_root_object = "index.html"
@@ -141,20 +165,15 @@ resource "aws_cloudfront_distribution" "site" {
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
     compress               = true
-  }
 
-  # SPA client-side routing: any missing key returns index.html with 200.
-  custom_error_response {
-    error_code            = 403
-    response_code         = 200
-    response_page_path    = "/index.html"
-    error_caching_min_ttl = 10
-  }
-  custom_error_response {
-    error_code            = 404
-    response_code         = 200
-    response_page_path    = "/index.html"
-    error_caching_min_ttl = 10
+    # SPA client-side routing via a viewer-request function that rewrites
+    # extensionless frontend paths to the right index.html. Crucially it leaves
+    # /api and /webhook alone, so API errors (401/403/404) return as JSON instead
+    # of being rewritten to the intake HTML (the old custom_error_response bug).
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.spa_router.arn
+    }
   }
 
   restrictions {

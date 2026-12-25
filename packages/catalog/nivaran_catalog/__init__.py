@@ -9,7 +9,14 @@ from .locks import (
 )
 from .pii_scrubber import ScrubResult, scrub, scrub_text
 from .provider import CatalogProvider, CategoryPolicy, DepartmentRecord, TalukaRecord
-from .talukas import TALUKA_IDS, taluka_id_for_name, taluka_name_for_id
+from .talukas import (
+    TALUKA_DEVANAGARI_ALIASES,
+    TALUKA_IDS,
+    TALUKA_NAMES,
+    scan_taluka,
+    taluka_id_for_name,
+    taluka_name_for_id,
+)
 
 __all__ = [
     "FALLBACK_DEPARTMENT_ID",
@@ -24,6 +31,9 @@ __all__ = [
     "DepartmentRecord",
     "TalukaRecord",
     "TALUKA_IDS",
+    "TALUKA_NAMES",
+    "TALUKA_DEVANAGARI_ALIASES",
+    "scan_taluka",
     "taluka_id_for_name",
     "taluka_name_for_id",
     "canonical_category_id",

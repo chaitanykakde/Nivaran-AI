@@ -12,10 +12,6 @@ output "web_distribution_id" {
   value = module.web.distribution_id
 }
 
-output "whatsapp_webhook_url" {
-  value       = "https://${module.web.cloudfront_domain}/webhook"
-  description = "Public HTTPS callback URL to register in Meta WhatsApp Cloud API."
-}
 
 output "admin_bucket" {
   value       = module.admin.bucket_name

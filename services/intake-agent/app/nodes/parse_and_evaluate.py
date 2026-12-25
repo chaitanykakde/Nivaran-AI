@@ -10,6 +10,7 @@ from typing import Any
 
 from llm_client import LLMClient, LLMError
 from nivaran_catalog.category_canonicalize import canonical_category_id
+from nivaran_catalog.talukas import scan_taluka
 from schemas import LLMExtraction
 
 
@@ -30,10 +31,15 @@ def parse_and_evaluate(state: dict[str, Any], catalog, llm: LLMClient) -> dict[s
     category = catalog.get_category(proposed) if proposed else None
     category_id = proposed if category is not None else None
 
-    # ID-lock the taluka too (never trust a hallucinated location).
+    # ID-lock the taluka too (never trust a hallucinated location). Honor the LLM
+    # first; if it returned none, deterministically scan the accumulated text so a
+    # taluka named by the citizen (English OR Devanagari) is never missed/re-asked.
+    allowed = catalog.list_talukas()
     taluka = ext.broad_location_taluka
-    if taluka and taluka not in set(catalog.list_talukas()):
+    if taluka and taluka not in set(allowed):
         taluka = None
+    if not taluka:
+        taluka = scan_taluka(scrubbed, allowed=allowed)
 
     slots = {
         "category_id": category_id,

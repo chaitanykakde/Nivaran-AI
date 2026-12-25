@@ -106,6 +106,18 @@ def test_unmapped_category_falls_back_to_d020_and_review(catalog):
     assert s["policy_locks"]["department_fallback_used"] is True
 
 
+def test_taluka_scanned_from_text_when_llm_returns_none(catalog):
+    # When the LLM extracts no taluka but the complaint names one (here Devanagari
+    # मुखेड = Mukhed), the agent deterministically scans the accumulated text so
+    # the taluka slot is filled and never redundantly re-asked.
+    good_id = catalog.list_categories()[0].category_id
+    svc = IntakeService(catalog, StubLLM(good_id, confidence=0.95, taluka=None), max_rounds=3)
+    s = svc.start_intake("d7", "WEB", "water pipe leaking in Mukhed")
+    assert s["extracted_slots"]["broad_location_taluka"] == "Mukhed"
+    s = svc.start_intake("d8", "WEB", "मुखेड मध्ये पाईप गळती आहे")
+    assert s["extracted_slots"]["broad_location_taluka"] == "Mukhed"
+
+
 def test_low_confidence_forces_human_review(catalog):
     good_id = catalog.list_categories()[0].category_id
     svc = IntakeService(catalog, StubLLM(good_id, confidence=0.40), max_rounds=3)

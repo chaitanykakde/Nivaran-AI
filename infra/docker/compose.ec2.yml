@@ -122,19 +122,3 @@ services:
     depends_on:
       api:
         condition: service_started
-
-  whatsapp-bot:
-    image: nivaran-backend:latest
-    container_name: nivaran-whatsapp-bot
-    restart: unless-stopped
-    env_file:
-      - /opt/nivaran/.env
-      - /opt/nivaran/.env.docker
-    environment:
-      NIVARAN_API_BASE: http://api:8000
-    command: ["uvicorn", "app:app", "--app-dir", "services/whatsapp-bot", "--host", "0.0.0.0", "--port", "8001"]
-    ports:
-      - "8001:8001"
-    depends_on:
-      api:
-        condition: service_started

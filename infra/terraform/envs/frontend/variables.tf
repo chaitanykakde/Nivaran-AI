@@ -24,7 +24,7 @@ variable "price_class" {
 
 variable "api_origin_domain" {
   type        = string
-  default     = "ec2-43-205-217-182.ap-south-1.compute.amazonaws.com"
+  default     = "ec2-13-201-215-140.ap-south-1.compute.amazonaws.com"
   description = "Backend API origin DNS name (EC2 public DNS) for the web app's /api/* passthrough. Update if the EC2 IP changes."
 }
 

@@ -36,7 +36,8 @@ from nivaran_contracts.validation import validate_complaint_text
 
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
-from .classify import LOW_CONFIDENCE_CATEGORIES, classify, extract_taluka
+from .category_labels import label_for
+from .classify import LOW_CONFIDENCE_CATEGORIES, classify, extract_locality, extract_taluka
 from .publisher import Publisher
 from .records import AuditRecord, DraftRecord, GrievanceRecord
 from .repository import Repository
@@ -185,8 +186,18 @@ class DraftService:
             if self._taluka_resolver
             else extract_taluka(draft.scrubbed_text)
         )
+        # The catalog resolver is taluka-only; always keep the deterministic scan
+        # as a fallback so a taluka already in the text is never missed/re-asked.
+        if not taluka:
+            taluka = extract_taluka(draft.scrubbed_text)
         if taluka:
             draft.broad_location_taluka = taluka
+
+        # OPTIONAL locality/landmark (never gates confirm) — only ever adds signal.
+        if not draft.broad_location_locality:
+            locality = extract_locality(draft.scrubbed_text)
+            if locality:
+                draft.broad_location_locality = locality
         return scrubbed
 
     @staticmethod
@@ -370,7 +381,7 @@ class DraftService:
             grievance_id=g.grievance_id,
             status=g.status,
             category_id=g.category_id,
-            category_label=g.category_label,
+            category_label=g.category_label or label_for(g.category_id),
             responsible_department_id=g.responsible_department_id,
             broad_location_taluka=g.broad_location_taluka,
             priority=g.priority,
