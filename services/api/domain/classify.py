@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from nivaran_contracts import Urgency
 
-from nivaran_catalog.talukas import scan_taluka
+from nivaran_catalog.talukas import TALUKA_DEVANAGARI_ALIASES, TALUKA_NAMES, scan_taluka
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,8 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
       "current", "spark", "वीज", "करंट", "तार", "विजेचा धक्का", "बिजली का तार"),
      _p("C010", "Street Lighting and Electricity / Exposed wire / electrical hazard", "D005",
         C.CRITICAL, True, True)),
-    (("confidential medical", "medical privacy", "hiv", "mental health"),
+    (("confidential medical", "medical privacy", "hiv positive", "hiv status", "mental health",
+      "गोपनीय वैद्यकीय", "गोपनीय चिकित्सा", "वैद्यकीय सेवा"),
      _p("C030", "Public Health Services / Confidential medical-service access concern", "D004",
         C.HIGH, True, True)),
     # --- water supply ---
@@ -69,15 +70,16 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
     (("tank overflow", "tank overflowing", "tank valve", "tank burst", "tank leaking",
       "tank leakage", "overhead water tank overflow", "पानी की टंकी", "पाण्याच्या टाकी",
       "पाण्याची टाकी", "टंकी ओवरफ्लो", "टाकी ओव्हरफ्लो",
-      "leak", "leaking", "leakage", "pipe burst", "burst pipe", "pipeline", "pipe",
-      "गळती", "गळत", "पाईप", "रिसाव", "लीक"),
+      "leak", "leaking", "leakage", "pipe burst", "burst pipe", "water line has burst",
+      "main burst", "water main", "pipeline", "pipe",
+      "गळती", "गळत", "पाईप", "पाइप", "फट गई", "फुटली", "रिसाव", "लीक"),
      _p("C003", "Water Supply / Pipeline leakage", "D002", C.HIGH)),
     (("dirty water", "water quality", "contaminat", "muddy water", "smelly water",
       "polluted water", "unsafe water", "गढूळ पाणी", "दूषित पाणी", "गंदा पानी"),
      _p("C005", "Water Supply / Water quality concern", "D002", C.HIGH)),
     (("no water", "water supply", "water shortage", "tanker", "water not coming",
-      "tap water", "पाणीपुरवठा", "पाणी नाही", "पाणी येत नाही", "पानी नहीं", "नळाला पाणी",
-      "नळ"),
+      "water is not coming", "tap water", "पाणीपुरवठा", "पाणी नाही",
+      "पाणी येत नाही", "पानी नहीं", "पानी नहीं आ", "नळाला पाणी", "नळ"),
      _p("C004", "Water Supply / Irregular water supply", "D002", C.MEDIUM)),
     # --- sanitation / drainage / flooding (dumping before collection) ---
     (("dump", "dumping", "litter", "garbage pile", "waste pile", "trash pile",
@@ -171,13 +173,19 @@ _WEAK_HAZARD_TOKENS: frozenset[str] = frozenset({
 })
 
 
+def _keyword_hit(text: str, keyword: str) -> bool:
+    if keyword.isascii() and keyword.replace(" ", "").isalpha() and len(keyword) <= 4:
+        return re.search(rf"\b{re.escape(keyword)}\b", text) is not None
+    return keyword in text
+
+
 def classify(scrubbed_text: str | None) -> CategoryPolicy | None:
     """Map scrubbed text to a canonical CategoryPolicy, or ``None`` when no civic
     keyword matches (caller then asks the citizen to describe the issue). Never
     guesses a sensitive category for unmatched text."""
     text = (scrubbed_text or "").lower()
     for keywords, policy in _RULES:
-        if any(k in text for k in keywords):
+        if any(_keyword_hit(text, k) for k in keywords):
             return policy
     return None
 
@@ -195,7 +203,7 @@ def classify_all(scrubbed_text: str | None) -> list[CategoryPolicy]:
         if policy.category_id in seen:
             continue
         strong = [k for k in keywords if k not in _WEAK_HAZARD_TOKENS]
-        if any(k in text for k in strong):
+        if any(_keyword_hit(text, k) for k in strong):
             found.append(policy)
             seen.add(policy.category_id)
     if (
@@ -209,11 +217,24 @@ def classify_all(scrubbed_text: str | None) -> list[CategoryPolicy]:
     return found
 
 
+#: Consequence categories that often co-occur with a primary water leak and are
+#: not independent department hazards unless named as their own fault.
+_CONSEQUENCE_OF_WATER = frozenset({"C004", "C027"})
+
+
 def compound_from_hits(hits: list[CategoryPolicy]) -> tuple[bool, list[str], bool]:
     """Compound when 2+ distinct departments are clearly impacted."""
-    departments = {h.department_id for h in hits}
-    secondary = [h.category_id for h in hits[1:]]
-    is_compound = len(departments) >= 2 and len(hits) >= 2
+    if not hits:
+        return False, [], False
+    primary = hits[0]
+    filtered = [primary]
+    for hit in hits[1:]:
+        if primary.category_id in {"C003", "C004"} and hit.category_id in _CONSEQUENCE_OF_WATER:
+            continue
+        filtered.append(hit)
+    departments = {h.department_id for h in filtered}
+    secondary = [h.category_id for h in filtered[1:]]
+    is_compound = len(departments) >= 2 and len(filtered) >= 2
     return is_compound, secondary, is_compound
 
 
@@ -293,6 +314,10 @@ _DEVANAGARI_PLACE_RE = re.compile(
     r"([\u0900-\u097f]{2,}(?:\s+[\u0900-\u097f]{2,}){0,3}\s*"
     r"(?:चौक|चौका|रोड|बाजार|बस स्टँड|बस स्टैंड|बस स्थानक|शाळा|मंदिर|रुग्णालय))",
 )
+_HINGLISH_AFTER_RE = re.compile(
+    r"((?:[A-Za-z][\w]*\s+){0,3}(?:chowk|naka|road|stand|market|nagar|colony))\s+\b(?:pe|par)\b",
+    re.IGNORECASE,
+)
 _CLAUSE_CUT_RE = re.compile(
     r"[,.;]|\b(?:since|for|and|because|call me|my id|drinking water|say|in)\b",
     re.IGNORECASE,
@@ -322,10 +347,20 @@ def _bound_clause(phrase: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" ,.-")
 
 
+def _strip_taluka_names(text: str, taluka: str | None) -> str:
+    names = list(TALUKA_NAMES)
+    if taluka:
+        names.append(taluka)
+    for name in names:
+        text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
+        for alias in TALUKA_DEVANAGARI_ALIASES.get(name, ()):
+            text = text.replace(alias, " ")
+    return text
+
+
 def _clean_place_phrase(phrase: str, taluka: str | None) -> str | None:
     text = _bound_clause(phrase)
-    if taluka:
-        text = re.sub(rf"\b{re.escape(taluka)}\b", "", text, flags=re.IGNORECASE)
+    text = _strip_taluka_names(text, taluka)
     text = re.sub(r"\b(taluka|district)\b", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+", " ", text).strip(" ,.-")
     if not text or len(text) < 3:
@@ -347,7 +382,7 @@ def extract_exact_place(text: str | None, taluka: str | None = None) -> str | No
     """
     if not text:
         return None
-    raw = text.strip()
+    raw = re.sub(r"^[A-Z]{3,}\d+\s+", "", text.strip())
     latest = raw.split("\n")[-1].strip()
     for candidate in (latest, raw):
         ui = _UI_LOCATION_RE.match(candidate)
@@ -376,6 +411,11 @@ def extract_exact_place(text: str | None, taluka: str | None = None) -> str | No
         near = _NEAR_PLACE_RE.search(candidate)
         if near:
             place = _clean_place_phrase(near.group(1), taluka)
+            if place:
+                return place
+        hinglish = _HINGLISH_AFTER_RE.search(candidate)
+        if hinglish:
+            place = _clean_place_phrase(hinglish.group(1), taluka)
             if place:
                 return place
         found = extract_locality(candidate)
