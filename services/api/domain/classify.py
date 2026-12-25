@@ -53,7 +53,8 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
      _p("C018", "Women and Child Welfare / Child safety / protection concern", "D018",
         C.CRITICAL, True, True)),
     (("threat", "threaten", "weapon", "gunpoint", "bomb", "riot", "assault",
-      "attacked", "attack on", "danger to life", "धमकी", "हल्ला", "हमला", "मारहाण"),
+      "attacked", "attack on", "danger to life", "public safety", "safety hazard",
+      "धमकी", "हल्ला", "हमला", "मारहाण", "खतरा", "सुरक्षा खतरा"),
      _p("C026", "Public Safety / Threat / immediate public safety concern", "D016",
         C.CRITICAL, True, True)),
     (("exposed wire", "live wire", "electric wire", "bare wire", "open wire",
@@ -123,7 +124,7 @@ _RULES: list[tuple[tuple[str, ...], CategoryPolicy]] = [
      _p("C020", "Education / Government school infrastructure issue", "D011", C.MEDIUM)),
     (("bus stop", "bus stand", "public transport", "bus service", "बस", "एसटी"),
      _p("C021", "Transport / Bus stop / public transport facility issue", "D012", C.MEDIUM)),
-    (("agriculture", "crop", "fertilizer", "farmer", "शेती", "खत", "पीक"),
+    (("agriculture", "crop", "fertilizer", "farmer", "शेती", "रासायनिक खत", "पीक"),
      _p("C022", "Agriculture / Agricultural extension service request", "D013", C.MEDIUM)),
     (("irrigation", "canal", "सिंचन", "कालवा", "नहर"),
      _p("C023", "Agriculture / Irrigation support / canal maintenance", "D013", C.HIGH)),
@@ -168,7 +169,8 @@ def policy_for(category_id: str | None) -> CategoryPolicy | None:
 
 #: Location-only tokens that must not, by themselves, count as a second hazard.
 _WEAK_HAZARD_TOKENS: frozenset[str] = frozenset({
-    "road", "रस्ता", "रस्त्या", "सड़क", "बस", "दिवा", "लाईट", "बत्ती",
+    "road", "रस्ता", "रस्त्या", "सड़क", "बस", "bus stand", "bus stop", "बस स्टैंड",
+    "बस स्थानक", "दिवा", "लाईट", "बत्ती",
     "नळ", "pipe", "current", "तार", "वीज", "school", "शाळा", "विद्यालय", "स्कूल",
 })
 

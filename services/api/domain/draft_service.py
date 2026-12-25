@@ -45,7 +45,7 @@ from .classify import (
     extract_exact_place,
     extract_taluka,
 )
-from .intent import detect_intent, wants_file_anyway
+from .intent import detect_intent, has_new_fault, wants_file_anyway
 from .publisher import Publisher
 from .records import AuditRecord, DraftRecord, GrievanceRecord
 from .repository import Repository
@@ -192,15 +192,15 @@ class DraftService:
         draft.scrubbed_summary = (draft.scrubbed_text or "")[:500]
 
         intent = detect_intent(scrubbed)
-        if intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"} and draft.intent != "NEW_GRIEVANCE":
+        if draft.intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"} and not has_new_fault(scrubbed):
+            # Location-only follow-ups must not convert a resolution update into a fault.
+            draft.category_id = None
+            return scrubbed
+        if intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"} and not has_new_fault(scrubbed):
             draft.intent = intent
             draft.category_id = None
             return scrubbed
-        if intent in {"RESOLUTION_FEEDBACK", "STATUS_INQUIRY"} and not draft.category_id:
-            draft.intent = intent
-            draft.category_id = None
-            return scrubbed
-        if intent == "NEW_GRIEVANCE":
+        if intent == "NEW_GRIEVANCE" or has_new_fault(scrubbed):
             draft.intent = "NEW_GRIEVANCE"
 
         ok, _ = validate_complaint_text(draft.scrubbed_text)

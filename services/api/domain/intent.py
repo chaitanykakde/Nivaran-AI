@@ -47,4 +47,8 @@ def wants_file_anyway(text: str | None) -> bool:
     return bool(_FILE_ANYWAY.search(text or ""))
 
 
-__all__ = ["Intent", "detect_intent", "wants_file_anyway"]
+def has_new_fault(text: str | None) -> bool:
+    return bool(_NEW_FAULT.search(text or ""))
+
+
+__all__ = ["Intent", "detect_intent", "wants_file_anyway", "has_new_fault"]

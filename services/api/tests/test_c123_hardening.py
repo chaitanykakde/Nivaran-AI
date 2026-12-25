@@ -56,6 +56,9 @@ def test_resolution_feedback_is_not_filed_as_fault():
     assert body["status"] == "NEEDS_INFO"
     assert any("resolved" in q.lower() or "closure" in q.lower() or "ठीक" in q or "सुटली" in q
                for q in body["questions"])
+    follow = _reply(body, "Shivaji Chowk, Nanded taluka, Nanded district")
+    assert follow["draft_card"]["category_id"] is None
+    assert follow["status"] == "NEEDS_INFO"
 
 
 def test_bounded_taluka_then_unmapped_confirm():
