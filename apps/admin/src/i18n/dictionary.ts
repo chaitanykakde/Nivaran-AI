@@ -268,6 +268,7 @@ export interface ExtraDict {
     lockedHint: string
     anonToken: string
     status: string
+    suggested: string
   }
   analytics: {
     title: string
@@ -310,6 +311,7 @@ const extra: ExtraDict = {
   },
   live: {
     refresh: 'Refresh',
+    suggested: 'Suggested',
     retry: 'Retry',
     errorTitle: 'Could not load data',
     errorHint: 'The request to the live backend failed.',

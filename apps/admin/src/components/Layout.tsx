@@ -48,7 +48,7 @@ function Brand() {
   const { t } = useI18n()
   return (
     <div className="flex items-center gap-3 px-2 pt-1">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm ring-1 ring-inset ring-white/15">
         <HandMark className="h-5 w-5" />
       </div>
       <div className="min-w-0 leading-tight">
@@ -81,10 +81,10 @@ function NavItem({
       onClick={onClick}
       className={({ isActive }) =>
         clsx(
-          'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+          'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition duration-150',
           isActive
-            ? 'bg-brand-600 text-white shadow-sm'
-            : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-200',
+            ? 'bg-brand-600 text-white shadow-sm ring-1 ring-inset ring-white/10'
+            : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-200',
         )
       }
     >
@@ -253,6 +253,17 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
       </form>
 
       <div className="ml-auto flex items-center gap-2">
+        {/* Live-data indicator — this console reads the live officer backend. */}
+        <span
+          className="hidden items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs font-medium text-zinc-600 sm:flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+          title={t.settings.live}
+        >
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400/70" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          </span>
+          {t.settings.live}
+        </span>
         <LangMenu />
         <button
           onClick={toggle}

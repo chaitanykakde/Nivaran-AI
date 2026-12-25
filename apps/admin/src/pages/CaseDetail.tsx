@@ -31,6 +31,7 @@ import {
   IdentityHiddenBadge,
   SlaBadge,
   Tag,
+  ContextHealthBadge,
   prettify,
 } from '../components/badges'
 import { ModalShell, NoteModal } from '../components/Modal'
@@ -64,17 +65,27 @@ function MetaRow({ icon: Icon, label, value }: { icon: typeof MapPin; label: str
 export default function CaseDetail() {
   const { id = '' } = useParams()
   const { session, isReadOnly } = useAuth()
-  const { catLabel, deptName, talukaName } = useReference()
+  const { catLabel, catMeta, deptName, talukaName, departments } = useReference()
   const { t } = useI18n()
   const { showToast, logActivity } = useToast()
   const navigate = useNavigate()
   const { data: g, loading, error, refetch } = useAuthedQuery(`case:${id}`, (tok) => getCaseDetail(id, tok))
 
   const [modal, setModal] = useState<'resolve' | 'assign' | null>(null)
-  const [assignName, setAssignName] = useState('')
+  const [assignDept, setAssignDept] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
   const [assignErr, setAssignErr] = useState<string | null>(null)
   const [reopenBusy, setReopenBusy] = useState(false)
+
+  // The "next" department to route to: the grievance's responsible department,
+  // falling back to the category's default owning department.
+  const suggestedDeptId = g ? g.department_id ?? catMeta(g.category_id)?.department_id ?? '' : ''
+
+  const openAssign = () => {
+    setAssignDept(suggestedDeptId)
+    setAssignErr(null)
+    setModal('assign')
+  }
 
   const back = (
     <button onClick={() => navigate(-1)} className="btn-ghost w-fit">
@@ -130,15 +141,18 @@ export default function CaseDetail() {
   }
 
   const doAssign = async () => {
-    if (!session) return
+    if (!session || !assignDept) return
     setAssignBusy(true)
     setAssignErr(null)
     try {
-      const res = await assignGrievance(g.grievance_id, assignName.trim() || null, session.token)
-      showToast(`#${g.grievance_id} assigned to ${res.assigned_officer}`)
-      logActivity({ action: 'officer.assign', target: g.grievance_id, detail: `Assigned to ${res.assigned_officer}`, officer: session.username })
+      // The live endpoint stores a single assignee string; we route to the
+      // selected department by passing its id through that field (transport
+      // unchanged). The UI resolves the id back to the department name.
+      const res = await assignGrievance(g.grievance_id, assignDept, session.token)
+      const label = deptName(res.assigned_officer)
+      showToast(`#${g.grievance_id} → ${label}`)
+      logActivity({ action: 'officer.assign', target: g.grievance_id, detail: `Routed to ${label}`, officer: session.username })
       setModal(null)
-      setAssignName('')
       refetch()
     } catch (e) {
       setAssignErr(e instanceof Error ? e.message : 'Assign failed')
@@ -174,7 +188,7 @@ export default function CaseDetail() {
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-4 text-xs dark:border-zinc-800">
               {g.routing_lane && <Tag label={`${t.live.lane}: ${g.routing_lane}`} />}
               {g.reason_code && <Tag label={`${t.live.reasonCode}: ${g.reason_code}`} />}
-              {g.context_health && <Tag label={`${t.live.contextHealth}: ${g.context_health}`} />}
+              <ContextHealthBadge value={g.context_health} />
               {g.rag_badge && (
                 <span className="chip bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/25">
                   <Sparkles className="h-3 w-3" />
@@ -222,7 +236,7 @@ export default function CaseDetail() {
                     <CheckCircle2 className="h-4 w-4" />
                     {t.actions.resolve}
                   </button>
-                  <button className="btn-ghost" disabled={!canAssign} onClick={() => setModal('assign')}>
+                  <button className="btn-ghost" disabled={!canAssign} onClick={openAssign}>
                     <UserPlus className="h-4 w-4" />
                     {t.actions.assign}
                   </button>
@@ -288,7 +302,13 @@ export default function CaseDetail() {
               <MetaRow
                 icon={UserCheck}
                 label={t.detail.assignedOfficer}
-                value={g.assigned_officer ?? <span className="text-zinc-400">{t.common.unassigned}</span>}
+                value={
+                  g.assigned_officer ? (
+                    deptName(g.assigned_officer)
+                  ) : (
+                    <span className="text-zinc-400">{t.common.unassigned}</span>
+                  )
+                }
               />
               <MetaRow icon={CalendarClock} label={t.detail.slaDue} value={<SlaBadge slaDueAt={g.sla_due_at} status={g.status} />} />
               {g.identity_hiding && g.anon_relay_token && (
@@ -367,26 +387,41 @@ export default function CaseDetail() {
 
       {modal === 'assign' && session && (
         <ModalShell title={`${t.actions.assignTitle} · #${g.grievance_id}`} onClose={() => setModal(null)}>
-          <label className="mb-1 block text-xs font-medium text-zinc-500">{t.actions.selectOfficer}</label>
-          <input
-            value={assignName}
-            onChange={(e) => setAssignName(e.target.value)}
-            placeholder={t.live.assignPlaceholder}
-            className="input mb-3 w-full"
-            autoFocus
-          />
+          <label className="mb-1 block text-xs font-medium text-zinc-500">{t.detail.department}</label>
+          <div className="relative mb-2">
+            <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <select
+              value={assignDept}
+              onChange={(e) => setAssignDept(e.target.value)}
+              className="input w-full cursor-pointer pl-9 pr-8"
+              autoFocus
+            >
+              {!assignDept && <option value="">{t.actions.selectOfficer}</option>}
+              {departments.map((d) => (
+                <option key={d.department_id} value={d.department_id}>
+                  {d.department_name} · {d.department_id}
+                </option>
+              ))}
+            </select>
+          </div>
+          {assignDept && assignDept === suggestedDeptId && (
+            <p className="mb-3 flex items-center gap-1.5 text-[11px] text-zinc-400">
+              <Sparkles className="h-3 w-3 text-brand-500" />
+              {t.live.suggested}: {deptName(suggestedDeptId)}
+            </p>
+          )}
           {assignErr && (
             <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
               {assignErr}
             </p>
           )}
-          <div className="flex justify-end gap-2">
+          <div className="mt-3 flex justify-end gap-2">
             <button className="btn-ghost" onClick={() => setModal(null)} disabled={assignBusy}>
               {t.actions.cancel}
             </button>
-            <button className="btn-primary" onClick={doAssign} disabled={assignBusy}>
+            <button className="btn-primary" onClick={doAssign} disabled={assignBusy || !assignDept}>
               {assignBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {assignName.trim() ? t.actions.assign : t.live.assignSelf}
+              {t.actions.assign}
             </button>
           </div>
         </ModalShell>

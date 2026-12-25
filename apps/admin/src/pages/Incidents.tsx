@@ -23,6 +23,7 @@ import {
   SensitiveBadge,
   SlaBadge,
   Tag,
+  ContextHealthBadge,
 } from '../components/badges'
 import { NoteModal } from '../components/Modal'
 import { categoryPriority } from '../data/reference'
@@ -95,7 +96,10 @@ export default function Incidents() {
             const meta = catMeta(inc.category_id)
             const priority = categoryPriority(inc.category_id)
             return (
-              <div key={inc.incident_code} className="card overflow-hidden">
+              <div
+                key={inc.incident_code}
+                className="card overflow-hidden transition-shadow duration-200 hover:shadow-card-hover"
+              >
                 <button
                   onClick={() => setExpanded((p) => ({ ...p, [inc.incident_code]: !p[inc.incident_code] }))}
                   className="flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
@@ -157,11 +161,12 @@ export default function Incidents() {
                                   <Tag label={`${t.live.disputes}: ${m.dispute_count}`} />
                                 )}
                               </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
                                 {m.routing_lane && <span>{t.live.lane}: {m.routing_lane}</span>}
-                                {m.context_health && <span>{t.live.contextHealth}: {m.context_health}</span>}
+                                <ContextHealthBadge value={m.context_health} />
                                 <span>
-                                  {t.live.assigned}: {m.assigned_officer ?? t.common.unassigned}
+                                  {t.live.assigned}:{' '}
+                                  {m.assigned_officer ? deptName(m.assigned_officer) : t.common.unassigned}
                                 </span>
                               </div>
                             </div>

@@ -24,7 +24,7 @@ import { useAuthedQuery } from '../lib/useApi'
 import { getAnalytics } from '../lib/api'
 import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState, StatTile } from '../components/common'
-import { prettify } from '../components/badges'
+import { prettify, StatusBadge } from '../components/badges'
 
 const ACCENT = '#4f46e5'
 const GRID = 'rgba(113,113,122,0.14)'
@@ -157,7 +157,7 @@ export default function Dashboard() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60">
+                <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-[11px] font-semibold uppercase tracking-eyebrow text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900/60">
                   <th className="px-5 py-3">{t.analytics.department}</th>
                   <th className="px-5 py-3 text-right">{t.analytics.count}</th>
                   <th className="px-5 py-3 text-right">{t.analytics.slaBreaches}</th>
@@ -195,7 +195,7 @@ export default function Dashboard() {
           <div className="max-h-[360px] overflow-auto">
             <table className="w-full text-sm">
               <thead className="sticky top-0">
-                <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60">
+                <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-[11px] font-semibold uppercase tracking-eyebrow text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900/60">
                   <th className="px-5 py-3">{t.analytics.department}</th>
                   <th className="px-5 py-3">{t.analytics.taluka}</th>
                   <th className="px-5 py-3 text-right">{t.analytics.count}</th>
@@ -232,12 +232,10 @@ export default function Dashboard() {
               {data.queue_health.map((q) => (
                 <div
                   key={q.status}
-                  className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900/60"
+                  className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/60 dark:hover:border-zinc-700"
                 >
-                  <div className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-                    {prettify(q.status)}
-                  </div>
-                  <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900 dark:text-zinc-50">
+                  <StatusBadge status={q.status} />
+                  <div className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-zinc-900 dark:text-zinc-50">
                     {q.n}
                   </div>
                 </div>

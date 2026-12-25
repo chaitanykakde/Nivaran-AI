@@ -39,21 +39,24 @@ export function CountUp({ value, className }: { value: number; className?: strin
 export function PageHeader({
   title,
   subtitle,
+  eyebrow,
   actions,
 }: {
   title: string
   subtitle?: string
+  eyebrow?: string
   actions?: React.ReactNode
 }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+      <div className="min-w-0">
+        {eyebrow && <div className="eyebrow mb-1.5 text-brand-600 dark:text-brand-400">{eyebrow}</div>}
+        <h1 className="text-[1.6rem] font-semibold leading-tight tracking-tight text-zinc-900 dark:text-zinc-50">
           {title}
         </h1>
-        {subtitle && <p className="mt-1 text-sm text-zinc-500">{subtitle}</p>}
+        {subtitle && <p className="mt-1.5 text-sm text-zinc-500">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
@@ -85,16 +88,16 @@ export function StatTile({
   accent?: string
 }) {
   return (
-    <div className="card flex flex-col p-4">
+    <div className="card flex flex-col p-4 transition-shadow duration-200 hover:shadow-card-hover">
       <div className="flex items-start justify-between gap-2">
-        <span className="line-clamp-2 min-h-[2.2em] text-[11px] font-medium uppercase leading-tight tracking-wide text-zinc-400">
+        <span className="line-clamp-2 min-h-[2.2em] text-[11px] font-semibold uppercase leading-tight tracking-eyebrow text-zinc-400">
           {label}
         </span>
-        <span className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', accent)}>
+        <span className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ring-black/5 dark:ring-white/5', accent)}>
           <Icon className="h-[18px] w-[18px]" />
         </span>
       </div>
-      <div className="mt-2 text-[28px] font-semibold leading-none tabular-nums text-zinc-900 dark:text-zinc-50">
+      <div className="mt-2 text-[28px] font-semibold leading-none tabular-nums tracking-tight text-zinc-900 dark:text-zinc-50">
         <CountUp value={value} />
       </div>
       {hint && <div className="mt-1.5 text-[11px] text-zinc-400">{hint}</div>}

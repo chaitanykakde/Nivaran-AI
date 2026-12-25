@@ -199,7 +199,7 @@ export default function GrievancesList() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/60">
+              <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-[11px] font-semibold uppercase tracking-eyebrow text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900/60">
                 <th className="px-4 py-3">{t.table.grv}</th>
                 <th className="px-4 py-3">{t.table.status}</th>
                 <th className="px-4 py-3">{t.table.category}</th>

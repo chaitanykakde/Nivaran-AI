@@ -35,8 +35,17 @@ export default {
         ],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },
+      // Shadows are slate-tinted (not pure black) and layered — reads as
+      // premium, soft depth rather than a hard drop shadow.
       boxShadow: {
-        card: '0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.06)',
+        card: '0 1px 2px -1px rgb(16 24 40 / 0.06), 0 1px 3px 0 rgb(16 24 40 / 0.04)',
+        'card-hover':
+          '0 6px 16px -6px rgb(16 24 40 / 0.12), 0 2px 6px -2px rgb(16 24 40 / 0.06)',
+        pop: '0 16px 40px -12px rgb(16 24 40 / 0.22), 0 6px 14px -6px rgb(16 24 40 / 0.10)',
+        focus: '0 0 0 3px rgb(79 70 229 / 0.16)',
+      },
+      letterSpacing: {
+        eyebrow: '0.08em',
       },
       keyframes: {
         'fade-in': {

@@ -16,7 +16,7 @@
   }
   body {
     @apply bg-zinc-50 font-sans text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss01';
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -24,24 +24,44 @@
   h2,
   h3,
   h4 {
-    letter-spacing: -0.011em;
+    letter-spacing: -0.014em;
+  }
+  /* Numbers read as data: align them with tabular figures everywhere. */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
   * {
     @apply border-zinc-200 dark:border-zinc-800;
+  }
+  /* Tasteful text selection in the single brand accent. */
+  ::selection {
+    @apply bg-brand-500/20 text-brand-900 dark:text-brand-100;
+  }
+  /* Crisp, consistent keyboard focus ring across the console. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-500/45 ring-offset-1 ring-offset-white dark:ring-offset-zinc-950;
   }
 }
 
 @layer components {
   .card {
-    @apply rounded-xl border border-zinc-200 bg-white shadow-card transition-shadow duration-200 dark:border-zinc-800 dark:bg-zinc-900;
+    @apply rounded-xl border border-zinc-200/90 bg-white shadow-card transition-[box-shadow,border-color,transform] duration-200 dark:border-zinc-800 dark:bg-zinc-900;
   }
-  /* Subtle hover lift for clickable cards/rows. */
+  /* A card that responds to the pointer — subtle lift + crisper border. */
+  .card-interactive {
+    @apply card hover:-translate-y-px hover:border-zinc-300 hover:shadow-card-hover dark:hover:border-zinc-700;
+  }
+  /* Subtle hover lift for clickable rows/elements. */
   .lift {
-    @apply transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md;
+    @apply transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-card-hover;
+  }
+  /* Tracked uppercase micro-label used for eyebrows and table heads. */
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase leading-none tracking-eyebrow text-zinc-400;
   }
   .input {
     @apply h-9 rounded-lg border border-zinc-300 bg-white px-3 text-sm text-zinc-900 outline-none transition
-      placeholder:text-zinc-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20
+      placeholder:text-zinc-400 focus:border-brand-500 focus:shadow-focus
       dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500;
   }
   .btn {
@@ -50,15 +70,16 @@
       disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .btn-primary {
-    @apply btn bg-brand-600 text-white shadow-sm hover:bg-brand-700 hover:shadow focus-visible:ring-2 focus-visible:ring-brand-500/40;
+    @apply btn bg-brand-600 text-white shadow-sm ring-1 ring-inset ring-brand-700/20
+      hover:bg-brand-700 hover:shadow focus-visible:ring-2 focus-visible:ring-brand-500/50;
   }
   .btn-ghost {
-    @apply btn border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100
-      dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800;
+    @apply btn border border-zinc-300 bg-white text-zinc-700 shadow-sm hover:bg-zinc-50 hover:text-zinc-900
+      dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:shadow-none dark:hover:bg-zinc-800 dark:hover:text-zinc-100;
   }
   .btn-danger {
-    @apply btn border border-red-300 bg-white text-red-700 hover:bg-red-50
-      dark:border-red-900/60 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-950/40;
+    @apply btn border border-red-300 bg-white text-red-700 shadow-sm hover:bg-red-50
+      dark:border-red-900/60 dark:bg-zinc-900 dark:text-red-400 dark:shadow-none dark:hover:bg-red-950/40;
   }
   .chip {
     @apply inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full px-2.5
@@ -72,7 +93,12 @@
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  @apply rounded-full bg-zinc-300 dark:bg-zinc-700;
+  @apply rounded-full bg-zinc-300/80 dark:bg-zinc-700;
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-zinc-400 dark:bg-zinc-600;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
