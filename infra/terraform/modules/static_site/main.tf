@@ -31,6 +31,25 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "site" {
   }
 }
 
+# Any transient deploy/build artifact staged under deploy/ auto-expires in 1 day,
+# so archives never accumulate in the bucket. Normal site assets are untouched.
+resource "aws_s3_bucket_lifecycle_configuration" "site" {
+  bucket = aws_s3_bucket.site.id
+  rule {
+    id     = "expire-deploy-artifacts"
+    status = "Enabled"
+    filter {
+      prefix = "deploy/"
+    }
+    expiration {
+      days = 1
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+}
+
 # ---------------------------------------------------------------------------
 # CloudFront Origin Access Control (SigV4) — the modern replacement for OAI.
 # ---------------------------------------------------------------------------
