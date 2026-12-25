@@ -31,7 +31,7 @@ from nivaran_contracts import (
     generate_token,
     hash_token,
 )
-from nivaran_contracts.i18n import normalize_lang, tr
+from nivaran_contracts.i18n import detect_lang, normalize_lang, tr
 from nivaran_contracts.validation import validate_complaint_text
 
 from config import Settings, settings as default_settings
@@ -126,16 +126,26 @@ class DraftService:
         missing = [s for s in _REQUIRED_SLOTS if not getattr(draft, s)]
         draft.missing_fields = missing
 
+        # Taluka is asked AT MOST ONCE per session (interactive, non-repetitive).
+        # If it is still missing after that single ask, we DO NOT re-ask — we advance
+        # the draft with whatever location we have. A taluka named in any turn (the
+        # complaint OR a one-word reply like "Nanded"/"मुखेड") is auto-filled by
+        # _apply_text, so a genuine answer resolves it immediately without re-prompting.
+        taluka_missing = "broad_location_taluka" in missing
+        ask_taluka = taluka_missing and not draft.taluka_prompted
+
         questions: list[str] = []
-        if "broad_location_taluka" in missing:
+        if ask_taluka:
             questions.append(tr("taluka", lang))
-        # A second grouped question keeps turns to 2-3 questions, never 1-by-1.
-        if draft.status in (DraftStatus.DRAFT, DraftStatus.NEEDS_INFO) and questions:
+            # A second grouped question keeps turns to 2-3 questions, never 1-by-1.
             questions.append(tr("when", lang))
+            draft.taluka_prompted = True
         draft.pending_questions = questions
 
         cap_reached = draft.loop_round >= self._settings.max_clarification_rounds
-        if not missing or cap_reached:
+        # Advance to confirm when there's nothing left to ask this turn: either the
+        # required slots are filled, the single taluka ask is spent, or the cap hit.
+        if not questions or cap_reached:
             draft.status = DraftStatus.AWAITING_CONFIRM
             draft.pending_questions = []
         else:
@@ -247,7 +257,9 @@ class DraftService:
             created_at=now,
             updated_at=now,
             expires_at=now + timedelta(hours=self._settings.draft_ttl_hours),
-            language_code=normalize_lang(req.language_code),
+            # Detect from the text too, so a Devanagari complaint gets hi/mr
+            # clarifications even when the client forgot to set language_code.
+            language_code=detect_lang(req.text, req.language_code),
         )
 
         self._apply_text(draft, req.text)
@@ -270,6 +282,10 @@ class DraftService:
             raise DraftServiceError("Draft is closed and cannot accept replies", 409)
 
         draft.loop_round = min(draft.loop_round + 1, self._settings.max_clarification_rounds)
+        # Re-detect language on replies: if the citizen switches to (or first uses)
+        # Marathi/Hindi, later clarifications follow. An explicit prior hi/mr choice
+        # is preserved — a Latin reply never downgrades it back to English.
+        draft.language_code = detect_lang(req.text, draft.language_code)
         self._apply_text(draft, req.text)
         # Re-evaluate privacy in case a reply pushed it into a sensitive category.
         if (draft.sensitive or draft.identity_hiding) and draft.privacy_mode != PrivacyMode.MASKED_RELAY:

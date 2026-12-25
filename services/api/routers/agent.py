@@ -16,7 +16,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from nivaran_contracts.i18n import tr
+from nivaran_contracts.i18n import detect_lang, tr
 from nivaran_contracts.validation import validate_complaint_text
 
 from deps import get_intake_service
@@ -61,7 +61,7 @@ def analyze(req: AnalyzeRequest):
     if not ok:
         return JSONResponse(status_code=200, content={
             "mode": "needs_more_info",
-            "questions": [tr("describe", req.language)],
+            "questions": [tr("describe", detect_lang(req.text, req.language))],
             "scrubbed_text": "",
         })
 
@@ -83,7 +83,7 @@ def analyze(req: AnalyzeRequest):
             # clearer description instead of returning a low-confidence classification.
             return JSONResponse(status_code=200, content={
                 "mode": "needs_more_info",
-                "questions": [tr("describe", req.language)],
+                "questions": [tr("describe", detect_lang(req.text, req.language))],
                 "scrubbed_text": scrubbed,
             })
         locks = state.get("policy_locks", {})
@@ -112,7 +112,7 @@ def analyze(req: AnalyzeRequest):
             # No civic category matched -> ask for a clearer description (no grievance filed).
             return JSONResponse(status_code=200, content={
                 "mode": "needs_more_info",
-                "questions": [tr("describe", req.language)],
+                "questions": [tr("describe", detect_lang(req.text, req.language))],
                 "scrubbed_text": scrubbed,
             })
         flagged = bool(pol.sensitive or pol.identity_hiding)

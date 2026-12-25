@@ -40,6 +40,9 @@ class DraftRecord:
     scrubbed_text: str | None = None
     pending_questions: list[str] = field(default_factory=list)
     missing_fields: list[str] = field(default_factory=list)
+    #: True once the taluka clarification has been asked — it is asked AT MOST ONCE
+    #: per session (after that the draft advances with whatever location it has).
+    taluka_prompted: bool = False
     ext_metadata: dict = field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
