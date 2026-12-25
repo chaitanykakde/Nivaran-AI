@@ -7,7 +7,7 @@ from typing import Any
 
 from nivaran_catalog.pii_scrubber import embedding_text, scrub_text
 from nivaran_catalog.safety_tripwire import upgrade_category
-from nivaran_catalog.talukas import taluka_id_for_name, taluka_name_for_id
+from nivaran_catalog.talukas import TALUKA_NAMES, taluka_id_for_name, taluka_name_for_id
 from nivaran_contracts import PrivacyMode, Urgency
 
 from domain.fallback_classifier import classify_all, compound_from_hits, extract_exact_place, policy_for
@@ -28,6 +28,9 @@ def _clean_locality(value: str | None) -> str | None:
         return None
     for marker in _PII_MARKERS:
         text = text.replace(marker, " ")
+    text = re.sub(r"\s+", " ", text).strip(" ,.;")
+    for name in TALUKA_NAMES:
+        text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+", " ", text).strip(" ,.;")
     if not text or len(text) > 80:
         text = (text or "")[:80].strip()
@@ -132,6 +135,11 @@ class IntakeToolbox:
                 draft.responsible_department_id = cat.department_id
                 draft.sensitive = cat.sensitive
                 draft.identity_hiding = cat.identity_hiding
+                if not patch.get("urgency"):
+                    try:
+                        draft.urgency = Urgency(str(cat.default_priority).upper())
+                    except ValueError:
+                        pass
 
         secondary = patch.get("secondary_category_ids")
         if isinstance(secondary, list):
@@ -139,16 +147,17 @@ class IntakeToolbox:
 
         taluka_id = patch.get("taluka_id")
         taluka_name = patch.get("taluka") or patch.get("broad_location_taluka")
-        if taluka_id:
-            name = taluka_name_for_id(str(taluka_id)) or self.catalog.taluka_name(str(taluka_id))
-            if name:
-                taluka_name = name
-        if taluka_name:
-            resolved = resolve_taluka_query(str(taluka_name), self.catalog)
+        raw_taluka = str(taluka_id or taluka_name or "").strip()
+        if raw_taluka:
+            if raw_taluka.upper().startswith("T") and raw_taluka[1:].isdigit():
+                taluka_id = raw_taluka.upper()
+                taluka_name = taluka_name_for_id(taluka_id) or self.catalog.taluka_name(taluka_id)
+            resolved = resolve_taluka_query(str(taluka_name or raw_taluka), self.catalog)
             if resolved["status"] == "MATCHED":
                 draft.broad_location_taluka = resolved["canonical_name"]
                 draft.taluka_id = resolved["taluka_id"]
-            else:
+                draft.needs_location_triage = False
+            elif patch.get("needs_location_triage") or raw_taluka.upper() in {"NULL", "NONE", "UNKNOWN"}:
                 draft.broad_location_taluka = None
                 draft.taluka_id = None
 
@@ -224,10 +233,17 @@ class IntakeToolbox:
                 draft.needs_location_triage = True
             else:
                 draft.taluka_id = resolved["taluka_id"]
+                draft.needs_location_triage = False
+        if draft.broad_location_locality:
+            draft.broad_location_locality = _clean_locality(draft.broad_location_locality)
         if not draft.broad_location_taluka:
             draft.needs_location_triage = True
             draft.location_confidence = "LOW"
             draft.taluka_id = None
+        elif draft.broad_location_locality:
+            draft.location_confidence = "HIGH"
+        else:
+            draft.location_confidence = "MEDIUM"
 
         draft.ext_metadata["embedding_text"] = embedding_text(draft.scrubbed_text)
         draft.ext_metadata["policy_gate"] = {

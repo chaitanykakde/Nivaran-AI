@@ -106,6 +106,23 @@ def test_compound_sets_d020():
     assert resp.draft_card.responsible_department_id == "D020"
 
 
+def test_taluka_id_patch_resolves_t015():
+    repo = InMemoryRepository()
+    box = IntakeToolbox(repo)
+    from domain.records import DraftRecord
+    from datetime import datetime, timezone
+    draft = DraftRecord(
+        draft_id="d1",
+        channel="WEB",
+        idempotency_key="WEB:1",
+        created_at=datetime.now(timezone.utc),
+    )
+    result = box.update_draft(draft, {"taluka": "T015", "locality": "Shivaji Chowk, Nanded", "primary_category_id": "C003"})
+    assert result["taluka"] == "Nanded"
+    assert result["taluka_id"] == "T015"
+    assert draft.broad_location_locality == "Shivaji Chowk"
+
+
 def test_taluka_asked_once_then_unmapped():
     svc, repo = _svc()
     start = _start(svc, "Water is not coming near the old temple since yesterday")

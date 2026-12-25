@@ -328,7 +328,7 @@ class GoalIntakeAgent:
                 f" No problem — I have prepared your complaint using '{landmark}'. "
                 "A triage officer will map the exact taluka."
             )
-        msg = citizen_message or (
+        verified = (
             f"Please confirm: {card.get('category_label') or draft.category_id} "
             f"at {draft.broad_location_locality or 'Pending Triage'}"
             f"{', ' + draft.broad_location_taluka if draft.broad_location_taluka else ''}. "
@@ -337,6 +337,12 @@ class GoalIntakeAgent:
             "After you confirm, the complaint is filed for department review."
             f"{takeaway}"
         )
+        stale = bool(citizen_message) and draft.broad_location_taluka and (
+            "taluka pending" in citizen_message.lower()
+            or "could not be locked" in citizen_message.lower()
+            or "location triage" in citizen_message.lower()
+        )
+        msg = verified if (not citizen_message or stale) else citizen_message
         return AgentTurn(msg, draft.intent, list(self.toolbox.log), draft.fallback_reason, True, None, reasoning)
 
 
