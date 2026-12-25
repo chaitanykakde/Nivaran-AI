@@ -41,7 +41,10 @@ class _LoginPageState extends State<LoginPage> {
               ),
       ));
     } catch (exc) {
-      setState(() => error = exc.toString());
+      final msg = exc is ApiException && (exc.status == 401 || exc.status == 403)
+          ? 'Incorrect username or password.'
+          : exc.toString();
+      setState(() => error = msg);
     } finally {
       if (mounted) setState(() => busy = false);
     }
