@@ -51,7 +51,10 @@ class _CasePageState extends State<CasePage> {
   Widget build(BuildContext context) {
     final d = data;
     return Scaffold(
-      appBar: AppBar(title: Text('#${widget.grievanceId}')),
+      appBar: consoleAppBar(
+        title: '#${widget.grievanceId}',
+        subtitle: d == null ? 'Loading case…' : 'Grievance case file',
+      ),
       body: error != null
           ? Center(child: Text(error!))
           : d == null
@@ -59,7 +62,8 @@ class _CasePageState extends State<CasePage> {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 880),
-                    child: ListView(
+                    child: FadeIn(
+                      child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     Card(
@@ -196,6 +200,7 @@ class _CasePageState extends State<CasePage> {
                       ),
                     ),
                   ],
+                      ),
                     ),
                   ),
                 ),

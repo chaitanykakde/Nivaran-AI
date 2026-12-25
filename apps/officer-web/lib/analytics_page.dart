@@ -42,16 +42,11 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     final d = data;
     final volume = (d?['volume'] as Map?) ?? {};
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Super Admin analytics', style: TextStyle(fontWeight: FontWeight.w800)),
-            Text('${widget.username} · read-only', style: const TextStyle(fontSize: 12, color: Colors.white70)),
-          ],
-        ),
+      appBar: consoleAppBar(
+        title: 'Super Admin analytics',
+        subtitle: '${widget.username} · read-only',
         actions: [
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Refresh data'),
           IconButton(
             tooltip: 'Sign out',
             onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginPage())),
@@ -66,59 +61,30 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1180),
-                    child: ListView(
+                    child: FadeIn(
+                      child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEAF4EF),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFCADED4)),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(color: const Color(0xFFCADED4)),
-                            ),
-                            child: const Icon(Icons.lock_outline, color: teal, size: 20),
-                          ),
-                          const SizedBox(width: 14),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Read-only console',
-                                    style: TextStyle(fontWeight: FontWeight.w800, color: ink, fontSize: 15)),
-                                SizedBox(height: 3),
-                                Text('Writes are rejected by the API with HTTP 405. This desk has no mutate buttons.',
-                                    style: TextStyle(color: mutedStrong, fontSize: 12.5, height: 1.35)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
                     LayoutBuilder(builder: (context, box) {
                       final cards = [
-                        KpiCard(label: 'Grievances', value: pretty(volume['grievances'])),
-                        KpiCard(label: 'Incidents', value: pretty(volume['incidents'])),
-                        KpiCard(label: 'SLA breaches', value: pretty(volume['sla_breaches'])),
-                        KpiCard(label: 'Degraded vectors', value: pretty(volume['degraded_vector'])),
-                        KpiCard(label: 'Post-closure spikes', value: pretty(d['post_closure_spikes'] ?? 0)),
+                        KpiCard(label: 'Grievances', value: pretty(volume['grievances']), icon: Icons.description_outlined, tone: ChipTone.info),
+                        KpiCard(label: 'Incidents', value: pretty(volume['incidents']), icon: Icons.hub_outlined, tone: ChipTone.accent),
+                        KpiCard(label: 'SLA breaches', value: pretty(volume['sla_breaches']), icon: Icons.schedule, tone: ChipTone.warn),
+                        KpiCard(label: 'Degraded vectors', value: pretty(volume['degraded_vector']), icon: Icons.scatter_plot_outlined, tone: ChipTone.bad),
+                        KpiCard(label: 'Post-closure spikes', value: pretty(d['post_closure_spikes'] ?? 0), icon: Icons.trending_up, tone: ChipTone.warn),
                       ];
-                      if (box.maxWidth < 900) {
-                        return Column(children: [for (final c in cards) Padding(padding: const EdgeInsets.only(bottom: 8), child: SizedBox(width: double.infinity, child: c))]);
-                      }
-                      return Wrap(spacing: 8, runSpacing: 8, children: [for (final c in cards) SizedBox(width: 180, child: c)]);
+                      // Responsive KPI grid: 2 cols on phones, 3 on tablets, 5 on desktop.
+                      final w = box.maxWidth;
+                      final cols = w < 560 ? 2 : (w < 920 ? 3 : 5);
+                      const gap = 12.0;
+                      final cardW = (w - gap * (cols - 1)) / cols;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [for (final c in cards) SizedBox(width: cardW, child: c)],
+                      );
                     }),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 18),
                     _TableCard(
                       title: 'Departments',
                       headers: const ['Dept', 'Tickets', 'SLA', 'Disputes'],
@@ -160,6 +126,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                       ],
                     ),
                   ],
+                      ),
                     ),
                   ),
                 ),
@@ -183,15 +150,69 @@ class _TableCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionTitle(title),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columns: [for (final h in headers) DataColumn(label: Text(h, style: const TextStyle(fontWeight: FontWeight.w800)))],
-                rows: [
-                  for (final row in rows) DataRow(cells: [for (final cell in row) DataCell(Text(cell))]),
-                ],
-              ),
-            ),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text('No data for this view.', style: TextStyle(color: muted)),
+              )
+            else
+              LayoutBuilder(builder: (context, box) {
+                // On phones a wide table would overflow — stack each row into a
+                // labelled key/value card instead. Wider screens get a real table.
+                if (box.maxWidth < 560) {
+                  return Column(
+                    children: [
+                      for (var r = 0; r < rows.length; r++) ...[
+                        if (r > 0) const Divider(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rows[r].isNotEmpty ? rows[r].first : '—',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: ink),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 16,
+                                runSpacing: 4,
+                                children: [
+                                  for (var c = 1; c < headers.length && c < rows[r].length; c++)
+                                    RichText(
+                                      text: TextSpan(
+                                        style: const TextStyle(fontSize: 12.5, color: mutedStrong),
+                                        children: [
+                                          TextSpan(
+                                            text: '${headers[c]}: ',
+                                            style: const TextStyle(color: muted, fontWeight: FontWeight.w600),
+                                          ),
+                                          TextSpan(
+                                            text: rows[r][c],
+                                            style: const TextStyle(color: ink, fontWeight: FontWeight.w700),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                }
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    columns: [for (final h in headers) DataColumn(label: Text(h, style: const TextStyle(fontWeight: FontWeight.w800)))],
+                    rows: [
+                      for (final row in rows) DataRow(cells: [for (final cell in row) DataCell(Text(cell))]),
+                    ],
+                  ),
+                );
+              }),
           ],
         ),
       ),

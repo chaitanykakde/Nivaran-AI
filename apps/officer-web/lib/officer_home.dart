@@ -81,17 +81,13 @@ class _OfficerHomeState extends State<OfficerHome> {
 
   @override
   Widget build(BuildContext context) {
+    final isPhone = MediaQuery.sizeOf(context).width < 760;
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Officer operations desk', style: TextStyle(fontWeight: FontWeight.w800)),
-            Text('${widget.username} · ${widget.departmentId}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
-          ],
-        ),
+      appBar: consoleAppBar(
+        title: 'Officer operations desk',
+        subtitle: '${widget.username} · ${widget.departmentId}',
         actions: [
-          IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
+          IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh data'),
           IconButton(
             tooltip: 'Sign out',
             onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginPage())),
@@ -99,6 +95,26 @@ class _OfficerHomeState extends State<OfficerHome> {
           ),
         ],
       ),
+      // Phone-first navigation: a bottom NavigationBar on narrow screens, the
+      // top segmented control on tablet / desktop.
+      bottomNavigationBar: !isPhone || incidents == null || error != null
+          ? null
+          : NavigationBar(
+              selectedIndex: tab,
+              onDestinationSelected: (i) => setState(() => tab = i),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.hub_outlined),
+                  selectedIcon: Icon(Icons.hub),
+                  label: '#INC queue',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.privacy_tip_outlined),
+                  selectedIcon: Icon(Icons.privacy_tip),
+                  label: 'Sensitive',
+                ),
+              ],
+            ),
       body: error != null
           ? Center(child: Text(error!))
           : incidents == null
@@ -106,43 +122,100 @@ class _OfficerHomeState extends State<OfficerHome> {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1180),
-                    child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: LayoutBuilder(builder: (context, box) {
-                        final cards = [
-                          KpiCard(label: 'Open incidents', value: '${((incidents?['incidents'] as List?) ?? []).length}', hint: '#INC clusters'),
-                          KpiCard(label: 'Open tickets', value: '$_ticketCount', hint: 'Members in queue'),
-                          KpiCard(label: 'Sensitive / direct', value: '${((direct?['grievances'] as List?) ?? []).length}', hint: 'HUMAN_QUEUE and disputes'),
-                        ];
-                        if (box.maxWidth < 800) {
-                          return Column(children: [for (final c in cards) Padding(padding: const EdgeInsets.only(bottom: 8), child: c)]);
-                        }
-                        return Row(children: [for (final c in cards) Expanded(child: Padding(padding: const EdgeInsets.only(right: 8), child: c))]);
-                      }),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: TextField(
-                        onChanged: (v) => setState(() => query = v),
-                        decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search incident, ticket, category or taluka'),
+                    child: FadeIn(
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(isPhone ? 16 : 20, isPhone ? 14 : 20, isPhone ? 16 : 20, 10),
+                            child: LayoutBuilder(builder: (context, box) {
+                              final cards = <Widget>[
+                                KpiCard(
+                                  label: 'Open incidents',
+                                  value: '${((incidents?['incidents'] as List?) ?? []).length}',
+                                  hint: '#INC clusters',
+                                  icon: Icons.hub_outlined,
+                                  tone: ChipTone.info,
+                                ),
+                                KpiCard(
+                                  label: 'Open tickets',
+                                  value: '$_ticketCount',
+                                  hint: 'Members in queue',
+                                  icon: Icons.confirmation_number_outlined,
+                                  tone: ChipTone.accent,
+                                ),
+                                KpiCard(
+                                  label: 'Sensitive / direct',
+                                  value: '${((direct?['grievances'] as List?) ?? []).length}',
+                                  hint: 'HUMAN_QUEUE and disputes',
+                                  icon: Icons.privacy_tip_outlined,
+                                  tone: ChipTone.warn,
+                                ),
+                              ];
+                              // Responsive KPI grid: 1 col on phones, 3 across on tablet/desktop.
+                              final w = box.maxWidth;
+                              final cols = w < 640 ? 1 : 3;
+                              const gap = 12.0;
+                              final cardW = (w - gap * (cols - 1)) / cols;
+                              return Wrap(
+                                spacing: gap,
+                                runSpacing: gap,
+                                children: [for (final c in cards) SizedBox(width: cardW, child: c)],
+                              );
+                            }),
+                          ),
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(isPhone ? 16 : 20, 2, isPhone ? 16 : 20, 12),
+                            child: LayoutBuilder(builder: (context, box) {
+                              final search = TextField(
+                                onChanged: (v) => setState(() => query = v),
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(Icons.search, size: 20),
+                                  hintText: isPhone
+                                      ? 'Search tickets, category, taluka'
+                                      : 'Search incident, ticket, category or taluka',
+                                ),
+                              );
+                              // On phone the bottom NavigationBar owns tab switching,
+                              // so the toolbar is just the search field.
+                              if (box.maxWidth < 760) return search;
+                              final nav = SegmentedButton<int>(
+                                segments: const [
+                                  ButtonSegment(value: 0, icon: Icon(Icons.hub_outlined, size: 18), label: Text('#INC queue')),
+                                  ButtonSegment(value: 1, icon: Icon(Icons.privacy_tip_outlined, size: 18), label: Text('Sensitive / Direct')),
+                                ],
+                                selected: {tab},
+                                onSelectionChanged: (s) => setState(() => tab = s.first),
+                                showSelectedIcon: false,
+                              );
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [nav, const SizedBox(width: 16), Expanded(child: search)],
+                              );
+                            }),
+                          ),
+                          Expanded(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeIn,
+                              transitionBuilder: (child, anim) => FadeTransition(
+                                opacity: anim,
+                                child: SlideTransition(
+                                  position: Tween(begin: const Offset(0, 0.02), end: Offset.zero).animate(anim),
+                                  child: child,
+                                ),
+                              ),
+                              child: KeyedSubtree(
+                                key: ValueKey(tab),
+                                child: tab == 0 ? _incidentList() : _directList(),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(child: tab == 0 ? _incidentList() : _directList()),
-                  ],
                     ),
                   ),
                 ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: '#INC queue'),
-          NavigationDestination(icon: Icon(Icons.privacy_tip_outlined), selectedIcon: Icon(Icons.privacy_tip), label: 'Sensitive / Direct'),
-        ],
-      ),
     );
   }
 
@@ -151,28 +224,32 @@ class _OfficerHomeState extends State<OfficerHome> {
     if (rows.isEmpty) {
       return const EmptyState(title: 'No open incidents', body: 'New clustered reports for this department will appear here.');
     }
+    final pad = MediaQuery.sizeOf(context).width < 760 ? 16.0 : 20.0;
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: EdgeInsets.fromLTRB(pad, 4, pad, 28),
       itemCount: rows.length,
       itemBuilder: (context, i) {
         final raw = rows[i] as Map;
         final members = (raw['grievances'] as List?) ?? [];
-        return Card(
+        return HoverLift(
           margin: const EdgeInsets.only(bottom: 12),
           child: ExpansionTile(
-            tilePadding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            tilePadding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            childrenPadding: EdgeInsets.zero,
+            shape: const RoundedRectangleBorder(borderSide: BorderSide.none),
+            collapsedShape: const RoundedRectangleBorder(borderSide: BorderSide.none),
             leading: Container(
-              width: 40,
-              height: 40,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
-                color: const Color(0xFFEAF0FA),
-                borderRadius: BorderRadius.circular(11),
+                color: navySoft,
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(Icons.hub_outlined, color: navy, size: 20),
             ),
             title: Text('#${raw['incident_code']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
             subtitle: Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.only(top: 9),
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 StatusChip('${raw['category_id']}', tone: ChipTone.info),
                 StatusChip('${raw['taluka_id']}', icon: Icons.place_outlined),
@@ -182,8 +259,10 @@ class _OfficerHomeState extends State<OfficerHome> {
               ]),
             ),
             children: [
+              const Divider(height: 1),
               for (final g in members)
                 ListTile(
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
                   title: Text('#${(g as Map)['grievance_id']}', style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text('${g['status']} · ${pretty(g['routing_lane'])} · SLA ${shortTime(g['sla_due_at'])}'),
                   trailing: g['locked'] == true
@@ -192,12 +271,12 @@ class _OfficerHomeState extends State<OfficerHome> {
                   onTap: () => _openCase(g['grievance_id'] as String),
                 ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: FilledButton.icon(
                     onPressed: () => _bulkClose(raw),
-                    icon: const Icon(Icons.done_all),
+                    icon: const Icon(Icons.done_all, size: 18),
                     label: const Text('Resolve unlocked members'),
                   ),
                 ),
@@ -214,27 +293,28 @@ class _OfficerHomeState extends State<OfficerHome> {
     if (rows.isEmpty) {
       return const EmptyState(title: 'No sensitive or direct tickets', body: 'Disputed, identity-hiding, and HUMAN_QUEUE cases show up on this lane.');
     }
+    final pad = MediaQuery.sizeOf(context).width < 760 ? 16.0 : 20.0;
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: EdgeInsets.fromLTRB(pad, 4, pad, 28),
       itemCount: rows.length,
       itemBuilder: (context, i) {
         final g = rows[i] as Map;
-        return Card(
+        return HoverLift(
           margin: const EdgeInsets.only(bottom: 10),
           child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             leading: Container(
-              width: 40,
-              height: 40,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
                 color: const Color(0xFFF4EDF8),
-                borderRadius: BorderRadius.circular(11),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(Icons.privacy_tip_outlined, color: Color(0xFF6D3F93), size: 20),
             ),
             title: Text('#${g['grievance_id']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
             subtitle: Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.only(top: 9),
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 StatusChip('${g['status']}', tone: toneForStatus('${g['status']}')),
                 StatusChip('${g['category_id']}', tone: ChipTone.info),
