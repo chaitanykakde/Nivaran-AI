@@ -24,9 +24,11 @@ for extra in (
 
 from incident_cluster import IncidentCandidate, decide_cluster, make_incident_code, update_centroid  # noqa: E402
 from embeddings import get_embedding_provider  # noqa: E402
+from nivaran_catalog.safety_tripwire import alleges_misconduct  # noqa: E402
 from nivaran_catalog.category_canonicalize import canonical_category_id  # noqa: E402
 from nivaran_catalog.pii_scrubber import embedding_text, scrub_text  # noqa: E402
 from nivaran_catalog.provider import CatalogProvider, load_catalog_from_db  # noqa: E402
+from nivaran_catalog.tracing import record_span  # noqa: E402
 from nivaran_db.locks import advisory_xact_lock  # noqa: E402
 from routing_policy import evaluate  # noqa: E402
 from tiered_rag import retrieve_tiered, to_pgvector_literal  # noqa: E402
@@ -103,6 +105,8 @@ class EnrichmentPipeline:
         if isinstance(meta, str):
             meta = json.loads(meta)
         llm_unavailable = (meta or {}).get("fallback_reason") == "LLM_UNAVAILABLE"
+        secondary_ids = list(record.get("secondary_category_ids") or [])
+        misconduct = bool((meta or {}).get("misconduct")) or alleges_misconduct(raw_text)
         taluka_name = record.get("broad_location_taluka")
         taluka_id = record.get("taluka_id") or catalog.taluka_id(taluka_name)
         unmapped = not taluka_id
@@ -116,6 +120,8 @@ class EnrichmentPipeline:
             is_compound=is_compound,
             unmapped_location=unmapped,
             llm_unavailable=llm_unavailable,
+            secondary_category_ids=secondary_ids,
+            misconduct=misconduct,
         )
 
         scrubbed = scrub_text(raw_text)
@@ -149,6 +155,7 @@ class EnrichmentPipeline:
             department_id=decision.department_id,
             complaint_text=scrubbed,
             degraded=context_health == "DEGRADED_VECTOR" or not vector,
+            exclude_grievance_id=gid,
         )
         if context_health == "OK":
             context_health = rag.context_health
@@ -162,6 +169,8 @@ class EnrichmentPipeline:
             is_compound=is_compound,
             unmapped_location=unmapped,
             llm_unavailable=llm_unavailable,
+            secondary_category_ids=secondary_ids,
+            misconduct=misconduct,
         )
 
         sla_deadline = datetime.now(timezone.utc) + timedelta(days=decision.sla_days)
@@ -179,7 +188,7 @@ class EnrichmentPipeline:
             sla_deadline=sla_deadline,
             sensitive=decision.sensitive,
             identity_hiding=decision.identity_hiding,
-            locality=record.get("broad_location_locality"),
+            locality=record.get("nearby_landmark") or record.get("broad_location_locality"),
             complaint_text=scrubbed,
             unmapped=unmapped,
             joint_work_order=bool(record.get("joint_work_order") or is_compound),
@@ -293,6 +302,27 @@ class EnrichmentPipeline:
                 }),
             ),
         )
+        trace_url = record_span(
+            str(record.get("draft_id") or gid),
+            "enrichment.rag_and_cluster",
+            input={"scrubbed_text": scrubbed, "category_id": decision.category_id},
+            output={
+                "precedent_ids": rag.precedent_ids,
+                "precedent_scores": rag.precedent_scores,
+                "context_health": context_health,
+                "incident_code": incident_code,
+                "cluster_decision": cluster_meta["cluster_decision"],
+                "best_active_cosine": cluster_meta["best_active_cosine"],
+            },
+            metadata={"embedding_version": EMBEDDING_VERSION, "policy_reasons": decision.reasons},
+            sensitive=bool(decision.sensitive or decision.identity_hiding),
+            grievance_id=gid,
+        )
+        if trace_url:
+            conn.execute(
+                "UPDATE grievances SET langfuse_trace_url = COALESCE(langfuse_trace_url, %s) WHERE grievance_id = %s",
+                (trace_url, gid),
+            )
         return EnrichmentResult(gid, incident_code, context_health, decision.lane, decision.reason_code)
 
     def _match_or_create_incident(
@@ -318,8 +348,10 @@ class EnrichmentPipeline:
             SELECT i.incident_id, i.incident_code, i.taluka_id, i.category_id, i.status,
                    i.centroid_embedding, i.created_at, i.resolved_at, i.is_private_isolated, i.member_count,
                    (
-                     SELECT g.broad_location_locality FROM grievances g
+                     SELECT COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''))
+                     FROM grievances g
                      WHERE g.incident_id = i.incident_id
+                       AND COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), '')) IS NOT NULL
                      ORDER BY g.submitted_at ASC LIMIT 1
                    ) AS locality,
                    (

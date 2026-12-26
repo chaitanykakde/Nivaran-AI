@@ -126,7 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       status,
       loginError,
-      isSuperAdmin: session?.role === 'SUPER_ADMIN_READONLY',
+      isSuperAdmin: !!session?.role.startsWith('SUPER_ADMIN'),
       isReadOnly: session?.role === 'SUPER_ADMIN_READONLY',
       login,
       logout,

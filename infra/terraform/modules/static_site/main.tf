@@ -91,6 +91,14 @@ resource "aws_cloudfront_function" "spa_router" {
       var request = event.request;
       var uri = request.uri;
       if (uri.indexOf('/api') === 0 || uri.indexOf('/webhook') === 0) { return request; }
+      if (uri === '/citizen-app' || uri.indexOf('/citizen-app/') === 0) {
+        return {
+          statusCode: 404,
+          statusDescription: 'Not Found',
+          headers: { 'content-type': { value: 'text/plain; charset=utf-8' } },
+          body: 'Not Found'
+        };
+      }
       var lastSeg = uri.substring(uri.lastIndexOf('/') + 1);
       if (lastSeg.indexOf('.') !== -1) { return request; }
       if (uri.indexOf('/officer-app') === 0) {

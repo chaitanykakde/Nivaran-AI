@@ -144,6 +144,7 @@ def main() -> int:
             """
             SELECT grievance_id FROM grievances
             WHERE solver_path IS NULL
+              AND routing_lane IS NOT NULL
               AND is_historical = FALSE
               AND status IN ('SUBMITTED', 'OPEN', 'IN_REVIEW')
             ORDER BY submitted_at ASC

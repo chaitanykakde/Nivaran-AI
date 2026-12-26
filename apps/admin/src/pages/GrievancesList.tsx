@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Search, SlidersHorizontal, X, ChevronDown, Lock, RefreshCw } from 'lucide-react'
+import { Search, SlidersHorizontal, X, ChevronDown, Lock, RefreshCw, Camera } from 'lucide-react'
 import clsx from 'clsx'
 import { useReference } from '../lib/reference'
 import { useAuthedQuery } from '../lib/useApi'
@@ -25,9 +25,11 @@ export default function GrievancesList() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState(false)
+  // Human queue + protected + every open AI Agent Lane case.
   const { data, loading, error, refetch } = useAuthedQuery('direct-grievances', getDirectGrievances)
 
   const q = params.get('q') ?? ''
+  const lane = params.get('lane') ?? ''
   const status = params.get('status') ?? ''
   const category = params.get('category_id') ?? ''
   const taluka = params.get('taluka_id') ?? ''
@@ -42,10 +44,23 @@ export default function GrievancesList() {
   }
   const clearAll = () => setParams(new URLSearchParams(), { replace: true })
 
+  const laneCounts = useMemo(() => {
+    const all = data?.grievances ?? []
+    return {
+      all: all.length,
+      human: all.filter((g) => g.routing_lane === 'HUMAN_QUEUE').length,
+      ai: all.filter((g) => g.routing_lane === 'AI_LANE').length,
+      proof: all.filter((g) => (g.dispute_count ?? 0) >= 2).length,
+    }
+  }, [data])
+
   const rows = useMemo(() => {
     const all = data?.grievances ?? []
     const needle = q.trim().toLowerCase()
     return all.filter((g) => {
+      if (lane === 'HUMAN_QUEUE' && g.routing_lane !== 'HUMAN_QUEUE') return false
+      if (lane === 'AI_LANE' && g.routing_lane !== 'AI_LANE') return false
+      if (lane === 'PROOF_REQUIRED' && (g.dispute_count ?? 0) < 2) return false
       if (status && g.status !== status) return false
       if (category && g.category_id !== category) return false
       if (taluka && g.taluka_id !== taluka) return false
@@ -59,7 +74,7 @@ export default function GrievancesList() {
       }
       return true
     })
-  }, [data, q, status, category, taluka, sensitiveOnly, hiddenOnly])
+  }, [data, q, lane, status, category, taluka, sensitiveOnly, hiddenOnly])
 
   const activeCount = [status, category, taluka, sensitiveOnly, hiddenOnly].filter(Boolean).length
   const total = data?.grievances.length ?? 0
@@ -97,6 +112,31 @@ export default function GrievancesList() {
   return (
     <div className="space-y-5">
       {header}
+
+      {/* Lane pills — Human Queue vs AI Agent Lane vs 2x Disputed */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: '', label: `All (${laneCounts.all})` },
+            { id: 'HUMAN_QUEUE', label: `Human Queue (${laneCounts.human})` },
+            { id: 'AI_LANE', label: `AI Agent Lane (${laneCounts.ai})` },
+            { id: 'PROOF_REQUIRED', label: `2× Disputed · Proof Req. (${laneCounts.proof})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id || 'all'}
+            onClick={() => setParam('lane', tab.id || null)}
+            className={clsx(
+              'rounded-full border px-3 py-1.5 text-xs font-medium transition',
+              lane === tab.id
+                ? 'border-brand-600 bg-brand-600 text-white'
+                : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300',
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
       {/* Filters */}
       <div className="card p-4">
@@ -246,8 +286,36 @@ function Row({
           {(g.sensitive || g.identity_hiding) && <Lock className="h-3 w-3 text-red-500" />}#{g.grievance_id}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1">
+          {g.routing_lane === 'AI_LANE' && (
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+              AI Agent
+            </span>
+          )}
+          {g.routing_lane === 'HUMAN_QUEUE' && (
+            <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+              Human Queue
+            </span>
+          )}
+          {(g.dispute_count ?? 0) > 0 && (
+            <span
+              className={clsx(
+                'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                (g.dispute_count ?? 0) >= 2
+                  ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
+                  : 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300',
+              )}
+            >
+              Disputed {g.dispute_count}×{(g.dispute_count ?? 0) >= 2 ? ' · Proof Req' : ''}
+            </span>
+          )}
           {g.sensitive && <SensitiveBadge />}
           {g.identity_hiding && <IdentityHiddenBadge />}
+          {(g.attachment_count ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+              <Camera className="h-3 w-3" />
+              {g.attachment_count}
+            </span>
+          )}
         </div>
       </td>
       <td className="px-4 py-3">
@@ -262,7 +330,7 @@ function Row({
       </td>
       <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">{talukaName}</td>
       <td className="px-4 py-3">
-        <PriorityBadge priority={categoryPriority(g.category_id)} />
+        <PriorityBadge priority={g.priority ?? categoryPriority(g.category_id)} />
       </td>
       <td className="px-4 py-3">
         <SlaBadge slaDueAt={g.sla_due_at} status={g.status} />

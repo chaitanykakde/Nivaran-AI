@@ -15,7 +15,7 @@ It also tracks a grievance by ticket id and sends Confirm/Dispute feedback.
 
 ## Privacy (core design rule)
 
-- The microphone drives the **on-device** `speech_to_text` recognizer.
+- The microphone streams to live Deepgram through the API until Stop is pressed; audio is never stored.
 - **Only the recognized transcript text** is sent to the API.
 - **Raw audio is never recorded, stored, or uploaded** by the app.
 - `stream_token` and `receipt_token` are held **in memory only** for the life of
@@ -151,7 +151,7 @@ apps/mobile/
 | Package | Why |
 | --- | --- |
 | `http` | REST calls to the Nivaran API |
-| `speech_to_text` | on-device STT (transcript only) |
+| `record` | microphone capture for live transcription |
 | `flutter_tts` | optional spoken playback of agent questions |
 | `uuid` | `message_id` idempotency keys |
 | `provider` | app-wide language + theme state |

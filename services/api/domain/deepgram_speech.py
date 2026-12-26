@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from nivaran_contracts.i18n import detect_lang, normalize_lang
 
@@ -101,13 +102,29 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Token {key}"}
 
 
+def _keyterms() -> list[str]:
+    """Local place names, so "Bhokar" is not heard as an English word."""
+    from nivaran_catalog.talukas import TALUKA_NAMES
+
+    return sorted(TALUKA_NAMES)
+
+
+def _listen_params() -> list[tuple[str, str]]:
+    # ``multi`` follows the speaker between Marathi, Hindi and English.
+    params = [("model", "nova-3"), ("language", "multi"), ("smart_format", "true")]
+    return params + [("keyterm", term) for term in _keyterms()]
+
+
 def live_listen_url() -> str:
     """Deepgram streaming URL. PCM stays in memory and is never stored."""
-    return (
-        f"{LIVE_LISTEN_URL}?model=nova-3&language=multi&smart_format=true"
-        "&interim_results=true&endpointing=450&utterance_end_ms=1100"
-        "&vad_events=true&encoding=linear16&sample_rate=16000&channels=1"
-    )
+    params = _listen_params() + [
+        ("interim_results", "true"),
+        ("endpointing", "450"),
+        ("encoding", "linear16"),
+        ("sample_rate", "16000"),
+        ("channels", "1"),
+    ]
+    return f"{LIVE_LISTEN_URL}?{urlencode(params)}"
 
 
 def parse_live_event(raw: str | bytes | dict[str, Any]) -> dict[str, Any] | None:
@@ -138,7 +155,7 @@ def parse_live_event(raw: str | bytes | dict[str, Any]) -> dict[str, Any] | None
         return None
     transcript = (alt.get("transcript") or "").strip()
     langs = alt.get("languages") or []
-    language = resolve_language(transcript, langs) if transcript else "en"
+    language = resolve_language(transcript, langs) if transcript else None
     return {
         "type": "transcript",
         "transcript": transcript,
@@ -160,7 +177,7 @@ def transcribe(audio: bytes, content_type: str | None = None) -> dict[str, Any]:
     try:
         resp = httpx.post(
             LISTEN_URL,
-            params={"model": "nova-3", "language": "multi", "smart_format": "true"},
+            params=_listen_params(),
             content=audio,
             headers={**_headers(), "Content-Type": mime},
             timeout=STT_TIMEOUT,

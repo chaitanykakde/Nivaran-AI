@@ -20,7 +20,7 @@ def apply_migrations(dsn: str) -> list[str]:
         kwargs["prepare_threshold"] = None
     with psycopg.connect(dsn, **kwargs) as conn:
         for path in sorted(SQL_DIR.glob("*.sql")):
-            if path.name.startswith("99-"):
+            if path.name.startswith("99-") or path.name.startswith("._") or path.name.startswith("."):
                 continue
             conn.execute(path.read_text(encoding="utf-8"))
             applied.append(path.name)

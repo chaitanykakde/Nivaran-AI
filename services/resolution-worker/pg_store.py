@@ -188,6 +188,40 @@ class PgResolutionStore(ResolutionStore):
         row = dict(row)
         return list(row.get("precedent_ids") or [])
 
+    def fetch_precedent_details(self, grievance_id: str) -> list[dict[str, Any]]:
+        pids = self.search_precedents(grievance_id)
+        if not pids:
+            return []
+        rows = self._conn.execute(
+            """
+            SELECT grievance_id, taluka_id, resolution_text, complaint_text
+            FROM grievances
+            WHERE grievance_id = ANY(%s)
+              AND COALESCE(sensitive, FALSE) = FALSE
+              AND COALESCE(identity_hiding, FALSE) = FALSE
+              AND COALESCE(precedent_excluded, FALSE) = FALSE
+            """,
+            (pids,),
+        ).fetchall()
+        by_id = {dict(r)["grievance_id"]: dict(r) for r in rows}
+        return [by_id[p] for p in pids if p in by_id]
+
+    def dispatch_department_outbox(
+        self, grievance_id: str, department_id: str, payload: dict[str, Any]
+    ) -> str | None:
+        import json
+
+        key = f"dept-dispatch:{grievance_id}:{department_id}:{payload.get('task_id') or 'auto'}"
+        self._conn.execute(
+            """
+            INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+            VALUES (%s, 'DEPT_DISPATCH', 'GRIEVANCE', %s, %s::jsonb)
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """,
+            (key, grievance_id, json.dumps(payload, default=str)),
+        )
+        return key
+
     # ---- audit ----------------------------------------------------------------
     def write_audit_log(
         self,

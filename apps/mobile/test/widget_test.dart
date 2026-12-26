@@ -5,11 +5,12 @@ import 'fakes.dart';
 import 'intake_ui_test.dart';
 
 void main() {
-  testWidgets('welcome screen renders hero and live launch', (tester) async {
+  testWidgets('welcome screen renders hero without Live Mode', (tester) async {
     final controller = controllerFor(FakeApi());
     await pumpApp(tester, controller);
     expect(find.text('How can I help with your area today?'), findsOneWidget);
-    expect(find.byKey(const Key('live-button')), findsOneWidget);
+    expect(find.byKey(const Key('live-button')), findsNothing);
+    expect(find.byKey(const Key('mic-button')), findsOneWidget);
     expect(find.byKey(const Key('send-button')), findsOneWidget);
   });
 }

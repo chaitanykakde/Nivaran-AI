@@ -7,7 +7,7 @@ import { API_BASE } from '../lib/config'
 
 export default function Settings() {
   const { t } = useI18n()
-  const { session, isSuperAdmin, logout } = useAuth()
+  const { session, isSuperAdmin, isReadOnly, logout } = useAuth()
   const { deptName, talukaName } = useReference()
 
   return (
@@ -24,7 +24,7 @@ export default function Settings() {
               {t.live.signedInAs} {session?.username}
             </h3>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-              {isSuperAdmin ? `${t.live.superAdmin} · ${t.live.readOnly}` : t.live.officer}
+              {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : t.live.officer}
             </p>
           </div>
           <button onClick={logout} className="btn-ghost shrink-0">
@@ -39,7 +39,7 @@ export default function Settings() {
         <InfoCard
           icon={ShieldCheck}
           title={t.live.role}
-          value={isSuperAdmin ? `${t.live.superAdmin} (${t.live.readOnly})` : t.live.officer}
+          value={isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` (${t.live.readOnly})` : ''}` : t.live.officer}
           tone="emerald"
         />
         <InfoCard

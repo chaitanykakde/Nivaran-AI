@@ -1,7 +1,8 @@
-"""Per-#GRV SLA watchdog. Never closes tickets."""
+"""Per-#GRV SLA watchdog. Flags and escalates to HUMAN_QUEUE. Never closes tickets."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -34,8 +35,33 @@ def scan_once() -> int:
         ).fetchall()
         for (gid,) in rows:
             conn.execute(
-                "UPDATE grievances SET sla_breached = TRUE, updated_at = NOW() WHERE grievance_id = %s",
+                """
+                UPDATE grievances
+                SET sla_breached = TRUE,
+                    -- Keep an existing human reason (policy lock, dispute...); only AI cases move.
+                    routing_reason_code = CASE
+                        WHEN routing_lane = 'HUMAN_QUEUE' AND routing_reason_code IS NOT NULL
+                        THEN routing_reason_code ELSE 'SLA_BREACH' END,
+                    routing_lane = 'HUMAN_QUEUE',
+                    human_review = TRUE,
+                    solver_path = CASE WHEN solver_path IS NULL THEN NULL ELSE 'HUMAN' END,
+                    priority = CASE WHEN priority IN ('LOW', 'MEDIUM') THEN 'HIGH' ELSE priority END,
+                    updated_at = NOW()
+                WHERE grievance_id = %s
+                """,
                 (gid,),
+            )
+            conn.execute(
+                """
+                INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+                VALUES (%s, 'CITIZEN_NOTIFY', 'GRIEVANCE', %s, %s::jsonb)
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                (
+                    f"notify:{gid}:SLA_BREACH",
+                    gid,
+                    json.dumps({"grievance_id": gid, "template": "SLA_NEAR_BREACH"}),
+                ),
             )
             conn.execute(
                 """

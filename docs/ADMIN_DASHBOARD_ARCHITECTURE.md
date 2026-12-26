@@ -8,7 +8,7 @@ resolve, reopen, close), see incident clusters and precedents, and read live sta
 missing APIs. Read `docs/API_INTEGRATION.md` (citizen API) and `docs/PROJECT_STATUS.md` first.
 
 > **Build the dashboard as a NEW app at `apps/admin/`** (Next.js). Do NOT modify
-> `apps/web` (citizen PWA) or `apps/mobile`. Several admin APIs **do not exist yet** —
+> `apps/mobile` (Flutter citizen intake). Several admin APIs **do not exist yet** —
 > they are fully specified in §5b and listed in the build queue in §9.
 
 ---

@@ -37,7 +37,7 @@ Zero raw audio stored; `stream_token`/`receipt_token` stored only as SHA-256 has
 - No TLS/domain yet (plain `:8000`); no AWS OIDC role yet (CI deploy needs SSH secrets); EC2 is billable and running.
 
 ## Remaining
-`apps/web` (Next.js PWA) + `apps/mobile` (Flutter) clients; optional TLS/reverse-proxy, AWS OIDC for CI, real embedding key, S3 pre-signed upload endpoint.
+optional TLS/reverse-proxy, AWS OIDC for CI, real embedding key, S3 pre-signed upload endpoint. Citizen intake is live as Flutter `apps/mobile`.
 
 ## Quick ops
 - Deploy: push to `backend` (CI) or `ssh ec2-user@13.206.80.30 /opt/nivaran/infra/docker/deploy.sh`.

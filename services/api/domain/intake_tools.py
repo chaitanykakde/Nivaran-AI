@@ -1,4 +1,4 @@
-"""Grounded Intake Agent tools. All mutations go through deterministic invariants."""
+"""Grounded Intake Agent tools. Mutations persist typed fields; privacy locks stay deterministic."""
 
 from __future__ import annotations
 
@@ -6,51 +6,112 @@ import re
 from typing import Any
 
 from nivaran_catalog.pii_scrubber import embedding_text, scrub_text
-from nivaran_catalog.safety_tripwire import upgrade_category
+from nivaran_catalog.safety_tripwire import alleges_misconduct, upgrade_category
 from nivaran_catalog.talukas import (
     TALUKA_DEVANAGARI_ALIASES,
     TALUKA_NAMES,
+    grounded_taluka,
     taluka_id_for_name,
     taluka_name_for_id,
 )
 from nivaran_contracts import PrivacyMode, Urgency
 
-from domain.fallback_classifier import (
-    classify_all,
-    compound_from_hits,
-    extract_exact_place,
-    policy_for,
-    secondary_supported,
-)
+from domain.classify import owning_department
 from domain.intake_catalog import IntakeCatalog, load_intake_catalog, resolve_taluka_query
 from domain.records import DraftRecord
 from security import new_relay_alias
 
-_PII_MARKERS = ("[PHONE]", "[ID]", "[EMAIL]", "[PAN]", "[AADHAAR]", "[ADDR_REF]")
-_COMPLAINT_TAIL = re.compile(
-    r"\b(leak|leaking|since|yesterday|call me|my id|drinking water|not working)\b",
-    re.IGNORECASE,
+SENSITIVE_CATEGORY_IDS = frozenset({"C010", "C017", "C018", "C026", "C030"})
+
+_GENERIC_TALUKA_SUFFIXES = (
+    " district",
+    " taluka",
+    " city",
+    " town",
+    " area",
+    " maharashtra",
+    " जिला",
+    " जिल्हा",
+    " तालुका",
+    " शहर",
 )
 
 
-def _clean_locality(value: str | None) -> str | None:
-    text = scrub_text(value or "").strip()
+def is_bare_taluka(value: str | None, taluka: str | None = None) -> bool:
+    text = (value or "").strip()
+    if not text:
+        return True
+    cleaned = re.sub(r"[,.\s]+", " ", text).strip().casefold()
+    for suffix in _GENERIC_TALUKA_SUFFIXES:
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+    if not cleaned:
+        return True
+    names = {n.casefold() for n in TALUKA_NAMES}
+    for aliases in TALUKA_DEVANAGARI_ALIASES.values():
+        for alias in aliases:
+            names.add(alias.casefold())
+    if taluka:
+        names.add(taluka.strip().casefold())
+    return cleaned in names
+
+
+def compose_locality(
+    address: str | None,
+    nearby_landmark: str | None,
+    taluka: str | None = None,
+) -> str | None:
+    parts: list[str] = []
+    for value in (address, nearby_landmark):
+        text = (value or "").strip()
+        if not text:
+            continue
+        folded = text.casefold()
+        if any(folded == p.casefold() or folded in p.casefold() or p.casefold() in folded for p in parts):
+            # Keep the longer, more specific phrasing.
+            for idx, existing in enumerate(parts):
+                if folded in existing.casefold() or existing.casefold() in folded:
+                    if len(text) > len(existing):
+                        parts[idx] = text
+                    break
+            continue
+        parts.append(text)
+    composed = ", ".join(parts) if parts else None
+    taluka_text = (taluka or "").strip()
+    if composed and taluka_text:
+        folded = composed.casefold()
+        taluka_folded = taluka_text.casefold()
+        already = folded == taluka_folded or folded.endswith(f", {taluka_folded}")
+        if not already:
+            return f"{composed}, {taluka_text}"
+    return composed
+
+
+def has_concrete_spot(draft: DraftRecord) -> bool:
+    taluka = draft.broad_location_taluka
+    if (draft.address or "").strip() and not is_bare_taluka(draft.address, taluka):
+        return True
+    if (draft.nearby_landmark or "").strip() and not is_bare_taluka(draft.nearby_landmark, taluka):
+        return True
+    locality = (draft.broad_location_locality or "").strip()
+    if locality and not is_bare_taluka(locality, taluka):
+        return True
+    return draft.latitude is not None and draft.longitude is not None
+
+
+def _persist_text(value: Any, *, limit: int = 160) -> str | None:
+    text = scrub_text(str(value or "")).strip()
     if not text:
         return None
-    for marker in _PII_MARKERS:
-        text = text.replace(marker, " ")
-    text = re.sub(r"\s+", " ", text).strip(" ,.;")
-    for name in TALUKA_NAMES:
-        text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
-        for alias in TALUKA_DEVANAGARI_ALIASES.get(name, ()):
-            text = text.replace(alias, " ")
-    text = re.sub(r"\s+", " ", text).strip(" ,.;")
-    if not text or len(text) > 80:
-        text = (text or "")[:80].strip()
-    if not text or _COMPLAINT_TAIL.search(text) and len(text.split()) > 6:
-        extracted = extract_exact_place(value)
-        return extracted
-    return text or None
+    return text[:limit]
+
+
+def is_emergency_draft(draft: DraftRecord) -> bool:
+    return bool(
+        draft.sensitive
+        or draft.identity_hiding
+        or (draft.category_id in SENSITIVE_CATEGORY_IDS)
+    )
 
 
 class IntakeToolbox:
@@ -73,6 +134,14 @@ class IntakeToolbox:
                 result = self.lookup_citizen_ticket(str(args.get("receipt_id_or_hint") or args.get("query") or ""))
             elif name == "prepare_confirmation_card":
                 result = self.prepare_confirmation_card(draft)
+            elif name == "request_current_location":
+                result = self.request_current_location(draft, str(args.get("reason") or ""))
+            elif name == "request_supporting_images":
+                result = self.request_supporting_images(
+                    draft,
+                    str(args.get("reason") or ""),
+                    int(args.get("max_files") or 3),
+                )
             else:
                 result = {"error": f"unknown_tool:{name}"}
         except Exception as exc:  # noqa: BLE001 - tool errors stay in-band
@@ -82,20 +151,7 @@ class IntakeToolbox:
 
     def search_category_catalog(self, query: str, limit: int = 5) -> dict[str, Any]:
         hits = self.catalog.search(query, limit=limit)
-        # Multi-hazard: also surface fallback keyword hits so compound cases are visible.
-        extra = []
-        for policy in classify_all(query):
-            if policy.category_id not in {h["category_id"] for h in hits}:
-                extra.append(
-                    {
-                        "category_id": policy.category_id,
-                        "label": policy.category_label,
-                        "department_id": policy.department_id,
-                        "default_priority": policy.default_priority.value,
-                        "is_sensitive_hint": bool(policy.sensitive or policy.identity_hiding),
-                    }
-                )
-        return {"results": (hits + extra)[: max(limit, 5)]}
+        return {"results": hits[: max(limit, 5)]}
 
     def resolve_taluka(self, query: str) -> dict[str, Any]:
         return resolve_taluka_query(query, self.catalog)
@@ -115,11 +171,15 @@ class IntakeToolbox:
             "status": record.status.value if hasattr(record.status, "value") else record.status,
             "category_id": record.category_id,
             "taluka": record.broad_location_taluka,
+            "taluka_id": getattr(record, "taluka_id", None),
+            "address": getattr(record, "address", None),
+            "nearby_landmark": getattr(record, "nearby_landmark", None),
             "locality": record.broad_location_locality,
         }
 
     def update_draft(self, draft: DraftRecord, patch: dict[str, Any]) -> dict[str, Any]:
         previous_taluka = draft.broad_location_taluka
+        previous_taluka_id = draft.taluka_id
         if "intent" in patch and patch["intent"]:
             draft.intent = str(patch["intent"])
         if patch.get("detected_language"):
@@ -137,6 +197,7 @@ class IntakeToolbox:
                 pass
         if patch.get("clean_summary"):
             draft.scrubbed_summary = scrub_text(str(patch["clean_summary"]))[:500]
+            draft.ext_metadata["clean_summary"] = draft.scrubbed_summary
 
         category_id = patch.get("primary_category_id") or patch.get("category_id")
         if category_id:
@@ -156,12 +217,15 @@ class IntakeToolbox:
 
         secondary = patch.get("secondary_category_ids")
         if isinstance(secondary, list):
-            draft.secondary_category_ids = [
-                str(x)
-                for x in secondary
-                if self.catalog.get(str(x))
-                and secondary_supported(str(x), draft.scrubbed_text, draft.category_id)
-            ]
+            kept: list[str] = []
+            for raw in secondary:
+                sid = str(raw)
+                if sid == draft.category_id:
+                    continue
+                if self.catalog.get(sid) and sid not in kept:
+                    kept.append(sid)
+            draft.secondary_category_ids = kept
+            self._apply_ownership(draft)
 
         taluka_id = patch.get("taluka_id")
         taluka_name = patch.get("taluka") or patch.get("broad_location_taluka")
@@ -172,32 +236,125 @@ class IntakeToolbox:
                 taluka_name = taluka_name_for_id(taluka_id) or self.catalog.taluka_name(taluka_id)
             resolved = resolve_taluka_query(str(taluka_name or raw_taluka), self.catalog)
             if resolved["status"] == "MATCHED":
-                draft.broad_location_taluka = resolved["canonical_name"]
-                draft.taluka_id = resolved["taluka_id"]
-                draft.needs_location_triage = False
+                name = resolved["canonical_name"]
+                if draft.latitude is None:
+                    # The model may misread an id; the citizen's own words win.
+                    name = grounded_taluka(name, draft.scrubbed_text) or name
+                draft.broad_location_taluka = name
+                draft.taluka_id = self.catalog.taluka_id(name)
+                if "needs_location_triage" not in patch:
+                    draft.needs_location_triage = False
             elif patch.get("needs_location_triage") or raw_taluka.upper() in {"NULL", "NONE", "UNKNOWN"}:
                 draft.broad_location_taluka = None
                 draft.taluka_id = None
+        elif "taluka_id" in patch and patch.get("taluka_id") in {None, "", "NULL"}:
+            draft.broad_location_taluka = None
+            draft.taluka_id = None
 
+        address_provided = "address" in patch
+        landmark_provided = "nearby_landmark" in patch
         locality_provided = "locality" in patch or "broad_location_locality" in patch
-        if previous_taluka and draft.broad_location_taluka and draft.broad_location_taluka != previous_taluka:
-            if not locality_provided:
-                draft.broad_location_locality = None
-        if locality_provided:
-            draft.broad_location_locality = _clean_locality(
+        taluka_changed = bool(
+            (previous_taluka and draft.broad_location_taluka and draft.broad_location_taluka != previous_taluka)
+            or (previous_taluka_id and draft.taluka_id and draft.taluka_id != previous_taluka_id)
+        )
+        if taluka_changed and not (address_provided or landmark_provided or locality_provided):
+            draft.address = None
+            draft.nearby_landmark = None
+            draft.broad_location_locality = None
+        if address_provided:
+            candidate = _persist_text(patch.get("address"))
+            draft.address = None if is_bare_taluka(candidate, draft.broad_location_taluka) else candidate
+        if landmark_provided:
+            candidate = _persist_text(patch.get("nearby_landmark"))
+            draft.nearby_landmark = (
+                None if is_bare_taluka(candidate, draft.broad_location_taluka) else candidate
+            )
+        if locality_provided and not address_provided and not draft.address:
+            # Persist a single location string the agent wrote; do not regex-split it.
+            candidate = _persist_text(patch.get("locality") or patch.get("broad_location_locality"))
+            if candidate and not is_bare_taluka(candidate, draft.broad_location_taluka):
+                draft.address = candidate
+        if draft.address or draft.nearby_landmark:
+            if draft.latitude is not None and draft.longitude is not None:
+                draft.location_source = "GPS_AND_MANUAL"
+            elif not draft.location_source:
+                draft.location_source = "MANUAL"
+        composed = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
+        if composed:
+            draft.broad_location_locality = composed
+        elif locality_provided:
+            candidate = _persist_text(
                 patch.get("locality") or patch.get("broad_location_locality")
             )
+            draft.broad_location_locality = (
+                None if is_bare_taluka(candidate, draft.broad_location_taluka) else candidate
+            )
+
+        if draft.sensitive or draft.identity_hiding or draft.category_id in SENSITIVE_CATEGORY_IDS:
+            draft.privacy_mode = PrivacyMode.MASKED_RELAY
+            draft.anon_relay_token = draft.anon_relay_token or new_relay_alias()
+            draft.sensitive = True if draft.category_id in SENSITIVE_CATEGORY_IDS else draft.sensitive
 
         source = patch.get("embedding_text") or draft.scrubbed_text
-        draft.ext_metadata["embedding_text"] = embedding_text(scrub_text(source))
+        draft.ext_metadata["embedding_text"] = embedding_text(scrub_text(source or ""))
+        draft.ext_metadata["address"] = draft.address
+        draft.ext_metadata["nearby_landmark"] = draft.nearby_landmark
         return {
             "ok": True,
             "category_id": draft.category_id,
+            "primary_category_id": draft.category_id,
+            "secondary_category_ids": list(draft.secondary_category_ids),
             "taluka": draft.broad_location_taluka,
             "taluka_id": getattr(draft, "taluka_id", None) or taluka_id_for_name(draft.broad_location_taluka),
+            "address": draft.address,
+            "nearby_landmark": draft.nearby_landmark,
             "locality": draft.broad_location_locality,
+            "urgency": draft.urgency.value,
+            "needs_location_triage": draft.needs_location_triage,
+            "location_confidence": draft.location_confidence,
             "intent": draft.intent,
         }
+
+    def _apply_ownership(self, draft: DraftRecord) -> None:
+        """Department, coordination and protection from every category on the draft."""
+        cats = [c for c in map(self.catalog.get, [draft.category_id, *draft.secondary_category_ids]) if c]
+        if not cats:
+            return
+        department, coordinate = owning_department(
+            [c.category_id for c in cats], lambda cid: self.catalog.get(cid).department_id
+        )
+        draft.is_compound = coordinate
+        draft.joint_work_order = coordinate
+        draft.sensitive = draft.sensitive or any(c.sensitive for c in cats)
+        draft.identity_hiding = draft.identity_hiding or any(c.identity_hiding for c in cats)
+        if alleges_misconduct(draft.scrubbed_text):
+            draft.ext_metadata["misconduct"] = True
+            draft.identity_hiding = True
+            department = "D020"
+        draft.responsible_department_id = department
+
+    def missing_confirmation_fields(self, draft: DraftRecord) -> list[str]:
+        missing: list[str] = []
+        if not draft.category_id:
+            missing.append("primary_category_id")
+        emergency = is_emergency_draft(draft)
+        triage = bool(draft.needs_location_triage)
+        if not draft.taluka_id and not draft.broad_location_taluka and not triage and not emergency:
+            missing.append("taluka_id")
+        if emergency:
+            return missing
+        if triage:
+            if not has_concrete_spot(draft):
+                missing.append("location_spot")
+            return missing
+        if not has_concrete_spot(draft):
+            if draft.location_prompted or draft.ext_metadata.get("location_prompted"):
+                draft.needs_location_triage = True
+                draft.location_confidence = draft.location_confidence or "LOW"
+            else:
+                missing.append("location_spot")
+        return missing
 
     def prepare_confirmation_card(self, draft: DraftRecord) -> dict[str, Any]:
         upgraded, tripped = upgrade_category(draft.category_id, draft.scrubbed_text)
@@ -210,42 +367,20 @@ class IntakeToolbox:
                 draft.sensitive = cat.sensitive
                 draft.identity_hiding = cat.identity_hiding
 
-        cat = self.catalog.get(draft.category_id)
+        cat = self.catalog.get(draft.category_id) if draft.category_id else None
         if cat is None:
-            return {"ok": False, "reason": "unknown_category"}
+            return {
+                "ok": False,
+                "status": "INCOMPLETE",
+                "missing_fields": ["primary_category_id"],
+                "reason": "unknown_category",
+            }
 
-        hits = []
-        primary = policy_for(draft.category_id)
-        if primary:
-            hits.append(primary)
-        kept_secondary = [
-            sid for sid in draft.secondary_category_ids
-            if secondary_supported(sid, draft.scrubbed_text, draft.category_id)
-        ]
+        kept_secondary = [sid for sid in draft.secondary_category_ids if self.catalog.get(sid)]
         draft.secondary_category_ids = kept_secondary
-        for sid in kept_secondary:
-            pol = policy_for(sid)
-            if pol:
-                hits.append(pol)
-        if not kept_secondary:
-            hits = classify_all(draft.scrubbed_text) or hits
-        is_compound, secondary, joint = compound_from_hits(hits) if hits else (False, [], False)
-        secondary = [
-            sid for sid in secondary
-            if secondary_supported(sid, draft.scrubbed_text, draft.category_id)
-        ]
-        if not secondary:
-            is_compound, joint = False, False
-
-        draft.is_compound = is_compound
-        draft.secondary_category_ids = secondary
-        draft.joint_work_order = joint
-        draft.sensitive = bool(cat.sensitive or draft.sensitive)
+        draft.sensitive = bool(cat.sensitive or draft.sensitive or draft.category_id in SENSITIVE_CATEGORY_IDS)
         draft.identity_hiding = bool(cat.identity_hiding or draft.identity_hiding)
-        if is_compound:
-            draft.responsible_department_id = "D020"
-        else:
-            draft.responsible_department_id = cat.department_id
+        self._apply_ownership(draft)
 
         if draft.sensitive or draft.identity_hiding:
             draft.privacy_mode = PrivacyMode.MASKED_RELAY
@@ -255,22 +390,49 @@ class IntakeToolbox:
             resolved = resolve_taluka_query(draft.broad_location_taluka, self.catalog)
             if resolved["status"] != "MATCHED":
                 draft.broad_location_taluka = None
+                draft.taluka_id = None
                 draft.needs_location_triage = True
             else:
                 draft.taluka_id = resolved["taluka_id"]
-                draft.needs_location_triage = False
-        if draft.broad_location_locality:
-            draft.broad_location_locality = _clean_locality(draft.broad_location_locality)
+                draft.broad_location_taluka = resolved["canonical_name"]
+        elif draft.taluka_id:
+            name = taluka_name_for_id(draft.taluka_id) or self.catalog.taluka_name(draft.taluka_id)
+            if name:
+                draft.broad_location_taluka = name
+
+        composed = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
+        if composed:
+            draft.broad_location_locality = composed
+        elif draft.latitude is not None and draft.longitude is not None:
+            pin = f"GPS pin ({draft.latitude:.5f}, {draft.longitude:.5f})"
+            draft.broad_location_locality = compose_locality(pin, None, draft.broad_location_taluka)
+
+        missing = self.missing_confirmation_fields(draft)
+        if missing:
+            draft.status = draft.status  # lifecycle is owned by DraftService
+            return {
+                "ok": False,
+                "status": "INCOMPLETE",
+                "missing_fields": missing,
+                "category_id": draft.category_id,
+                "taluka_id": draft.taluka_id,
+                "address": draft.address,
+                "nearby_landmark": draft.nearby_landmark,
+                "needs_location_triage": draft.needs_location_triage,
+            }
+
         if not draft.broad_location_taluka:
             draft.needs_location_triage = True
             draft.location_confidence = "LOW"
             draft.taluka_id = None
-        elif draft.broad_location_locality:
-            draft.location_confidence = "HIGH"
+        elif has_concrete_spot(draft) and (draft.address and draft.nearby_landmark or draft.latitude is not None):
+            draft.location_confidence = draft.location_confidence or "HIGH"
         else:
-            draft.location_confidence = "MEDIUM"
+            draft.location_confidence = draft.location_confidence or "MEDIUM"
 
-        draft.ext_metadata["embedding_text"] = embedding_text(draft.scrubbed_text)
+        draft.ext_metadata["embedding_text"] = embedding_text(draft.scrubbed_text or "")
+        draft.ext_metadata["address"] = draft.address
+        draft.ext_metadata["nearby_landmark"] = draft.nearby_landmark
         draft.ext_metadata["policy_gate"] = {
             "category_id": draft.category_id,
             "privacy_mode": draft.privacy_mode.value,
@@ -278,19 +440,28 @@ class IntakeToolbox:
             "tripwire_upgrade": tripped,
             "department_id": draft.responsible_department_id,
             "reason_hint": (
-                "MULTI_DEPT_COORDINATION"
+                "MISCONDUCT_ALLEGATION"
+                if draft.ext_metadata.get("misconduct")
+                else "MULTI_DEPT_COORDINATION"
                 if draft.is_compound
                 else ("POLICY_LOCK_SENSITIVE" if draft.sensitive or draft.identity_hiding else None)
             ),
         }
         return {
             "ok": True,
+            "status": "READY",
+            "missing_fields": [],
             "category_id": draft.category_id,
             "category_label": draft.category_label,
             "department_id": draft.responsible_department_id,
             "taluka": draft.broad_location_taluka,
             "taluka_id": getattr(draft, "taluka_id", None),
+            "address": draft.address,
+            "nearby_landmark": draft.nearby_landmark,
             "locality": draft.broad_location_locality,
+            "latitude": draft.latitude,
+            "longitude": draft.longitude,
+            "location_source": draft.location_source,
             "urgency": draft.urgency.value,
             "privacy_mode": draft.privacy_mode.value,
             "anon_relay_token": draft.anon_relay_token,
@@ -300,6 +471,82 @@ class IntakeToolbox:
             "needs_location_triage": draft.needs_location_triage,
             "location_confidence": draft.location_confidence,
             "sensitive": draft.sensitive,
+        }
+
+    def request_current_location(self, draft: DraftRecord, reason: str = "") -> dict[str, Any]:
+        if draft.intent in {
+            "OUT_OF_JURISDICTION",
+            "OUT_OF_SCOPE",
+            "RESOLUTION_FEEDBACK",
+            "STATUS_INQUIRY",
+            "UNCLEAR_OR_NON_CIVIC",
+        }:
+            return {"ok": False, "reason": "not_a_filing_intent", "ui_action": None}
+        if not draft.category_id:
+            return {
+                "ok": False,
+                "reason": "identify_civic_issue_first",
+                "ui_action": None,
+                "instruction": "Understand and record the civic issue category before asking for location.",
+            }
+        if has_concrete_spot(draft):
+            return {"ok": True, "already_have_location": True, "ui_action": None}
+        if draft.location_prompted or draft.ext_metadata.get("location_prompted"):
+            return {"ok": True, "already_prompted": True, "ui_action": None}
+        # Do NOT set draft.location_prompted mid-turn; GoalIntakeAgent persists it
+        # in _finalize once this prompt is actually shown to the citizen.
+        return {
+            "ok": True,
+            "reason": reason,
+            "ui_action": {"type": "REQUEST_LOCATION", "allow_manual": True},
+            "instruction": (
+                "Location prompt is queued for the citizen. Stop calling more tools now and "
+                "ask naturally in one short message to tap Share Current Location or type a landmark."
+            ),
+        }
+
+    def request_supporting_images(
+        self, draft: DraftRecord, reason: str = "", max_files: int = 3
+    ) -> dict[str, Any]:
+        if draft.intent in {
+            "OUT_OF_JURISDICTION",
+            "OUT_OF_SCOPE",
+            "RESOLUTION_FEEDBACK",
+            "STATUS_INQUIRY",
+            "UNCLEAR_OR_NON_CIVIC",
+        }:
+            return {"ok": False, "reason": "not_a_filing_intent", "ui_action": None}
+        if not draft.category_id:
+            return {"ok": False, "reason": "identify_civic_issue_first", "ui_action": None}
+        if not is_emergency_draft(draft) and not has_concrete_spot(draft):
+            return {
+                "ok": False,
+                "reason": "collect_location_before_photos",
+                "ui_action": None,
+                "instruction": "Collect one concrete spot before offering optional photos.",
+            }
+        if is_emergency_draft(draft):
+            return {"ok": True, "sensitive_skip": True, "ui_action": None}
+        if draft.images_skipped or draft.ext_metadata.get("images_skipped"):
+            return {"ok": True, "skipped": True, "ui_action": None}
+        if draft.images_prompted or draft.ext_metadata.get("images_prompted"):
+            return {"ok": True, "already_prompted": True, "ui_action": None}
+        # Do NOT set draft.images_prompted mid-turn; GoalIntakeAgent persists it in _finalize.
+        return {
+            "ok": True,
+            "optional": True,
+            "reason": reason,
+            "ui_action": {
+                "type": "REQUEST_IMAGES",
+                "optional": True,
+                "max_files": max(1, min(int(max_files or 3), 3)),
+                "accepted_types": ["image/jpeg", "image/png", "image/webp"],
+            },
+            "instruction": (
+                "Optional photo prompt is queued for the citizen. Stop calling more tools now "
+                "and ask once in the citizen's language if they'd like to attach up to 3 photos "
+                "or tap Skip to review and submit. Do NOT say 'tap Confirm' yet."
+            ),
         }
 
 
@@ -316,8 +563,26 @@ TOOL_SCHEMAS = [
     },
     {
         "name": "update_draft",
-        "description": "Patch structured draft fields. Taluka changes clear stale locality unless a new locality is given.",
-        "parameters": {"draft_id": "string", "patch": "object"},
+        "description": (
+            "Write structured draft fields. address and nearby_landmark are first-class; "
+            "never bury them only in clean_summary. A taluka change clears stale address "
+            "and landmark unless new values are provided in the same call."
+        ),
+        "parameters": {
+            "draft_id": "string",
+            "intent": "NEW_GRIEVANCE|RESOLUTION_FEEDBACK|STATUS_INQUIRY|DRAFT_CORRECTION|OUT_OF_JURISDICTION|OUT_OF_SCOPE|UNCLEAR_OR_NON_CIVIC",
+            "primary_category_id": "C001-C030",
+            "secondary_category_ids": "list[string]",
+            "taluka_id": "T001-T016 or null",
+            "address": "street, ward, colony, road, locality, or named spot",
+            "nearby_landmark": "chowk, temple, school, bus stand, hospital, or other named spot",
+            "urgency": "LOW|MEDIUM|HIGH|CRITICAL",
+            "clean_summary": "string",
+            "detected_language": "en|hi|mr|hinglish",
+            "intake_confidence": "LOW|MEDIUM|HIGH",
+            "location_confidence": "LOW|MEDIUM|HIGH",
+            "needs_location_triage": "boolean",
+        },
     },
     {
         "name": "lookup_citizen_ticket",
@@ -326,10 +591,42 @@ TOOL_SCHEMAS = [
     },
     {
         "name": "prepare_confirmation_card",
-        "description": "Run the deterministic policy gate and return the confirmation card.",
+        "description": (
+            "Contract check only. Returns status READY or INCOMPLETE with missing_fields. "
+            "Does not write a citizen-facing question. Location is complete when taluka is known "
+            "AND any one concrete spot exists: address, nearby_landmark, or GPS lat/lng. "
+            "Do not require both a street and a landmark. Call this after required fields are filled "
+            "or needs_location_triage / emergency fast-track applies. Photos are never required."
+        ),
         "parameters": {"draft_id": "string"},
+    },
+    {
+        "name": "request_current_location",
+        "description": (
+            "Ask the citizen for a concrete spot. Call this only when no address, "
+            "landmark, or GPS pin exists yet, and only once. The UI will show Share "
+            "Current Location; manual typing is always allowed."
+        ),
+        "parameters": {"reason": "string"},
+    },
+    {
+        "name": "request_supporting_images",
+        "description": (
+            "Offer optional supporting photos once after the issue and location are "
+            "understood. Images are never mandatory. If the citizen skips or says no, "
+            "call prepare_confirmation_card immediately."
+        ),
+        "parameters": {"reason": "string", "max_files": "int"},
     },
 ]
 
 
-__all__ = ["IntakeToolbox", "TOOL_SCHEMAS"]
+__all__ = [
+    "IntakeToolbox",
+    "TOOL_SCHEMAS",
+    "compose_locality",
+    "has_concrete_spot",
+    "is_bare_taluka",
+    "SENSITIVE_CATEGORY_IDS",
+    "is_emergency_draft",
+]

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Building2,
@@ -22,12 +22,18 @@ import {
   Flag,
   ArrowUpCircle,
   Paperclip,
+  Pencil,
   ClipboardCheck,
   Wrench,
   ChevronDown,
   ScrollText,
+  Camera,
+  Layers,
+  Upload,
+  X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
+import { API_BASE } from '../lib/config'
 import { useReference } from '../lib/reference'
 import { useToast } from '../lib/toast'
 import { useAuthedQuery } from '../lib/useApi'
@@ -38,6 +44,7 @@ import {
   assignGrievance,
   reopenGrievance,
   dispatchFieldTeam,
+  editCase,
   setTaskStatus,
   rerouteDepartment,
   changePriority,
@@ -45,6 +52,7 @@ import {
   startProtectedReview,
   requestEvidence,
   humanClose,
+  uploadResolutionProof,
 } from '../lib/api'
 import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState } from '../components/common'
@@ -58,18 +66,24 @@ import {
   TaskStatusPill,
   prettify,
 } from '../components/badges'
+import { EditCaseModal } from '../components/EditCaseModal'
 import { ModalShell, NoteModal } from '../components/Modal'
 import { categoryPriority } from '../data/reference'
 import { formatDateTime } from '../lib/format'
 import {
   humanStatus,
-  buildStages,
   auditLabel,
   taskActionLabel,
   taskStatusLabel,
   taskStatusTone,
 } from '../lib/caseStatus'
-import type { CaseAuditEntry, CaseDetail as CaseDetailT, DepartmentTask, Priority } from '../lib/types'
+import type {
+  CaseAttachment,
+  CaseAuditEntry,
+  CaseDetail as CaseDetailT,
+  DepartmentTask,
+  Priority,
+} from '../lib/types'
 import { PRIORITY_VALUES } from '../lib/types'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -97,6 +111,7 @@ function MetaRow({ icon: Icon, label, value }: { icon: typeof MapPin; label: str
 }
 
 type Modal =
+  | { k: 'edit' }
   | { k: 'resolve' }
   | { k: 'humanClose' }
   | { k: 'assign' }
@@ -111,7 +126,7 @@ type Modal =
 
 export default function CaseDetail() {
   const { id = '' } = useParams()
-  const { session, isReadOnly } = useAuth()
+  const { session, isReadOnly: viewOnly, isSuperAdmin } = useAuth()
   const { catLabel, catMeta, deptName, talukaName, departments } = useReference()
   const { t } = useI18n()
   const { showToast, logActivity } = useToast()
@@ -156,8 +171,8 @@ export default function CaseDetail() {
   }
 
   const status = humanStatus(g, tasks)
-  const stages = buildStages(g, tasks)
-  const priority = categoryPriority(g.category_id)
+  const priority = g.priority ?? categoryPriority(g.category_id)
+  const isReadOnly = viewOnly || g.is_historical // past records are view-only
   const terminal = g.status === 'RESOLVED' || g.status === 'CLOSED'
   const protectedCase = g.sensitive || g.identity_hiding
   const activeTask = tasks.find((x) => x.status === 'in_progress' || x.status === 'pending')
@@ -197,6 +212,32 @@ export default function CaseDetail() {
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Action failed', 'error')
     } finally {
+      setBusy(false)
+    }
+  }
+
+  // Forwarding hands the case to another department, so a scoped officer can no
+  // longer open it: go back to the queue instead of reloading a forbidden page.
+  const forward = async (deptId: string, reason: string | null) => {
+    if (!session) return
+    setBusy(true)
+    try {
+      await rerouteDepartment(g.grievance_id, deptId, reason, session.token)
+      showToast(`#${g.grievance_id} forwarded to ${deptName(deptId)}`)
+      logActivity({
+        action: 'officer.reroute_department',
+        detail: `Forwarded to ${deptName(deptId)}`,
+        target: g.grievance_id,
+        officer: session.username,
+      })
+      if (isSuperAdmin) {
+        setModal(null)
+        setBusy(false)
+        refetch()
+        refetchTasks()
+      } else navigate('/grievances')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Action failed', 'error')
       setBusy(false)
     }
   }
@@ -262,6 +303,29 @@ export default function CaseDetail() {
         subtitle={`${catLabel(g.category_id)} · ${talukaName(g.taluka_id)}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {g.routing_lane === 'AI_LANE' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                <Bot className="h-3.5 w-3.5" />
+                AI Agent Lane
+              </span>
+            )}
+            {g.routing_lane === 'HUMAN_QUEUE' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                <UserCog className="h-3.5 w-3.5" />
+                Human Queue
+              </span>
+            )}
+            {(g.dispute_count ?? 0) > 0 && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  (g.dispute_count ?? 0) >= 2
+                    ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
+                    : 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
+                }`}
+              >
+                Disputed {g.dispute_count}×{(g.dispute_count ?? 0) >= 2 ? ' · Proof required' : ''}
+              </span>
+            )}
             {g.sensitive && <SensitiveBadge />}
             {g.identity_hiding && <IdentityHiddenBadge />}
             <PriorityBadge priority={priority} />
@@ -280,9 +344,11 @@ export default function CaseDetail() {
           <div className="mb-3 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
             {t.ops.processingTitle}
           </div>
-          <StageTimeline stages={stages} />
+          <StageTimeline stages={g.progress.stages} />
         </div>
       </div>
+
+      <TriageCard g={g} onEdit={isSuperAdmin && !isReadOnly ? () => setModal({ k: 'edit' }) : undefined} />
 
       {/* Detailed processing logs — every audit event, in full (hackathon eval) */}
       <ProcessingLogs audit={g.audit} />
@@ -295,6 +361,24 @@ export default function CaseDetail() {
               {g.complaint_text || t.common.na}
             </p>
           </Section>
+
+          {g.attachments && g.attachments.length > 0 && session && (
+            <AttachmentGallery
+              attachments={g.attachments}
+              token={session.token}
+              title={`Citizen photos (${g.attachments.length})`}
+              hint="Supporting images submitted with the grievance"
+            />
+          )}
+
+          {g.resolution_photos && g.resolution_photos.length > 0 && session && (
+            <AttachmentGallery
+              attachments={g.resolution_photos}
+              token={session.token}
+              title={`Department completion proof photos (${g.resolution_photos.length})`}
+              hint="Uploaded to S3 by the responsible department after repeated citizen dispute"
+            />
+          )}
 
           {(g.resolution_text || terminal) && (
             <Section title={t.live.resolution}>
@@ -367,6 +451,28 @@ export default function CaseDetail() {
             )}
           </Section>
 
+          {/* Conditional Resolution Proof Photo Upload — ONLY unlocked when citizen marks "No" >= 2 times */}
+          {!isReadOnly && (g.proof_photo_required || (g.dispute_count ?? 0) >= 2) && session && (
+            <ResolutionProofUploader
+              grievanceId={g.grievance_id}
+              disputeCount={g.dispute_count ?? 2}
+              existingCount={g.resolution_photos?.length ?? 0}
+              token={session.token}
+              onUploaded={() => {
+                showToast('Completion proof photo uploaded to S3')
+                logActivity({
+                  action: 'officer.upload_resolution_proof',
+                  target: g.grievance_id,
+                  detail: 'Uploaded completion proof photo to S3',
+                  officer: session.username,
+                })
+                refetch()
+                refetchTasks()
+              }}
+              onError={(msg) => showToast(msg, 'error')}
+            />
+          )}
+
           {/* Operations */}
           <div className="card p-5">
             <h3 className="mb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -375,7 +481,7 @@ export default function CaseDetail() {
             {isReadOnly ? (
               <div className="mt-3 flex items-start gap-2 rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300">
                 <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{t.live.readOnlyNote}</span>
+                <span>{g.is_historical ? 'This is a past record, so it can only be viewed.' : t.live.readOnlyNote}</span>
               </div>
             ) : (
               <>
@@ -421,6 +527,13 @@ export default function CaseDetail() {
                   )}
                   {can.assign && (
                     <GhostBtn icon={UserPlus} label={t.actions.assign} onClick={() => setModal({ k: 'assign' })} />
+                  )}
+                  {can.reroute && (
+                    <GhostBtn
+                      icon={CornerUpRight}
+                      label="Forward to department"
+                      onClick={() => setModal({ k: 'reroute' })}
+                    />
                   )}
                   {!can.reopen && !can.markDone && !can.resolve && !can.humanClose && !can.assign && (
                     <p className="text-sm text-zinc-500">{t.ops.noActions}</p>
@@ -517,8 +630,35 @@ export default function CaseDetail() {
         <div className="space-y-5">
           <Section title={t.detail.caseDetail}>
             <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {g.incident_code && (
+                <MetaRow
+                  icon={Layers}
+                  label="Incident"
+                  value={
+                    <Link
+                      to={`/incidents?q=${encodeURIComponent(g.incident_code)}`}
+                      className="font-mono text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                    >
+                      #{g.incident_code}
+                    </Link>
+                  }
+                />
+              )}
               <MetaRow icon={Building2} label={t.detail.department} value={deptName(g.department_id)} />
-              <MetaRow icon={MapPin} label={t.detail.locality} value={talukaName(g.taluka_id)} />
+              <MetaRow
+                icon={MapPin}
+                label={t.detail.locality}
+                value={
+                  <div>
+                    <div>{talukaName(g.taluka_id)}</div>
+                    {(g.nearby_landmark || g.locality || g.address) && (
+                      <div className="mt-0.5 text-xs text-zinc-500">
+                        {g.nearby_landmark || g.locality || g.address}
+                      </div>
+                    )}
+                  </div>
+                }
+              />
               <MetaRow
                 icon={UserCheck}
                 label={t.detail.assignedOfficer}
@@ -567,14 +707,28 @@ export default function CaseDetail() {
               <ul className="space-y-3">
                 {g.precedents.map((p) => (
                   <li key={p.grievance_id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-xs font-semibold text-zinc-600 dark:text-zinc-400">
                         #{p.grievance_id}
                       </span>
-                      <span className="text-[11px] text-zinc-400">{catLabel(p.category_id)}</span>
+                      <div className="flex items-center gap-1.5">
+                        {p.similarity != null && (
+                          <span className="rounded bg-brand-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+                            {Math.round(p.similarity * 100)}% match
+                          </span>
+                        )}
+                        <span className="text-[11px] text-zinc-400">
+                          {p.taluka_id ? talukaName(p.taluka_id) : catLabel(p.category_id)}
+                        </span>
+                      </div>
                     </div>
+                    {p.complaint_text && (
+                      <p className="mt-1.5 line-clamp-2 text-xs text-zinc-600 dark:text-zinc-400">
+                        {p.complaint_text}
+                      </p>
+                    )}
                     {p.resolution_text && (
-                      <p className="mt-2 text-xs italic text-zinc-500">{p.resolution_text}</p>
+                      <p className="mt-1.5 text-xs italic text-zinc-500">{p.resolution_text}</p>
                     )}
                   </li>
                 ))}
@@ -588,6 +742,17 @@ export default function CaseDetail() {
       </div>
 
       {/* ----- Modals ----- */}
+      {modal?.k === 'edit' && session && (
+        <EditCaseModal
+          g={g}
+          onClose={() => setModal(null)}
+          onSave={async (edit) => {
+            await editCase(g.grievance_id, edit, session.token)
+            showToast(`#${g.grievance_id}: details updated`)
+            refetch()
+          }}
+        />
+      )}
       {session && modal?.k === 'resolve' && (
         <NoteModal
           title={`${t.actions.resolveTitle} · #${g.grievance_id}`}
@@ -688,10 +853,7 @@ export default function CaseDetail() {
           confirmLabel={t.ops.reroute}
           onClose={() => setModal(null)}
           onConfirm={(deptId, reason) =>
-            run(t.ops.reroute, () => rerouteDepartment(g.grievance_id, deptId, reason || null, session.token), {
-              action: 'officer.reroute_department',
-              detail: `Rerouted to ${deptName(deptId)}`,
-            })
+            forward(deptId, reason || null)
           }
         />
       )}
@@ -917,14 +1079,247 @@ function ProcessingLogs({ audit }: { audit: CaseAuditEntry[] }) {
   )
 }
 
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function ResolutionProofUploader({
+  grievanceId,
+  disputeCount,
+  existingCount,
+  token,
+  onUploaded,
+  onError,
+}: {
+  grievanceId: string
+  disputeCount: number
+  existingCount: number
+  token: string
+  onUploaded: () => void
+  onError: (msg: string) => void
+}) {
+  const [file, setFile] = useState<File | null>(null)
+  const [caption, setCaption] = useState('')
+  const [uploading, setUploading] = useState(false)
+
+  const handleUpload = async () => {
+    if (!file) return
+    setUploading(true)
+    try {
+      await uploadResolutionProof(grievanceId, file, caption.trim() || null, token)
+      setFile(null)
+      setCaption('')
+      onUploaded()
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'Upload failed')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <div className="card border-red-200 bg-red-50/40 p-5 dark:border-red-500/30 dark:bg-red-950/20">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Upload className="h-4 w-4 text-red-600 dark:text-red-400" />
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Department Completion Proof Photo
+          </h3>
+        </div>
+        <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-500/20 dark:text-red-300">
+          Disputed {disputeCount}× · {existingCount > 0 ? `${existingCount} uploaded` : 'Required before resolve'}
+        </span>
+      </div>
+      <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400">
+        The citizen marked this grievance unresolved {disputeCount} times. Upload a real completion photo (stored in S3) so the citizen can verify the completed work before closure.
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          aria-label="Resolution proof photo"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="input text-xs file:mr-2 file:rounded-md file:border-0 file:bg-zinc-100 file:px-2.5 file:py-1 file:text-xs file:font-medium dark:file:bg-zinc-800"
+        />
+        <input
+          type="text"
+          value={caption}
+          onChange={(e) => setCaption(e.target.value)}
+          placeholder="Optional caption (e.g. Pipeline joint replaced and tested)"
+          className="input text-xs"
+        />
+      </div>
+      <div className="mt-3 flex items-center gap-2">
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={!file || uploading}
+          onClick={handleUpload}
+        >
+          {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+          {uploading ? 'Uploading to S3…' : 'Upload proof photo to S3'}
+        </button>
+        {file && (
+          <span className="text-xs text-zinc-500">
+            {file.name} ({formatBytes(file.size)})
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function AttachmentGallery({
+  attachments,
+  token,
+  title,
+  hint,
+}: {
+  attachments: CaseAttachment[]
+  token: string
+  title?: string
+  hint?: string
+}) {
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const [failed, setFailed] = useState<Record<string, boolean>>({})
+  const [lightbox, setLightbox] = useState<{ src: string; item: CaseAttachment } | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const created: string[] = []
+    setUrls({})
+    setFailed({})
+
+    attachments.forEach((item) => {
+      const fullUrl = item.preview_url.startsWith('http')
+        ? item.preview_url
+        : `${API_BASE}${item.preview_url}`
+      fetch(fullUrl, { headers: { Authorization: `Bearer ${token}` } })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          return res.blob()
+        })
+        .then((blob) => {
+          if (!active) return
+          const obj = URL.createObjectURL(blob)
+          created.push(obj)
+          setUrls((prev) => ({ ...prev, [item.id]: obj }))
+        })
+        .catch(() => {
+          if (!active) return
+          setFailed((prev) => ({ ...prev, [item.id]: true }))
+        })
+    })
+
+    return () => {
+      active = false
+      created.forEach((u) => URL.revokeObjectURL(u))
+    }
+  }, [attachments, token])
+
+  return (
+    <Section
+      title={title ?? `Citizen photos (${attachments.length})`}
+      hint={hint ?? 'Supporting images submitted with the grievance'}
+    >
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {attachments.map((item, idx) => {
+          const src = urls[item.id]
+          const err = failed[item.id]
+          return (
+            <div
+              key={item.id}
+              className="group overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900/60"
+            >
+              <button
+                type="button"
+                disabled={!src}
+                onClick={() => src && setLightbox({ src, item })}
+                className="relative block aspect-[4/3] w-full overflow-hidden bg-zinc-100 text-left dark:bg-zinc-900"
+              >
+                {src ? (
+                  <img
+                    src={src}
+                    alt={item.caption || `${title ?? 'Citizen photo'} ${idx + 1}`}
+                    className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                  />
+                ) : err ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-1 text-xs text-zinc-400">
+                    <Camera className="h-5 w-5" />
+                    <span>Unavailable</span>
+                  </div>
+                ) : (
+                  <div className="flex h-full items-center justify-center text-zinc-400">
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  </div>
+                )}
+              </button>
+              <div className="px-3 py-2 text-[11px] text-zinc-500">
+                <div className="flex items-center justify-between">
+                  <span className="truncate font-mono">{item.mime_type.replace('image/', '').toUpperCase()}</span>
+                  <span className="tabular-nums">{formatBytes(item.size_bytes)}</span>
+                </div>
+                {item.caption && (
+                  <p className="mt-1 truncate text-zinc-700 dark:text-zinc-300" title={item.caption}>
+                    {item.caption}
+                  </p>
+                )}
+                {item.uploaded_by && (
+                  <p className="mt-0.5 truncate text-[10px] text-zinc-400">By {item.uploaded_by}</p>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {lightbox && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-2xl bg-zinc-950 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightbox(null)}
+              aria-label="Close photo"
+              className="absolute right-3 top-3 rounded-full bg-black/60 p-2 text-white hover:bg-black/80"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={lightbox.src}
+              alt="Citizen attachment full size"
+              className="max-h-[82vh] max-w-full object-contain"
+            />
+            <div className="flex items-center justify-between border-t border-zinc-800 px-4 py-2.5 text-xs text-zinc-400">
+              <span>{lightbox.item.mime_type} · {formatBytes(lightbox.item.size_bytes)}</span>
+              {lightbox.item.uploaded_at && <span>{formatDateTime(lightbox.item.uploaded_at)}</span>}
+            </div>
+          </div>
+        </div>
+      )}
+    </Section>
+  )
+}
+
 function TechnicalDetails({ g }: { g: CaseDetailT }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const rows: { k: string; v: string | null | undefined }[] = [
+    { k: 'Incident code', v: g.incident_code ? `#${g.incident_code}` : null },
+    { k: 'Cluster decision', v: g.cluster_decision },
+    { k: 'Best active cosine', v: g.best_active_cosine != null ? g.best_active_cosine.toFixed(4) : null },
     { k: 'Routing lane', v: g.routing_lane },
     { k: 'Reason code', v: g.reason_code },
     { k: 'Context health', v: g.context_health },
     { k: 'RAG insight', v: g.rag_badge },
+    { k: 'Embedding version', v: g.embedding_version },
     { k: 'Grievance ID', v: g.grievance_id },
     { k: 'Category ID', v: g.category_id },
   ].filter((r) => r.v)
@@ -948,6 +1343,71 @@ function TechnicalDetails({ g }: { g: CaseDetailT }) {
           ))}
         </dl>
       )}
+    </div>
+  )
+}
+
+const SENTIMENT_LABEL: Record<string, string> = {
+  CALM: 'Calm',
+  CONCERNED: 'Concerned',
+  FRUSTRATED: 'Frustrated',
+  DISTRESSED: 'Distressed',
+}
+
+/** AI summary, sentiment, confidence and the policy reason in one place. */
+function TriageCard({ g, onEdit }: { g: CaseDetailT; onEdit?: () => void }) {
+  const { t } = useI18n()
+  const facts = [
+    { k: 'Citizen sentiment', v: g.sentiment ? SENTIMENT_LABEL[g.sentiment] : null },
+    { k: 'Intake confidence', v: g.intake_confidence ? prettify(g.intake_confidence) : null },
+    { k: 'Location confidence', v: g.location_confidence ? prettify(g.location_confidence) : null },
+    { k: 'Routing reason', v: g.reason_code ? prettify(g.reason_code) : null },
+  ]
+  return (
+    <div className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          <Sparkles className="h-4 w-4 text-brand-500" />
+          AI triage summary
+        </h3>
+        {onEdit && (
+          <button className="btn-ghost" onClick={onEdit}>
+            <Pencil className="h-4 w-4" />
+            Edit case details
+          </button>
+        )}
+        {g.trace_url && /^https:\/\//.test(g.trace_url) && (
+          <a href={g.trace_url} target="_blank" rel="noopener noreferrer" className="btn-ghost">
+            <Link2 className="h-4 w-4" />
+            {t.detail.traceLink}
+          </a>
+        )}
+      </div>
+      <p className="mt-2 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
+        {g.summary || g.complaint_text || t.common.na}
+      </p>
+      <ul className="mt-4 space-y-2 rounded-lg bg-brand-50 p-3 text-sm text-zinc-700 dark:bg-brand-500/10 dark:text-zinc-200">
+        <li className="flex items-start gap-2">
+          <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />
+          {g.explanation.department_reason}
+        </li>
+        <li className="flex items-start gap-2">
+          {g.explanation.handled_by === 'AI' ? (
+            <Bot className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />
+          ) : (
+            <UserCog className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />
+          )}
+          {g.explanation.handling_reason}
+        </li>
+      </ul>
+      <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-zinc-100 pt-4 dark:border-zinc-800 lg:grid-cols-4">
+        {facts.map((f) => (
+          <div key={f.k}>
+            <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{f.k}</dt>
+            <dd className="mt-0.5 text-sm text-zinc-700 dark:text-zinc-300">{f.v ?? 'Not recorded'}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   )
 }

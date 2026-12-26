@@ -24,7 +24,7 @@ from nivaran_contracts import (
     verify_token,
 )
 
-from .records import AuditRecord, DraftRecord, GrievanceRecord, ReceiptRecord
+from .records import AttachmentRecord, AuditRecord, DraftRecord, GrievanceRecord, ReceiptRecord
 from .repository import Repository
 
 
@@ -48,16 +48,18 @@ class PostgresRepository(Repository):
                 """INSERT INTO intake_drafts
                    (draft_id, channel, idempotency_key, status, stream_token_hash, loop_round,
                     category_id, responsible_department_id, broad_location_taluka, broad_location_locality,
+                    address, nearby_landmark, latitude, longitude, location_source,
                     urgency, privacy_mode, anon_relay_token, scrubbed_summary, scrubbed_text,
                     pending_questions, missing_fields, created_at, updated_at, expires_at,
                     language_code, detected_language, intake_confidence, location_confidence,
                     needs_location_triage, clarification_attempts, intent, is_compound,
                     secondary_category_ids, joint_work_order, ext_metadata)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
                            %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (draft.draft_id, draft.channel, draft.idempotency_key, _s(draft.status),
                  draft.stream_token_hash, draft.loop_round, draft.category_id,
                  draft.responsible_department_id, draft.broad_location_taluka, draft.broad_location_locality,
+                 draft.address, draft.nearby_landmark, draft.latitude, draft.longitude, draft.location_source,
                  _s(draft.urgency), _s(draft.privacy_mode), draft.anon_relay_token, draft.scrubbed_summary,
                  draft.scrubbed_text, Json(draft.pending_questions), Json(draft.missing_fields),
                  draft.created_at, draft.updated_at, draft.expires_at,
@@ -70,6 +72,14 @@ class PostgresRepository(Repository):
                      "clarification_attempts": draft.clarification_attempts,
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
+                     "address": draft.address,
+                     "nearby_landmark": draft.nearby_landmark,
+                     "latitude": draft.latitude,
+                     "longitude": draft.longitude,
+                     "location_source": draft.location_source,
+                     "location_prompted": draft.location_prompted,
+                     "images_prompted": draft.images_prompted,
+                     "images_skipped": draft.images_skipped,
                      "fallback_reason": draft.fallback_reason,
                      "sensitive": draft.sensitive,
                      "identity_hiding": draft.identity_hiding,
@@ -85,6 +95,11 @@ class PostgresRepository(Repository):
             loop_round=r["loop_round"], category_id=r["category_id"],
             responsible_department_id=r["responsible_department_id"],
             broad_location_taluka=r["broad_location_taluka"], broad_location_locality=r["broad_location_locality"],
+            address=r.get("address") or meta.get("address"),
+            nearby_landmark=r.get("nearby_landmark") or meta.get("nearby_landmark"),
+            latitude=r.get("latitude") if r.get("latitude") is not None else meta.get("latitude"),
+            longitude=r.get("longitude") if r.get("longitude") is not None else meta.get("longitude"),
+            location_source=r.get("location_source") or meta.get("location_source"),
             urgency=Urgency(r["urgency"]), privacy_mode=PrivacyMode(r["privacy_mode"]),
             anon_relay_token=r["anon_relay_token"], scrubbed_summary=r["scrubbed_summary"],
             scrubbed_text=r["scrubbed_text"], pending_questions=r["pending_questions"] or [],
@@ -97,6 +112,9 @@ class PostgresRepository(Repository):
             needs_location_triage=bool(r.get("needs_location_triage")),
             clarification_attempts=r.get("clarification_attempts") or meta.get("clarification_attempts") or {},
             taluka_prompted=bool(meta.get("taluka_prompted")),
+            location_prompted=bool(meta.get("location_prompted")),
+            images_prompted=bool(meta.get("images_prompted")),
+            images_skipped=bool(meta.get("images_skipped")),
             taluka_id=meta.get("taluka_id"),
             fallback_reason=meta.get("fallback_reason"),
             sensitive=bool(meta.get("sensitive")),
@@ -118,7 +136,9 @@ class PostgresRepository(Repository):
             c.execute(
                 """UPDATE intake_drafts SET status=%s, stream_token_hash=%s, loop_round=%s,
                    category_id=%s, responsible_department_id=%s, broad_location_taluka=%s,
-                   broad_location_locality=%s, urgency=%s, privacy_mode=%s, anon_relay_token=%s,
+                   broad_location_locality=%s, address=%s, nearby_landmark=%s,
+                   latitude=%s, longitude=%s, location_source=%s,
+                   urgency=%s, privacy_mode=%s, anon_relay_token=%s,
                    scrubbed_summary=%s, scrubbed_text=%s, pending_questions=%s, missing_fields=%s,
                    language_code=%s, detected_language=%s, intake_confidence=%s, location_confidence=%s,
                    needs_location_triage=%s, clarification_attempts=%s, intent=%s, is_compound=%s,
@@ -126,6 +146,7 @@ class PostgresRepository(Repository):
                    updated_at=now() WHERE draft_id=%s""",
                 (_s(draft.status), draft.stream_token_hash, draft.loop_round, draft.category_id,
                  draft.responsible_department_id, draft.broad_location_taluka, draft.broad_location_locality,
+                 draft.address, draft.nearby_landmark, draft.latitude, draft.longitude, draft.location_source,
                  _s(draft.urgency), _s(draft.privacy_mode), draft.anon_relay_token, draft.scrubbed_summary,
                  draft.scrubbed_text, Json(draft.pending_questions), Json(draft.missing_fields),
                  draft.language_code, draft.detected_language, draft.intake_confidence,
@@ -137,6 +158,14 @@ class PostgresRepository(Repository):
                      "clarification_attempts": draft.clarification_attempts,
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
+                     "address": draft.address,
+                     "nearby_landmark": draft.nearby_landmark,
+                     "latitude": draft.latitude,
+                     "longitude": draft.longitude,
+                     "location_source": draft.location_source,
+                     "location_prompted": draft.location_prompted,
+                     "images_prompted": draft.images_prompted,
+                     "images_skipped": draft.images_skipped,
                      "fallback_reason": draft.fallback_reason,
                      "sensitive": draft.sensitive,
                      "identity_hiding": draft.identity_hiding,
@@ -165,14 +194,16 @@ class PostgresRepository(Repository):
             c.execute(
                 """INSERT INTO grievances
                    (grievance_id, draft_id, category_id, responsible_department_id, broad_location_taluka,
-                    broad_location_locality, priority, privacy_mode, anon_relay_token, sensitive,
+                    broad_location_locality, address, nearby_landmark, latitude, longitude, location_source,
+                    taluka_id, priority, privacy_mode, anon_relay_token, sensitive,
                     identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url,
                     submitted_at, updated_at, language_code, detected_language, intake_confidence,
                     location_confidence, needs_location_triage, is_compound, secondary_category_ids,
                     joint_work_order, ext_metadata)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (g.grievance_id, g.draft_id, g.category_id, g.responsible_department_id, g.broad_location_taluka,
-                 g.broad_location_locality, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
+                 g.broad_location_locality, g.address, g.nearby_landmark, g.latitude, g.longitude, g.location_source,
+                 g.taluka_id, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
                  g.identity_hiding, g.scrubbed_summary, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
                  g.submitted_at, g.updated_at, g.detected_language, g.detected_language, g.intake_confidence,
                  g.location_confidence, g.needs_location_triage, g.is_compound, g.secondary_category_ids,
@@ -182,13 +213,26 @@ class PostgresRepository(Repository):
 
     def get_grievance(self, grievance_id: str) -> GrievanceRecord | None:
         with self._conn() as c:
-            r = c.execute("SELECT * FROM grievances WHERE grievance_id=%s", (grievance_id,)).fetchone()
+            r = c.execute(
+                """
+                SELECT g.*, i.incident_code AS joined_incident_code
+                FROM grievances g
+                LEFT JOIN incidents i ON i.incident_id = g.incident_id
+                WHERE g.grievance_id = %s
+                """,
+                (grievance_id,),
+            ).fetchone()
         if not r:
             return None
         return GrievanceRecord(
             grievance_id=r["grievance_id"], draft_id=str(r["draft_id"]) if r["draft_id"] else None,
             category_id=r["category_id"], responsible_department_id=r["responsible_department_id"],
             broad_location_taluka=r["broad_location_taluka"], broad_location_locality=r["broad_location_locality"],
+            address=r.get("address") or (r.get("ext_metadata") or {}).get("address"),
+            nearby_landmark=r.get("nearby_landmark") or (r.get("ext_metadata") or {}).get("nearby_landmark"),
+            latitude=r.get("latitude") if r.get("latitude") is not None else (r.get("ext_metadata") or {}).get("latitude"),
+            longitude=r.get("longitude") if r.get("longitude") is not None else (r.get("ext_metadata") or {}).get("longitude"),
+            location_source=r.get("location_source") or (r.get("ext_metadata") or {}).get("location_source"),
             priority=Urgency(r["priority"]), privacy_mode=PrivacyMode(r["privacy_mode"]),
             anon_relay_token=r["anon_relay_token"], sensitive=r["sensitive"], identity_hiding=r["identity_hiding"],
             scrubbed_summary=r["scrubbed_summary"], status=GrievanceStatus(r["status"]),
@@ -201,8 +245,29 @@ class PostgresRepository(Repository):
             secondary_category_ids=list(r.get("secondary_category_ids") or []),
             joint_work_order=bool(r.get("joint_work_order")),
             taluka_id=r.get("taluka_id"),
+            dispute_count=int(r.get("dispute_count") or 0),
+            resolution_text=r.get("resolution_text"),
+            routing_lane=r.get("routing_lane"),
+            solver_path=r.get("solver_path"),
+            routing_reason_code=r.get("routing_reason_code"),
+            sla_due_at=r.get("sla_due_at"),
+            resolved_at=r.get("resolved_at"),
+            incident_code=r.get("joined_incident_code") or r.get("duplicate_cluster_id"),
             ext_metadata=r.get("ext_metadata") or {},
         )
+
+    def case_activity(self, grievance_id: str) -> tuple[list[dict], list[dict]]:
+        with self._conn() as c:
+            tasks = c.execute(
+                """SELECT action_type, status, due_at, created_at, updated_at
+                   FROM department_tasks WHERE grievance_id = %s ORDER BY created_at""",
+                (grievance_id,),
+            ).fetchall()
+            audit = c.execute(
+                "SELECT action, created_at FROM audit_logs WHERE grievance_id = %s ORDER BY created_at",
+                (grievance_id,),
+            ).fetchall()
+        return [dict(t) for t in tasks], [dict(a) for a in audit]
 
     def save_grievance(self, g: GrievanceRecord) -> GrievanceRecord:
         with self._conn() as c:
@@ -237,6 +302,79 @@ class PostgresRepository(Repository):
                  record.scrubbed_input, Json(record.model_meta), record.created_at),
             )
         return record
+
+    def add_attachment(self, record: AttachmentRecord) -> AttachmentRecord:
+        with self._conn() as c:
+            c.execute(
+                """INSERT INTO grievance_attachments
+                   (id, draft_id, grievance_id, storage_key, mime_type, size_bytes, uploaded_at, kind, uploaded_by, caption)
+                   VALUES (%s,%s,%s,%s,%s,%s,COALESCE(%s, now()),%s,%s,%s)""",
+                (
+                    record.id,
+                    record.draft_id,
+                    record.grievance_id,
+                    record.storage_key,
+                    record.mime_type,
+                    record.size_bytes,
+                    record.uploaded_at,
+                    record.kind or "citizen",
+                    record.uploaded_by,
+                    record.caption,
+                ),
+            )
+        return record
+
+    def _row_to_attachment(self, r: dict) -> AttachmentRecord:
+        return AttachmentRecord(
+            id=str(r["id"]),
+            draft_id=str(r["draft_id"]) if r.get("draft_id") else None,
+            grievance_id=r.get("grievance_id"),
+            storage_key=r["storage_key"],
+            mime_type=r["mime_type"],
+            size_bytes=int(r["size_bytes"]),
+            uploaded_at=r.get("uploaded_at"),
+            kind=r.get("kind") or "citizen",
+            uploaded_by=r.get("uploaded_by"),
+            caption=r.get("caption"),
+        )
+
+    def get_attachment(self, attachment_id: str) -> AttachmentRecord | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM grievance_attachments WHERE id=%s", (attachment_id,)).fetchone()
+        return self._row_to_attachment(r) if r else None
+
+    def list_attachments_for_draft(self, draft_id: str) -> list[AttachmentRecord]:
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM grievance_attachments WHERE draft_id=%s ORDER BY uploaded_at",
+                (draft_id,),
+            ).fetchall()
+        return [self._row_to_attachment(r) for r in rows]
+
+    def list_attachments_for_grievance(self, grievance_id: str) -> list[AttachmentRecord]:
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM grievance_attachments WHERE grievance_id=%s ORDER BY uploaded_at",
+                (grievance_id,),
+            ).fetchall()
+        return [self._row_to_attachment(r) for r in rows]
+
+    def link_attachments_to_grievance(self, draft_id: str, grievance_id: str) -> None:
+        with self._conn() as c:
+            c.execute(
+                "UPDATE grievance_attachments SET grievance_id=%s WHERE draft_id=%s",
+                (grievance_id, draft_id),
+            )
+
+    def delete_attachment(self, attachment_id: str, draft_id: str) -> AttachmentRecord | None:
+        with self._conn() as c:
+            r = c.execute(
+                """DELETE FROM grievance_attachments
+                   WHERE id=%s AND draft_id=%s AND grievance_id IS NULL
+                   RETURNING *""",
+                (attachment_id, draft_id),
+            ).fetchone()
+        return self._row_to_attachment(r) if r else None
 
 
 __all__ = ["PostgresRepository"]

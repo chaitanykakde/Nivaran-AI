@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, Inbox, type LucideIcon } from 'lucide-react'
 import clsx from 'clsx'
@@ -80,15 +81,18 @@ export function StatTile({
   value,
   hint,
   accent = 'text-zinc-600 bg-zinc-100 dark:text-zinc-300 dark:bg-zinc-500/15',
+  to,
 }: {
   icon: LucideIcon
   label: string
   value: number
   hint?: string
   accent?: string
+  /** Page listing the cases behind this number. */
+  to?: string
 }) {
-  return (
-    <div className="card flex flex-col p-4 transition-shadow duration-200 hover:shadow-card-hover">
+  const tile = (
+    <div className="card flex h-full flex-col p-4 transition-shadow duration-200 hover:shadow-card-hover">
       <div className="flex items-start justify-between gap-2">
         <span className="line-clamp-2 min-h-[2.2em] text-[11px] font-semibold uppercase leading-tight tracking-eyebrow text-zinc-400">
           {label}
@@ -103,6 +107,7 @@ export function StatTile({
       {hint && <div className="mt-1.5 text-[11px] text-zinc-400">{hint}</div>}
     </div>
   )
+  return to ? <Link to={to}>{tile}</Link> : tile
 }
 
 export function ErrorState({

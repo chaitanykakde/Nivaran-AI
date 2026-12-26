@@ -34,6 +34,11 @@ class DraftCard(BaseModel):
     responsible_department_id: DepartmentCode | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
+    address: str | None = None
+    nearby_landmark: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    location_source: str | None = None
     urgency: Urgency = Urgency.MEDIUM
     privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
     anon_relay_token: str | None = None  # ANON-xxx when masked/sensitive
@@ -106,6 +111,8 @@ class DraftSessionResponse(BaseModel):
     citizen_message: str | None = None
     fallback_reason: str | None = None
     langfuse_trace_url: str | None = None
+    ui_actions: list[dict] = Field(default_factory=list)
+    attachments: list[dict] = Field(default_factory=list)
 
 
 class ConfirmCommitResponse(BaseModel):
@@ -128,6 +135,29 @@ class ConfirmCommitResponse(BaseModel):
     fallback_reason: str | None = None
 
 
+class ResolutionPhotoSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    preview_url: str
+    mime_type: str
+    size_bytes: int
+    caption: str | None = None
+    uploaded_at: datetime | None = None
+
+
+class CaseStage(BaseModel):
+    """One step of a case. ``at`` is when it finished, or started if current."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    state: str = Field(pattern="^(done|current|pending)$")
+    at: datetime | None = None
+    due_at: datetime | None = None
+    detail: str | None = None
+
+
 class GrievanceStatusResponse(BaseModel):
     """Public, read-only lookup by #GRV. No identity is exposed."""
 
@@ -142,6 +172,20 @@ class GrievanceStatusResponse(BaseModel):
     priority: Urgency | None = None
     scrubbed_summary: str | None = None
     submitted_at: datetime | None = None
+    resolution_text: str | None = None
+    dispute_count: int = 0
+    proof_photo_required: bool = False
+    routing_lane: str | None = None
+    solver_path: str | None = None
+    incident_code: str | None = None
+    resolution_photos: list[ResolutionPhotoSummary] = Field(default_factory=list)
+    current_stage: str | None = None
+    stages: list[CaseStage] = Field(default_factory=list)
+    expected_by: datetime | None = None
+    last_update_at: datetime | None = None
+    handled_by: str | None = None
+    handling_reason_code: str | None = None
+    department_reason_code: str | None = None
 
 
 class FeedbackRequest(BaseModel):
@@ -169,6 +213,7 @@ __all__ = [
     "EditRequest",
     "DraftSessionResponse",
     "ConfirmCommitResponse",
+    "ResolutionPhotoSummary",
     "GrievanceStatusResponse",
     "FeedbackRequest",
     "FeedbackResponse",

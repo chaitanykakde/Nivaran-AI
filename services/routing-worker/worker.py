@@ -10,10 +10,54 @@ import time
 from enrichment_path import ensure_paths  # noqa: F401
 from drafter import draft_once
 from nivaran_catalog.provider import CatalogProvider, load_catalog_from_db
+from nivaran_catalog.safety_tripwire import alleges_misconduct
+from nivaran_catalog.tracing import record_span
 from nivaran_db.conn import DatabaseUnavailable, connect
 from routing_policy import evaluate
 
 logger = logging.getLogger("nivaran.routing")
+
+
+_NON_INHERITABLE_REASONS: frozenset[str] = frozenset(
+    {
+        "LOW_CONFIDENCE",
+        "PROOF_REQUIRED",
+        "DISPUTE_REOPEN",
+        "LLM_TIMEOUT",
+        "DEGRADED_VECTOR",
+        "UNMAPPED_LOCATION_TRIAGE",
+        "MULTI_DEPT_COORDINATION",
+        "MISCONDUCT_ALLEGATION",
+        "POLICY_LOCK_SENSITIVE",
+        "POLICY_LOCK_IDENTITY",
+        "POLICY_LOCK_AUTO_OFF",
+        "POLICY_LOCK_D020",
+        "D020_FALLBACK",
+        "ESCALATED",
+        "SLA_BREACH",
+        "HUMAN_CLOSE_REQUIRED",
+        "PARTIAL_SATISFACTION",
+        "LLM_UNAVAILABLE",
+        "AUTO_RESOLUTION_DISALLOWED",
+        "DEGRADED_POLICY",
+    }
+)
+
+
+def inherit_sibling_lane(
+    lane: str, reason: str, sibling_lane: str | None, sibling_reason: str | None
+) -> tuple[str, str]:
+    """Follow an incident sibling into HUMAN_QUEUE, never out of it.
+
+    Escalation is one-way: a ticket that earned HUMAN_QUEUE on its own stays
+    there, and an AI_LANE ticket keeps its own reason code. Reasons that belong
+    to one ticket only (dispute, SLA breach, low confidence...) do not spread.
+    """
+    if lane != "AI_LANE" or sibling_lane != "HUMAN_QUEUE":
+        return lane, reason
+    if not sibling_reason or sibling_reason in _NON_INHERITABLE_REASONS:
+        return lane, reason
+    return "HUMAN_QUEUE", sibling_reason
 
 
 def _route_rows(conn, rows) -> int:
@@ -44,6 +88,10 @@ def _route_rows(conn, rows) -> int:
             processed += 1
             continue
         unmapped = (not record.get("taluka_id")) or bool(record.get("needs_location_triage"))
+        meta = record.get("ext_metadata") or {}
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        complaint = record.get("complaint_text") or record.get("scrubbed_summary") or ""
         decision = evaluate(
             catalog,
             category_id=record["category_id"],
@@ -52,12 +100,13 @@ def _route_rows(conn, rows) -> int:
             context_health=record.get("context_health"),
             is_compound=bool(record.get("is_compound")),
             unmapped_location=unmapped,
+            secondary_category_ids=list(record.get("secondary_category_ids") or []),
+            misconduct=bool(meta.get("misconduct")) or alleges_misconduct(complaint),
         )
         lane = decision.lane
         reason = decision.reason_code
         draft_note = None
         confidence = None
-        complaint = record.get("complaint_text") or record.get("scrubbed_summary") or ""
         if lane == "AI_LANE":
             drafted = draft_once(
                 complaint_text=complaint,
@@ -71,7 +120,7 @@ def _route_rows(conn, rows) -> int:
         if (
             record.get("incident_id")
             and not decision.locked
-            and reason not in {"PROOF_REQUIRED", "LLM_TIMEOUT", "DEGRADED_VECTOR"}
+            and lane == "AI_LANE"
             and not record.get("sensitive")
             and not record.get("identity_hiding")
         ):
@@ -82,6 +131,7 @@ def _route_rows(conn, rows) -> int:
                 WHERE incident_id = %s
                   AND grievance_id <> %s
                   AND routing_lane IS NOT NULL
+                  AND status NOT IN ('DISPUTED', 'REOPENED')
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
                 ORDER BY submitted_at ASC
@@ -92,13 +142,7 @@ def _route_rows(conn, rows) -> int:
             if sibling is not None:
                 sib_lane = sibling[0] if not isinstance(sibling, dict) else sibling["routing_lane"]
                 sib_reason = sibling[1] if not isinstance(sibling, dict) else sibling["routing_reason_code"]
-                if sib_lane in {"AI_LANE", "HUMAN_QUEUE"}:
-                    # PROOF_REQUIRED is per-ticket text/policy, never inherited.
-                    if sib_reason == "PROOF_REQUIRED" and reason != "PROOF_REQUIRED":
-                        pass
-                    else:
-                        lane = sib_lane
-                        reason = sib_reason or reason
+                lane, reason = inherit_sibling_lane(lane, reason, sib_lane, sib_reason)
         conn.execute(
             """
             UPDATE grievances
@@ -115,6 +159,15 @@ def _route_rows(conn, rows) -> int:
             VALUES ('AI_SYSTEM', 'AI_SYSTEM', 'comp3-router', 'comp3.routed', %s, %s, %s::jsonb)
             """,
             (gid, reason, json.dumps({"lane": lane, "draft_note": draft_note, "confidence": confidence})),
+        )
+        record_span(
+            str(record.get("draft_id") or gid),
+            "routing.decide",
+            input={"category_id": record["category_id"], "context_health": record.get("context_health")},
+            output={"lane": lane, "reason_code": reason, "confidence": confidence, "draft_note": draft_note},
+            metadata={"policy_locked": decision.locked, "policy_reasons": decision.reasons},
+            sensitive=bool(decision.sensitive or decision.identity_hiding),
+            grievance_id=gid,
         )
         conn.execute(
             """

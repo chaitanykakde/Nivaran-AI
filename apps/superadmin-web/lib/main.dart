@@ -44,7 +44,7 @@ class _LoginPageState extends State<LoginPage> {
       if (login.statusCode != 200) {
         throw Exception(body['detail'] ?? 'login failed');
       }
-      if (body['role'] != 'SUPER_ADMIN_READONLY') {
+      if (!(body['role'] as String? ?? '').startsWith('SUPER_ADMIN')) {
         throw Exception('not a super admin account');
       }
       if (!mounted) return;

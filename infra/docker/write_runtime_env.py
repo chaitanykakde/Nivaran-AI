@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
 
 ROOT = Path("/opt/nivaran")
 SRC = ROOT / ".env"
@@ -28,7 +28,11 @@ def main() -> None:
     user = quote(unquote(parsed.username or ""), safe="")
     password = quote(unquote(parsed.password or ""), safe="")
     db = (parsed.path or "/nivaran").lstrip("/")
-    query = f"?{parsed.query}" if parsed.query else ""
+    # PgBouncer does not speak TLS to app containers. Never copy RDS sslmode=require
+    # onto the in-compose DATABASE_URL or every query fails with "SSL was required".
+    query_pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "sslmode"]
+    query_pairs.append(("sslmode", "disable"))
+    query = f"?{urlencode(query_pairs)}"
     docker_url = f"postgresql://{user}:{password}@pgbouncer:6432/{db}{query}"
     route_ready = vals.get("SQS_ROUTE_READY_URL") or ""
     lines = [

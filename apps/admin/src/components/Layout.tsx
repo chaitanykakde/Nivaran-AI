@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import clsx from 'clsx'
 import {
+  Archive,
   LayoutDashboard,
   FileWarning,
   Layers,
@@ -96,7 +97,7 @@ function NavItem({
 
 function UserCard() {
   const { t } = useI18n()
-  const { session, isSuperAdmin, logout } = useAuth()
+  const { session, isSuperAdmin, isReadOnly, logout } = useAuth()
   if (!session) return null
   return (
     <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-900/60">
@@ -110,7 +111,7 @@ function UserCard() {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3 w-3" />
-            {isSuperAdmin ? `${t.live.superAdmin} · ${t.live.readOnly}` : t.live.officer}
+            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : t.live.officer}
           </div>
         </div>
       </div>
@@ -141,6 +142,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           {t.nav.sectionManage}
         </div>
         <NavItem to="/grievances" icon={FileWarning} label={t.nav.grievances} onClick={onNavigate} />
+        <NavItem to="/cases" icon={Archive} label={t.nav.cases} onClick={onNavigate} />
         <NavItem to="/activity" icon={ScrollText} label={t.nav.logs} onClick={onNavigate} />
         <NavItem to="/settings" icon={Settings} label={t.nav.settings} onClick={onNavigate} />
       </nav>
@@ -223,11 +225,21 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   const { theme, toggle } = useTheme()
   const { t } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
   const [q, setQ] = useState('')
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const term = q.trim()
+    if (/^#?GRV-\d{4}-\d+$/i.test(term)) {
+      navigate(`/grievances/${encodeURIComponent(term.replace(/^#/, '').toUpperCase())}`)
+      return
+    }
+    if (/^#?INC-/i.test(term) || location.pathname.startsWith('/incidents')) {
+      const cleaned = term.replace(/^#/, '')
+      navigate(cleaned ? `/incidents?q=${encodeURIComponent(cleaned)}` : '/incidents')
+      return
+    }
     navigate(term ? `/grievances?q=${encodeURIComponent(term)}` : '/grievances')
   }
 

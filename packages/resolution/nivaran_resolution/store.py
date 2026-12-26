@@ -75,6 +75,15 @@ class ResolutionStore(ABC):
     def record_notification(self, record: Any) -> str | None:  # pragma: no cover - default no-op
         return None
 
+    # ---- autonomous agent helpers (safe defaults for minimal stores) ----------
+    def fetch_precedent_details(self, grievance_id: str) -> list[dict[str, Any]]:
+        return [{"grievance_id": pid} for pid in self.search_precedents(grievance_id)]
+
+    def dispatch_department_outbox(
+        self, grievance_id: str, department_id: str, payload: dict[str, Any]
+    ) -> str | None:
+        return None
+
 
 class InMemoryResolutionStore(ResolutionStore):
     """Offline store. Seed grievances with :meth:`seed_grievance`."""
@@ -84,6 +93,7 @@ class InMemoryResolutionStore(ResolutionStore):
         self.tasks: dict[str, DepartmentTask] = {}
         self.audit: list[dict[str, Any]] = []
         self.notifications: list[Any] = []
+        self.dispatches: list[dict[str, Any]] = []
         self._seq = 0
 
     # test / seed helper
@@ -214,6 +224,34 @@ class InMemoryResolutionStore(ResolutionStore):
     def record_notification(self, record: Any) -> str | None:
         self.notifications.append(record)
         return None
+
+    def fetch_precedent_details(self, grievance_id: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for pid in self.search_precedents(grievance_id):
+            other = self.grievances.get(pid)
+            out.append(
+                {
+                    "grievance_id": pid,
+                    "taluka_id": other.get("taluka_id") if other else None,
+                    "resolution_text": other.get("resolution_text") if other else None,
+                    "complaint_text": other.get("complaint_text") if other else None,
+                }
+            )
+        return out
+
+    def dispatch_department_outbox(
+        self, grievance_id: str, department_id: str, payload: dict[str, Any]
+    ) -> str | None:
+        key = f"dept-dispatch:{grievance_id}:{department_id}:{len(self.dispatches) + 1}"
+        self.dispatches.append(
+            {
+                "idempotency_key": key,
+                "grievance_id": grievance_id,
+                "department_id": department_id,
+                "payload": payload,
+            }
+        )
+        return key
 
     # convenience for the solver's due-date computation
     @staticmethod

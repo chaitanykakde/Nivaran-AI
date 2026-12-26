@@ -10,6 +10,8 @@
 export type GrievanceStatus =
   | 'SUBMITTED'
   | 'IN_REVIEW'
+  | 'WAITING_ON_DEPT'
+  | 'RESOLVED_PENDING_ACK'
   | 'RESOLVED'
   | 'DISPUTED'
   | 'REOPENED'
@@ -53,7 +55,7 @@ export interface DepartmentMaster {
 
 // --- Auth -------------------------------------------------------------------
 
-export type OfficerRole = 'OFFICER' | 'SUPER_ADMIN_READONLY' | string
+export type OfficerRole = 'OFFICER' | 'SUPER_ADMIN' | 'SUPER_ADMIN_READONLY' | string
 
 export interface LoginResponse {
   token: string
@@ -83,6 +85,7 @@ export interface IncidentMember {
   sla_due_at: string | null
   assigned_officer: string | null
   context_health: string | null
+  attachment_count?: number
   locked: boolean
 }
 
@@ -116,14 +119,30 @@ export interface DirectGrievance {
   sla_due_at: string | null
   assigned_officer: string | null
   context_health: string | null
+  attachment_count?: number
+  priority?: Priority | null
+  sla_breached?: boolean
   locked: boolean
 }
 
 // --- Case detail : GET /api/officer/grievances/{id} -------------------------
 
+export interface CaseAttachment {
+  id: string
+  mime_type: string
+  size_bytes: number
+  preview_url: string
+  kind?: string
+  uploaded_by?: string | null
+  caption?: string | null
+  uploaded_at: string | null
+}
+
 export interface CasePrecedent {
   grievance_id: string
   category_id: string
+  taluka_id?: string | null
+  similarity?: number | null
   resolution_text: string | null
   complaint_text: string | null
 }
@@ -139,6 +158,69 @@ export interface CaseAuditEntry {
   metadata?: Record<string, unknown> | null
 }
 
+/** One row of GET /api/officer/audit-log. */
+export interface AuditEvent {
+  created_at: string | null
+  actor: string
+  actor_type: string | null
+  action: string
+  reason_code: string | null
+}
+
+/** One grievance and the steps recorded for it, oldest first. */
+export interface AuditCase {
+  grievance_id: string
+  status: GrievanceStatus
+  category_id: string
+  department_id: string | null
+  taluka_id: string | null
+  events: Pick<AuditEvent, 'actor' | 'actor_type' | 'action' | 'reason_code' | 'created_at'>[]
+}
+
+/** One incident in the activity log (or a protected case that has none). */
+export interface AuditGroup {
+  key: string
+  incident_code: string | null
+  last_at: string | null
+  cases: AuditCase[]
+}
+
+export interface CaseRow {
+  grievance_id: string
+  incident_code: string | null
+  status: GrievanceStatus
+  category_id: string
+  responsible_department_id: string
+  taluka_id: string | null
+  sensitive: boolean
+  identity_hiding: boolean
+  is_historical: boolean
+  routing_lane: string | null
+  summary: string | null
+  resolution_text: string | null
+  submitted_at: string | null
+  resolved_at: string | null
+}
+
+/** Fields a super admin may correct. */
+export interface CaseEdit {
+  complaint_text?: string
+  category_id?: string
+  taluka_id?: string
+  locality?: string
+  address?: string
+  nearby_landmark?: string
+  reason: string
+}
+
+export interface CaseStage {
+  key: string
+  state: 'done' | 'current' | 'pending'
+  at: string | null
+  due_at: string | null
+  detail: string | null
+}
+
 export interface IncidentLink {
   link_type: string
   confidence_score: number | null
@@ -150,26 +232,51 @@ export interface IncidentLink {
 export interface CaseDetail {
   grievance_id: string
   receipt_id: string
+  incident_code?: string | null
   status: GrievanceStatus
   category_id: string
   department_id: string | null
   taluka_id: string | null
+  locality?: string | null
+  nearby_landmark?: string | null
+  address?: string | null
+  summary?: string | null
+  sentiment?: 'CALM' | 'CONCERNED' | 'FRUSTRATED' | 'DISTRESSED' | null
+  priority?: Priority | null
+  sla_breached?: boolean
+  trace_url?: string | null
+  intake_confidence?: string | null
+  location_confidence?: string | null
   complaint_text: string | null
   resolution_text: string | null
   routing_lane: string | null
   reason_code: string | null
   context_health: string | null
+  cluster_decision?: string | null
+  best_active_cosine?: number | null
+  embedding_version?: string | null
   sensitive: boolean
   identity_hiding: boolean
   anon_relay_token: string | null
   assigned_officer: string | null
   sla_due_at: string | null
   locked: boolean
+  attachments?: CaseAttachment[]
+  resolution_photos?: CaseAttachment[]
+  dispute_count?: number
+  proof_photo_required?: boolean
+  solver_path?: string | null
+  human_review?: boolean
   precedents: CasePrecedent[]
   rag_badge: string | null
   draft_note: string | null
   audit: CaseAuditEntry[]
   incident_links: IncidentLink[]
+  is_historical: boolean
+  submitted_at: string | null
+  resolved_at: string | null
+  progress: { current_stage: string; stages: CaseStage[]; expected_by: string | null }
+  explanation: { handled_by: 'AI' | 'HUMAN' | null; department_reason: string; handling_reason: string }
 }
 
 // --- Department tasks : GET /api/officer/grievances/{id}/tasks --------------

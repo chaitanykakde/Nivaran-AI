@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from nivaran_contracts import hash_token, verify_token
 
-from .records import AuditRecord, DraftRecord, GrievanceRecord, ReceiptRecord
+from .records import AttachmentRecord, AuditRecord, DraftRecord, GrievanceRecord, ReceiptRecord
 
 
 class Repository(ABC):
@@ -46,6 +46,29 @@ class Repository(ABC):
     @abstractmethod
     def add_audit(self, record: AuditRecord) -> AuditRecord: ...
 
+    def case_activity(self, grievance_id: str) -> tuple[list[dict], list[dict]]:
+        """(department tasks, audit steps) used to build the citizen's timeline."""
+        return [], []
+
+    # attachments
+    def add_attachment(self, record: AttachmentRecord) -> AttachmentRecord:
+        raise NotImplementedError
+
+    def get_attachment(self, attachment_id: str) -> AttachmentRecord | None:
+        return None
+
+    def list_attachments_for_draft(self, draft_id: str) -> list[AttachmentRecord]:
+        return []
+
+    def list_attachments_for_grievance(self, grievance_id: str) -> list[AttachmentRecord]:
+        return []
+
+    def link_attachments_to_grievance(self, draft_id: str, grievance_id: str) -> None:
+        return None
+
+    def delete_attachment(self, attachment_id: str, draft_id: str) -> AttachmentRecord | None:
+        return None
+
 
 class InMemoryRepository(Repository):
     def __init__(self) -> None:
@@ -55,6 +78,7 @@ class InMemoryRepository(Repository):
         self._receipts: list[ReceiptRecord] = []
         self._audits: list[AuditRecord] = []
         self._seq: dict[int, int] = {}  # year -> last number
+        self._attachments: dict[str, AttachmentRecord] = {}
 
     # drafts
     def create_draft(self, draft: DraftRecord) -> DraftRecord:
@@ -127,6 +151,30 @@ class InMemoryRepository(Repository):
     def add_audit(self, record: AuditRecord) -> AuditRecord:
         self._audits.append(record)
         return record
+
+    def add_attachment(self, record: AttachmentRecord) -> AttachmentRecord:
+        self._attachments[record.id] = record
+        return record
+
+    def get_attachment(self, attachment_id: str) -> AttachmentRecord | None:
+        return self._attachments.get(attachment_id)
+
+    def list_attachments_for_draft(self, draft_id: str) -> list[AttachmentRecord]:
+        return [item for item in self._attachments.values() if item.draft_id == draft_id]
+
+    def list_attachments_for_grievance(self, grievance_id: str) -> list[AttachmentRecord]:
+        return [item for item in self._attachments.values() if item.grievance_id == grievance_id]
+
+    def link_attachments_to_grievance(self, draft_id: str, grievance_id: str) -> None:
+        for item in self._attachments.values():
+            if item.draft_id == draft_id:
+                item.grievance_id = grievance_id
+
+    def delete_attachment(self, attachment_id: str, draft_id: str) -> AttachmentRecord | None:
+        item = self._attachments.get(attachment_id)
+        if item is None or item.draft_id != draft_id or item.grievance_id is not None:
+            return None
+        return self._attachments.pop(attachment_id, None)
 
     # test helpers
     @property

@@ -40,6 +40,8 @@ def evaluate(
     is_compound: bool = False,
     unmapped_location: bool = False,
     llm_unavailable: bool = False,
+    secondary_category_ids: tuple[str, ...] | list[str] = (),
+    misconduct: bool = False,
 ) -> PolicyDecision:
     policy = catalog.category(category_id)
     if policy is None:
@@ -57,11 +59,16 @@ def evaluate(
         )
     # Catalog wins over intake tags. D020 only when the category itself maps there,
     # or when the complaint is a compound multi-department hazard.
-    dept = "D020" if is_compound else catalog.resolve_department(policy.department_id)
+    # A misconduct allegation never goes to the department it accuses.
+    dept = "D020" if is_compound or misconduct else catalog.resolve_department(policy.department_id)
+    # A protected secondary issue protects the whole case.
+    secondary = [p for p in (catalog.category(cid) for cid in secondary_category_ids) if p is not None]
+    sensitive = policy.sensitive or any(p.sensitive for p in secondary)
+    identity_hiding = policy.identity_hiding or misconduct or any(p.identity_hiding for p in secondary)
     locked, reasons = is_policy_locked(
         category_id=policy.category_id,
-        sensitive=policy.sensitive,
-        identity_hiding=policy.identity_hiding,
+        sensitive=sensitive,
+        identity_hiding=identity_hiding,
         auto_resolution_allowed=policy.auto_resolution_allowed,
         department_id=dept,
         status=status,
@@ -78,7 +85,9 @@ def evaluate(
         extra.append("LLM_UNAVAILABLE")
         locked = True
     reasons = tuple(dict.fromkeys(extra))
-    if unmapped_location:
+    if misconduct:
+        reason_code = "MISCONDUCT_ALLEGATION"
+    elif unmapped_location:
         reason_code = "UNMAPPED_LOCATION_TRIAGE"
     elif llm_unavailable:
         reason_code = "LLM_UNAVAILABLE"
@@ -89,8 +98,8 @@ def evaluate(
     return PolicyDecision(
         category_id=policy.category_id,
         department_id=dept,
-        sensitive=policy.sensitive,
-        identity_hiding=policy.identity_hiding,
+        sensitive=sensitive,
+        identity_hiding=identity_hiding,
         auto_resolution_allowed=policy.auto_resolution_allowed,
         sla_days=policy.sla_days,
         locked=locked,

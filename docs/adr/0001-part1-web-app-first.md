@@ -11,8 +11,8 @@ Nivaran AI needs a first intake path that can run cheaply, keep audio off the se
 
 Part 1 ships Web and App intake only:
 
-- `apps/web` Next.js PWA
-- `apps/mobile` Flutter app
+- `apps/mobile` Flutter citizen intake (web + Android)
+- officer Flutter at `/officer-app/`
 - client-side speech-to-text
 - FastAPI + LangGraph intake on the backend
 

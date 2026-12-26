@@ -271,6 +271,14 @@ def compound_from_hits(hits: list[CategoryPolicy]) -> tuple[bool, list[str], boo
     return is_compound, secondary, is_compound
 
 
+def owning_department(category_ids: list[str], department_of) -> tuple[str, bool]:
+    """(department, needs_coordination) for one case. D020 only when departments differ."""
+    departments = list(dict.fromkeys(d for d in (department_of(c) for c in category_ids) if d))
+    if len(departments) == 1:
+        return departments[0], False
+    return "D020", len(departments) > 1
+
+
 def extract_taluka(text: str | None) -> str | None:
     """Match the first known Nanded taluka named in the text.
 

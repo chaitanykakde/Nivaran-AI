@@ -82,4 +82,4 @@ DB-gated tests run when a seeded Postgres is reachable; otherwise they skip.
 
 ## Deferred / next
 Cloud compute deploy (no target in the low-credit stack), real embedding provider for RAG, Langfuse live keys,
-client apps (`apps/web`, `apps/mobile`).
+Flutter citizen intake (`apps/mobile`) is the live CloudFront UI.

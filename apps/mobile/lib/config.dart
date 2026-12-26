@@ -7,10 +7,14 @@ import 'package:flutter/foundation.dart';
 class AppConfig {
   const AppConfig._();
 
-  static const String apiBaseUrl = String.fromEnvironment(
-    'NIVARAN_API_BASE',
-    defaultValue: 'https://dq8boqvd8dkmu.cloudfront.net',
-  );
+  static const String _nivaranApiBase = String.fromEnvironment('NIVARAN_API_BASE');
+  static const String _apiBaseUrl = String.fromEnvironment('API_BASE_URL');
+
+  static String get apiBaseUrl {
+    if (_nivaranApiBase.isNotEmpty) return _nivaranApiBase;
+    if (_apiBaseUrl.isNotEmpty) return _apiBaseUrl;
+    return 'https://dq8boqvd8dkmu.cloudfront.net';
+  }
 
   static String get channel => kIsWeb ? 'WEB' : 'APP';
 
@@ -36,26 +40,26 @@ class AppConfig {
   };
 
   static const Map<String, String> departmentNames = {
-    'D001': 'Roads & Buildings',
-    'D002': 'Water Supply',
-    'D003': 'Drainage & Sanitation',
-    'D004': 'Solid Waste',
-    'D005': 'Street Lighting & Electricity',
-    'D006': 'Public Health',
-    'D007': 'Town Planning',
-    'D008': 'Encroachment',
-    'D009': 'Parks & Gardens',
-    'D010': 'Fire & Emergency',
-    'D011': 'Traffic',
-    'D012': 'Birth & Death',
-    'D013': 'Tax & Revenue',
-    'D014': 'Education',
-    'D015': 'Women & Child',
-    'D016': 'Social Welfare',
-    'D017': 'Disaster Management',
-    'D018': 'Animal Husbandry',
-    'D019': 'General Administration',
-    'D020': 'Joint Coordination',
+    'D001': 'Public Works Department',
+    'D002': 'Water Supply Department',
+    'D003': 'Sanitation Department',
+    'D004': 'Public Health Department',
+    'D005': 'Electricity Distribution Department',
+    'D006': 'Revenue Department',
+    'D007': 'Rural Development Department',
+    'D008': 'Municipal Administration',
+    'D009': 'Women and Child Development Department',
+    'D010': 'Social Justice Department',
+    'D011': 'Education Department',
+    'D012': 'Transport Department',
+    'D013': 'Agriculture Department',
+    'D014': 'Animal Husbandry Department',
+    'D015': 'Food and Civil Supplies Department',
+    'D016': 'Police / Public Safety Liaison',
+    'D017': 'District Women Support Cell',
+    'D018': 'District Child Protection Unit',
+    'D019': 'Disaster Management Cell',
+    'D020': 'District Grievance Coordination Cell',
   };
 }
 

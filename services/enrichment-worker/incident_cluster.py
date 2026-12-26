@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from nivaran_catalog.talukas import TALUKA_DEVANAGARI_ALIASES
+
 ACTIVE_INCIDENT_STATUSES: frozenset[str] = frozenset(
     {"OPEN", "IN_REVIEW", "PARTIALLY_RESOLVED", "REOPENED"}
 )
@@ -64,14 +66,113 @@ def _within_window(a: datetime, b: datetime, window_hours: int) -> bool:
     return abs((a - b).total_seconds()) <= window_hours * 3600.0
 
 
+_PLACE_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "nanded", "ardhapur", "bhokar", "biloli", "degloor", "deglur", "dharmabad",
+        "hadgaon", "himayatnagar", "kandhar", "kinwat", "loha", "mahoor", "mahur",
+        "mudkhed", "mukhed", "naigaon", "umri",
+        "taluka", "tq", "district", "dist", "maharashtra", "india",
+        "near", "beside", "next", "opposite", "opp", "behind", "front", "side", "by",
+        "at", "in", "on", "of", "the", "to", "and", "for", "from", "a", "an",
+        "city", "town", "village", "area", "locality", "place", "main",
+        "chowk", "nagar", "road", "rd", "lane", "street", "st", "marg", "galli", "ward",
+        "no", "number", "since", "morning", "evening", "night", "yesterday", "today",
+        "water", "drinking", "pipeline", "pipe", "leak", "leaking", "leakage", "burst",
+        "flooding", "supply", "is", "are", "was", "has", "been",
+    }
+)
+
+
+# Devanagari words that do not identify a place (hi/mr).
+_PLACE_STOPWORDS_DEVANAGARI: frozenset[str] = frozenset(
+    "के का की को में मे पर से और है हैं हो पास नजदीक निकट सामने पीछे बगल मेन मुख्य रोड रस्ता रस्त्यावर रास्ता सड़क सडक "
+    "गली चौक नगर वार्ड प्रभाग क्रमांक नंबर तालुका तहसील जिला जिल्हा शहर गांव गाँव गाव परिसर भाग आणि येथे येथील जवळ "
+    "समोर मागे शेजारी वर पाणी पानी पाइप पाइपलाइन पाईपलाईन लीक गळती".split()
+) | frozenset(a for aliases in TALUKA_DEVANAGARI_ALIASES.values() for a in aliases)
+
+# Landmark nouns that are translated, not transliterated, between languages.
+_LANDMARK_WORDS: dict[str, str] = {
+    "शाळा": "school", "शाळेजवळ": "school", "शाळेसमोर": "school", "विद्यालय": "school", "स्कूल": "school",
+    "मंदिर": "temple", "मंदिराजवळ": "temple", "mandir": "temple",
+    "मस्जिद": "mosque", "मशीद": "mosque", "masjid": "mosque",
+    "अस्पताल": "hospital", "रुग्णालय": "hospital", "दवाखाना": "hospital", "हॉस्पिटल": "hospital",
+    "बाजार": "market", "bazaar": "market", "bazar": "market", "मार्केट": "market",
+    "बसस्थानक": "stand", "स्थानक": "stand", "स्टेशन": "station", "रेलवे": "railway", "रेल्वे": "railway",
+    "पुतळा": "statue", "putala": "statue", "पुतला": "statue", "टाकी": "tank", "टंकी": "tank",
+}
+
+_DEVANAGARI_CONSONANTS: dict[str, str] = {
+    "क": "k", "ख": "k", "ग": "g", "घ": "g", "ङ": "n", "च": "c", "छ": "c", "ज": "j", "झ": "j", "ञ": "n",
+    "ट": "t", "ठ": "t", "ड": "d", "ढ": "d", "ण": "n", "त": "t", "थ": "t", "द": "d", "ध": "d", "न": "n",
+    "प": "p", "फ": "f", "ब": "b", "भ": "b", "म": "m", "य": "y", "र": "r", "ल": "l", "ळ": "l", "व": "v",
+    "श": "s", "ष": "s", "स": "s", "ह": "h", "ं": "n", "ँ": "n",
+}
+
+
+def _is_devanagari(token: str) -> bool:
+    return any("\u0900" <= ch <= "\u097f" for ch in token)
+
+
+def _sound_key(token: str) -> str:
+    """Consonant skeleton shared by a word's English and Devanagari spellings."""
+    if token in _LANDMARK_WORDS:
+        token = _LANDMARK_WORDS[token]
+    if _is_devanagari(token):
+        raw = "".join(_DEVANAGARI_CONSONANTS.get(ch, "") for ch in token)
+    else:
+        raw = token
+        for src, dst in (("ph", "f"), ("sh", "s"), ("ch", "c"), ("kh", "k"), ("gh", "g"), ("th", "t"),
+                         ("dh", "d"), ("bh", "b"), ("jh", "j"), ("w", "v"), ("z", "j"), ("q", "k")):
+            raw = raw.replace(src, dst)
+        raw = re.sub(r"[aeiou]", "", raw)
+    return re.sub(r"(.)\1+", r"\1", raw)
+
+
+def _share_place(left: set[str], right: set[str]) -> bool:
+    """Shared token, or the same name written in the other script."""
+    if left & right:
+        return True
+    for a in left:
+        for b in right:
+            if not (_is_devanagari(a) or _is_devanagari(b)):
+                continue
+            key = _sound_key(a)
+            if len(key) >= 3 and key == _sound_key(b):
+                return True
+    return False
+
+
 def _normalize_place(value: str | None) -> str:
-    return re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", (value or "").lower()).strip()
+    text = (value or "").lower()
+    text = re.sub(r"\bbus\s*[-]?\s*stand\b|\bbustand\b", " bus stand ", text)
+    return re.sub(r"[^a-z0-9\u0900-\u097f]+", " ", text).strip()
+
+
+def specific_place_tokens(value: str | None) -> set[str]:
+    """Return place-identifying tokens after stripping generic/taluka stop words."""
+    tokens = _normalize_place(value).split()
+    return {
+        t for t in tokens
+        if len(t) > 1 and t not in _PLACE_STOPWORDS and t not in _PLACE_STOPWORDS_DEVANAGARI
+    }
+
+
+def places_conflict(left: str | None, right: str | None) -> bool:
+    """True when both sides name specific places with zero shared tokens."""
+    a = specific_place_tokens(left)
+    b = specific_place_tokens(right)
+    if not a or not b:
+        return False
+    return not _share_place(a, b)
 
 
 def locality_overlap(left: str | None, right: str | None) -> bool:
     a, b = _normalize_place(left), _normalize_place(right)
     if not a or not b:
         return False
+    sa, sb = specific_place_tokens(left), specific_place_tokens(right)
+    if sa and sb:
+        return _share_place(sa, sb)
     return a == b or a in b or b in a
 
 
@@ -141,13 +242,25 @@ def decide_cluster(
         if score > best_score:
             best = cand
             best_score = score
-        if score >= similarity_threshold and score > eligible_score:
+        if places_conflict(locality, cand.locality):
+            # Two complaints naming distinct landmarks/localities in the same taluka
+            # stay separate incidents (best_score is still tracked for CANDIDATE_RELATED).
+            continue
+        effective_threshold = similarity_threshold
+        incoming_place = specific_place_tokens(locality)
+        if incoming_place and not specific_place_tokens(cand.locality) and cand.complaint_text:
+            cand_text_tokens = set(_normalize_place(cand.complaint_text).split())
+            if not _share_place(incoming_place, cand_text_tokens):
+                # Candidate has no matching landmark in either locality or complaint text;
+                # require stronger semantic confidence to avoid merging unrelated spots/faults.
+                effective_threshold = max(similarity_threshold, 0.87)
+        if score >= effective_threshold and score > eligible_score:
             eligible_active = cand
             eligible_score = score
         overlap = locality_overlap(locality, cand.locality) or lexical_overlap(
             complaint_text, cand.complaint_text
         )
-        if NEAR_MISS_FLOOR <= score < similarity_threshold and overlap and score > near_score:
+        if NEAR_MISS_FLOOR <= score < effective_threshold and overlap and score > near_score:
             near = cand
             near_score = score
 

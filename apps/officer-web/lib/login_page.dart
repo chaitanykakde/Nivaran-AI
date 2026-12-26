@@ -31,7 +31,7 @@ class _LoginPageState extends State<LoginPage> {
       if (!mounted) return;
       final role = data['role'] as String? ?? 'OFFICER';
       Navigator.of(context).pushReplacement(MaterialPageRoute(
-        builder: (_) => role == 'SUPER_ADMIN_READONLY'
+        builder: (_) => role.startsWith('SUPER_ADMIN')
             ? AnalyticsPage(token: data['token'] as String, username: data['username'] as String? ?? 'superadmin')
             : OfficerHome(
                 token: data['token'] as String,

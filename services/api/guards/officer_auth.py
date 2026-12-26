@@ -27,6 +27,10 @@ class OfficerPrincipal:
 
     @property
     def is_super_admin(self) -> bool:
+        return self.role in ("SUPER_ADMIN", "SUPER_ADMIN_READONLY")
+
+    @property
+    def is_read_only(self) -> bool:
         return self.role == "SUPER_ADMIN_READONLY"
 
 
@@ -113,7 +117,7 @@ def authenticate(username: str, password: str) -> OfficerPrincipal:
     if not expected or password != expected:
         raise HTTPException(status_code=403, detail="invalid officer credentials")
     if username == "superadmin":
-        return OfficerPrincipal("offline-super", username, "SUPER_ADMIN_READONLY", None, None, False)
+        return OfficerPrincipal("offline-super", username, "SUPER_ADMIN", None, None, False)
     dept = "D001"
     if username.startswith("officer.d") and len(username) >= 11:
         dept = username.split(".", 1)[1].upper()
@@ -140,6 +144,12 @@ def require_officer(authorization: str | None = Header(default=None)) -> Officer
 
 
 def require_officer_write(principal: OfficerPrincipal) -> OfficerPrincipal:
-    if principal.is_super_admin:
+    if principal.is_read_only:
         raise HTTPException(status_code=405, detail="SUPER_ADMIN_READONLY cannot mutate")
     return principal
+
+
+def require_super_admin_write(principal: OfficerPrincipal) -> OfficerPrincipal:
+    if not principal.is_super_admin:
+        raise HTTPException(status_code=403, detail="only the super admin can edit case information")
+    return require_officer_write(principal)

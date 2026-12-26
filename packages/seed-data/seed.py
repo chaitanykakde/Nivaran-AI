@@ -350,9 +350,9 @@ def _seed_officer_accounts(cur) -> None:
         """
         INSERT INTO officer_accounts (
             username, password_hash, role, department_id, taluka_scope, can_view_sensitive
-        ) VALUES ('superadmin', %s, 'SUPER_ADMIN_READONLY', NULL, NULL, FALSE)
+        ) VALUES ('superadmin', %s, 'SUPER_ADMIN', NULL, NULL, FALSE)
         ON CONFLICT (username) DO UPDATE SET
-            role = 'SUPER_ADMIN_READONLY',
+            role = 'SUPER_ADMIN',
             department_id = NULL,
             taluka_scope = NULL,
             is_active = TRUE

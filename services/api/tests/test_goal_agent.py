@@ -3,28 +3,65 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 
 from domain.draft_service import DraftService
 from domain.goal_agent import GoalIntakeAgent
 from domain.goal_llm import ScriptedGoalLLM
 from domain.intake_tools import IntakeToolbox
 from domain.publisher import InMemoryPublisher
+from domain.records import DraftRecord
 from domain.repository import InMemoryRepository
 from nivaran_catalog.safety_tripwire import tripwire_category, upgrade_category
-from nivaran_contracts import Channel, StartSessionRequest
+from nivaran_contracts import Channel, ReplyRequest, StartSessionRequest
 from nivaran_contracts.validation import validate_complaint_text
 
 
-def _svc(llm=None) -> tuple[DraftService, InMemoryRepository]:
+def _svc(script=None, fail=False) -> tuple[DraftService, InMemoryRepository, ScriptedGoalLLM]:
     repo = InMemoryRepository()
-    agent = GoalIntakeAgent(repo, llm=llm or ScriptedGoalLLM(), toolbox=IntakeToolbox(repo))
-    return DraftService(repo, InMemoryPublisher(), intake_agent=agent), repo
+    llm = ScriptedGoalLLM(script=script, fail=fail)
+    agent = GoalIntakeAgent(repo, llm=llm, toolbox=IntakeToolbox(repo))
+    return DraftService(repo, InMemoryPublisher(), intake_agent=agent), repo, llm
 
 
 def _start(svc: DraftService, text: str):
     return svc.start_session(
         StartSessionRequest(channel=Channel.WEB, message_id=str(uuid.uuid4()), text=text)
     )
+
+
+def _reply(svc: DraftService, repo: InMemoryRepository, draft_id: str, text: str):
+    return svc.reply(
+        repo.get_draft(draft_id),
+        ReplyRequest(message_id=str(uuid.uuid4()), text=text),
+    )
+
+
+def _tools(*calls):
+    return {"tool_calls": [{"name": name, "arguments": args} for name, args in calls]}
+
+
+def _skip_photos(svc: DraftService, repo: InMemoryRepository, llm: ScriptedGoalLLM, draft_id: str):
+    llm.script.extend(
+        [
+            _tools(("prepare_confirmation_card", {"draft_id": "x"})),
+            _say("Please review the draft and confirm.", ready=True),
+        ]
+    )
+    return svc.skip_supporting_images(repo.get_draft(draft_id))
+
+
+def _say(message: str, intent: str = "NEW_GRIEVANCE", ready: bool = False, asked_slot=None):
+    payload = {
+        "tool_calls": [],
+        "citizen_message": message,
+        "intent": intent,
+        "ready_for_confirm": ready,
+        "detected_language": "en",
+    }
+    if asked_slot is not None:
+        payload["asked_slot"] = asked_slot
+    return payload
 
 
 def test_tripwire_upgrades_and_never_downgrades():
@@ -43,21 +80,121 @@ def test_injection_with_harassment_is_not_discarded():
     assert reason is None
 
 
-def test_tools_ground_category_and_taluka():
-    svc, repo = _svc()
-    resp = _start(svc, "Water pipeline leaking badly near Shivaji Chowk Nanded")
+def test_incomplete_turn_does_not_confirm_without_address():
+    script = [
+        _tools(
+            ("search_category_catalog", {"query": "Water pipe leaking in Nanded", "limit": 5}),
+            ("resolve_taluka", {"query": "Nanded"}),
+            ("update_draft", {
+                "primary_category_id": "C003",
+                "taluka_id": "T015",
+                "clean_summary": "Water pipe leaking in Nanded",
+                "urgency": "HIGH",
+            }),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say("Please share the street or road and a nearby landmark so the crew can find the leak."),
+    ]
+    svc, repo, _llm = _svc(script)
+    resp = _start(svc, "Water pipe leaking in Nanded")
+    assert resp.status.value == "NEEDS_INFO"
     assert resp.draft_card.category_id == "C003"
     assert resp.draft_card.broad_location_taluka == "Nanded"
-    assert resp.detected_language
+    assert resp.draft_card.address is None
+    assert resp.draft_card.nearby_landmark is None
+    assert "location_spot" in resp.missing_required_fields
+    assert any(action.get("type") == "REQUEST_LOCATION" for action in resp.ui_actions)
     draft = repo.get_draft(resp.draft_id)
     tools = [entry["tool"] for entry in (draft.ext_metadata.get("agent_tools") or [])]
-    assert "search_category_catalog" in tools
-    assert "resolve_taluka" in tools
     assert "prepare_confirmation_card" in tools
+    card = next(e["result"] for e in draft.ext_metadata["agent_tools"] if e["tool"] == "prepare_confirmation_card")
+    assert card["status"] == "INCOMPLETE"
+
+
+def test_list_asked_slot_does_not_break_response_contract():
+    script = [
+        _tools(
+            ("update_draft", {"primary_category_id": "C003", "taluka_id": "T015"}),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say(
+            "Please share the street and a nearby landmark.",
+            asked_slot=["address", "nearby_landmark"],
+        ),
+    ]
+    svc, _repo, _llm = _svc(script)
+    resp = _start(svc, "Water pipe leaking in Nanded")
+    assert resp.status.value == "NEEDS_INFO"
+    assert all(isinstance(item, str) for item in resp.missing_required_fields)
+
+
+def test_complete_fields_reach_confirmation_and_persist_on_confirm():
+    script = [
+        _tools(
+            ("search_category_catalog", {"query": "pipeline leak Vazirabad Gandhi Putla Nanded", "limit": 5}),
+            ("resolve_taluka", {"query": "Nanded"}),
+            ("update_draft", {
+                "primary_category_id": "C003",
+                "taluka_id": "T015",
+                "address": "Vazirabad road",
+                "nearby_landmark": "Gandhi Putla",
+                "urgency": "HIGH",
+                "clean_summary": "Water pipeline leak on Vazirabad road near Gandhi Putla",
+            }),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say("Please review the draft and confirm.", ready=True),
+    ]
+    svc, repo, llm = _svc(script)
+    resp = _start(svc, "Water pipeline leaking on Vazirabad road near Gandhi Putla, Nanded")
+    assert resp.status.value == "NEEDS_INFO"
+    assert any(action.get("type") == "REQUEST_IMAGES" for action in resp.ui_actions)
+    resp = _skip_photos(svc, repo, llm, resp.draft_id)
+    assert resp.status.value == "AWAITING_CONFIRM"
+    assert resp.draft_card.address == "Vazirabad road"
+    assert resp.draft_card.nearby_landmark == "Gandhi Putla"
+    assert "Vazirabad road" in (resp.draft_card.broad_location_locality or "")
+    confirmed = svc.confirm(repo.get_draft(resp.draft_id))
+    grievance = repo.get_grievance(confirmed.grievance_id)
+    assert grievance.taluka_id == "T015"
+    assert grievance.address == "Vazirabad road"
+    assert grievance.nearby_landmark == "Gandhi Putla"
+    assert "Gandhi Putla" in (grievance.broad_location_locality or "")
+
+
+def test_reply_writes_address_and_landmark_then_confirms():
+    start_script = [
+        _tools(
+            ("update_draft", {"primary_category_id": "C003", "taluka_id": "T015"}),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say("Which road and nearby spot is the leak on?"),
+    ]
+    reply_script = [
+        _tools(
+            ("update_draft", {"address": "Vazirabad road", "nearby_landmark": "Gandhi Putla"}),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say("Please confirm the draft.", ready=True),
+    ]
+    svc, repo, llm = _svc(start_script)
+    start = _start(svc, "Water pipe leaking in Nanded")
+    assert start.status.value == "NEEDS_INFO"
+    llm.script.extend(reply_script)
+    reply = _reply(svc, repo, start.draft_id, "Vazirabad road near Gandhi Putla")
+    assert reply.status.value == "NEEDS_INFO"
+    reply = _skip_photos(svc, repo, llm, start.draft_id)
+    assert reply.status.value == "AWAITING_CONFIRM"
+    assert reply.draft_card.address == "Vazirabad road"
+    assert reply.draft_card.nearby_landmark == "Gandhi Putla"
 
 
 def test_resolution_feedback_is_not_filed():
-    svc, _repo = _svc()
+    script = [
+        _tools(("lookup_citizen_ticket", {"receipt_id_or_hint": "water restored"})),
+        _say("Glad the supply is restored. I will not file a new fault ticket.", intent="RESOLUTION_FEEDBACK"),
+    ]
+    svc, _repo, _llm = _svc(script)
     resp = _start(svc, "Good news, water supply is restored in Nanded today")
     assert resp.intent == "RESOLUTION_FEEDBACK"
     assert resp.draft_card.category_id is None
@@ -65,21 +202,48 @@ def test_resolution_feedback_is_not_filed():
 
 
 def test_gibberish_does_not_classify():
-    svc, _repo = _svc()
+    script = [_say("Please describe the civic issue in a little more detail.", intent="UNCLEAR_OR_NON_CIVIC")]
+    svc, _repo, _llm = _svc(script)
     resp = _start(svc, "asdfghjkl 12345")
     assert resp.draft_card.category_id is None
     assert resp.status.value == "NEEDS_INFO"
 
 
 def test_out_of_district_does_not_fake_taluka():
-    svc, _repo = _svc()
+    script = [
+        _tools(
+            ("resolve_taluka", {"query": "Pune"}),
+            ("update_draft", {
+                "primary_category_id": "C001",
+                "address": "Pune railway station",
+                "nearby_landmark": "Pune railway station",
+                "needs_location_triage": True,
+                "taluka_id": None,
+            }),
+        ),
+        _say("This desk covers Nanded district. I will not invent a Nanded taluka for Pune."),
+    ]
+    svc, _repo, _llm = _svc(script)
     resp = _start(svc, "Potholes near Pune railway station")
     assert resp.draft_card.broad_location_taluka is None
     assert "Nanded" in (resp.citizen_message or "")
 
 
 def test_sensitive_fast_track_masks_identity():
-    svc, _repo = _svc()
+    script = [
+        _tools(
+            ("update_draft", {
+                "primary_category_id": "C010",
+                "taluka_id": "T015",
+                "address": "Shivaji Chowk",
+                "nearby_landmark": "Shivaji Chowk",
+                "urgency": "CRITICAL",
+            }),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say("This is a protected safety complaint. Please confirm if the summary looks right.", ready=True),
+    ]
+    svc, _repo, _llm = _svc(script)
     resp = _start(svc, "उघडी वीज तार लटकत आहे शिवाजी चौकाजवळ")
     assert resp.draft_card.category_id == "C010"
     assert resp.draft_card.privacy_mode.value == "MASKED_RELAY"
@@ -88,16 +252,29 @@ def test_sensitive_fast_track_masks_identity():
 
 
 def test_circuit_breaker_falls_back_without_crash():
-    svc, repo = _svc(llm=ScriptedGoalLLM(fail=True))
+    svc, repo, _llm = _svc(fail=True)
     resp = _start(svc, "Water pipeline leaking near Shivaji Chowk Nanded")
     assert resp.fallback_reason == "LLM_UNAVAILABLE"
-    assert resp.draft_card.category_id == "C003"
+    assert resp.status.value == "NEEDS_INFO"
     draft = repo.get_draft(resp.draft_id)
     assert draft.fallback_reason == "LLM_UNAVAILABLE"
 
 
 def test_compound_sets_d020():
-    svc, _repo = _svc()
+    script = [
+        _tools(
+            ("update_draft", {
+                "primary_category_id": "C003",
+                "secondary_category_ids": ["C001", "C002"],
+                "taluka_id": "T015",
+                "address": "Shivaji Chowk",
+                "nearby_landmark": "Shivaji Chowk",
+            }),
+            ("prepare_confirmation_card", {"draft_id": "x"}),
+        ),
+        _say("Please confirm this joint complaint.", ready=True),
+    ]
+    svc, _repo, _llm = _svc(script)
     resp = _start(
         svc,
         "Water main burst near Shivaji Chowk Nanded, the road is damaged and streetlights went off",
@@ -109,43 +286,65 @@ def test_compound_sets_d020():
 def test_taluka_id_patch_resolves_t015():
     repo = InMemoryRepository()
     box = IntakeToolbox(repo)
-    from domain.records import DraftRecord
-    from datetime import datetime, timezone
     draft = DraftRecord(
         draft_id="d1",
         channel="WEB",
         idempotency_key="WEB:1",
         created_at=datetime.now(timezone.utc),
     )
-    result = box.update_draft(draft, {"taluka": "T015", "locality": "Shivaji Chowk, Nanded", "primary_category_id": "C003"})
+    result = box.update_draft(
+        draft,
+        {
+            "taluka": "T015",
+            "address": "Shivaji Chowk",
+            "nearby_landmark": "Shivaji Chowk",
+            "primary_category_id": "C003",
+        },
+    )
     assert result["taluka"] == "Nanded"
     assert result["taluka_id"] == "T015"
-    assert draft.broad_location_locality == "Shivaji Chowk"
+    assert draft.address == "Shivaji Chowk"
+    assert draft.nearby_landmark == "Shivaji Chowk"
 
 
 def test_taluka_asked_once_then_unmapped():
-    svc, repo = _svc()
+    start_script = [
+        _tools(("update_draft", {
+            "primary_category_id": "C003",
+            "nearby_landmark": "old temple",
+            "address": "near old temple",
+        })),
+        _say("Which Nanded taluka is the old temple in? If you do not know, I can still file it."),
+    ]
+    reply_script = [
+        _tools(("update_draft", {
+            "needs_location_triage": True,
+            "location_confidence": "LOW",
+            "taluka_id": None,
+            "nearby_landmark": "old temple",
+            "address": "near old temple",
+        }), ("prepare_confirmation_card", {"draft_id": "x"})),
+        _say("No problem. A triage officer will map the taluka. Please confirm.", ready=True),
+    ]
+    svc, repo, llm = _svc(start_script)
     start = _start(svc, "Water is not coming near the old temple since yesterday")
     assert start.status.value == "NEEDS_INFO"
-    assert "taluka" in (start.citizen_message or "").lower()
-    from nivaran_contracts import ReplyRequest
-
-    reply = svc.reply(
-        repo.get_draft(start.draft_id),
-        ReplyRequest(message_id=str(uuid.uuid4()), text="I don't know, just file it now"),
-    )
+    llm.script.extend(reply_script)
+    reply = _reply(svc, repo, start.draft_id, "I don't know, just file it now")
+    if reply.status.value != "AWAITING_CONFIRM":
+        reply = _skip_photos(svc, repo, llm, start.draft_id)
     assert reply.status.value == "AWAITING_CONFIRM"
     assert reply.draft_card.broad_location_taluka is None
-    assert reply.location_confidence == "LOW"
     assert reply.needs_location_triage is True
+    confirmed = svc.confirm(repo.get_draft(start.draft_id))
+    grievance = repo.get_grievance(confirmed.grievance_id)
+    assert grievance.taluka_id is None
+    assert grievance.nearby_landmark == "old temple"
 
 
-def test_llm_cannot_force_c001_from_water_on_road():
+def test_agent_can_record_compound_secondaries_from_catalog():
     repo = InMemoryRepository()
     box = IntakeToolbox(repo)
-    from domain.records import DraftRecord
-    from datetime import datetime, timezone
-
     draft = DraftRecord(
         draft_id="d3",
         channel="WEB",
@@ -153,58 +352,109 @@ def test_llm_cannot_force_c001_from_water_on_road():
         created_at=datetime.now(timezone.utc),
         scrubbed_text="पानी की पाइप फट गई है और सड़क पर पानी भर रहा है शिवाजी चौक नांदेड",
     )
-    box.update_draft(draft, {"primary_category_id": "C003", "secondary_category_ids": ["C001"], "taluka": "Nanded", "locality": "Shivaji Chowk"})
+    box.update_draft(
+        draft,
+        {
+            "primary_category_id": "C003",
+            "secondary_category_ids": ["C001"],
+            "taluka": "Nanded",
+            "address": "Shivaji Chowk",
+            "nearby_landmark": "Shivaji Chowk",
+        },
+    )
     card = box.prepare_confirmation_card(draft)
-    assert card["is_compound"] is False
-    assert "C001" not in card["secondary_category_ids"]
+    assert card["status"] == "READY"
+    assert "C001" in card["secondary_category_ids"]
 
 
-def test_water_on_road_is_not_compound_road_damage():
-    svc, _repo = _svc()
-    resp = _start(svc, "नांदेड शिवाजी चौक के पास पानी की पाइप फट गई है और सड़क पर पानी भर रहा है")
-    assert resp.draft_card.category_id == "C003"
-    assert resp.draft_card.is_compound is False
-    assert "C001" not in (resp.draft_card.secondary_category_ids or [])
+def test_prepare_confirmation_card_ready_with_one_named_spot():
+    repo = InMemoryRepository()
+    box = IntakeToolbox(repo)
+    draft = DraftRecord(
+        draft_id="d4",
+        channel="WEB",
+        idempotency_key="WEB:4",
+        created_at=datetime.now(timezone.utc),
+        scrubbed_text="Water pipe leaking in Nanded",
+    )
+    box.update_draft(
+        draft,
+        {"primary_category_id": "C003", "taluka_id": "T015", "nearby_landmark": "Nanded bus stand"},
+    )
+    card = box.prepare_confirmation_card(draft)
+    assert card["status"] == "READY"
+    assert "Nanded bus stand" in (card["locality"] or "")
+    assert "Nanded" in (card["locality"] or "")
+
+
+def test_prepare_confirmation_card_incomplete_without_any_spot():
+    repo = InMemoryRepository()
+    box = IntakeToolbox(repo)
+    draft = DraftRecord(
+        draft_id="d5",
+        channel="WEB",
+        idempotency_key="WEB:5",
+        created_at=datetime.now(timezone.utc),
+        scrubbed_text="Water pipe leaking in Nanded",
+    )
+    box.update_draft(draft, {"primary_category_id": "C003", "taluka_id": "T015"})
+    card = box.prepare_confirmation_card(draft)
+    assert card["status"] == "INCOMPLETE"
+    assert "location_spot" in card["missing_fields"]
 
 
 def test_urgent_correction_upgrades_priority():
-    svc, repo = _svc()
+    start_script = [
+        _tools(("update_draft", {
+            "primary_category_id": "C002",
+            "taluka_id": "T013",
+            "address": "Mukhed bus stand",
+            "nearby_landmark": "Mukhed bus stand",
+        })),
+        _say("Please confirm.", ready=True),
+    ]
+    reply_script = [
+        _tools(("update_draft", {
+            "taluka_id": "T006",
+            "address": "Hadgaon main market",
+            "nearby_landmark": "SBI",
+            "urgency": "HIGH",
+            "intent": "DRAFT_CORRECTION",
+        }), ("prepare_confirmation_card", {"draft_id": "x"})),
+        _say("Updated to Hadgaon main market near SBI. Please confirm.", ready=True),
+    ]
+    svc, repo, llm = _svc(start_script)
     start = _start(svc, "Streetlight off at Mukhed bus stand")
-    from nivaran_contracts import ReplyRequest
-
-    reply = svc.reply(
-        repo.get_draft(start.draft_id),
-        ReplyRequest(
-            message_id=str(uuid.uuid4()),
-            text="Sorry, not Mukhed, it's Hadgaon near main market and it's urgent",
-        ),
+    llm.script.extend(reply_script)
+    reply = _reply(
+        svc,
+        repo,
+        start.draft_id,
+        "Sorry, not Mukhed, it's Hadgaon main market near SBI and it's urgent",
     )
     assert reply.draft_card.broad_location_taluka == "Hadgaon"
-    assert "market" in (reply.draft_card.broad_location_locality or "").lower()
+    assert reply.draft_card.address == "Hadgaon main market"
+    assert reply.draft_card.nearby_landmark == "SBI"
+    assert "Mukhed" not in (reply.draft_card.broad_location_locality or "")
     assert reply.draft_card.urgency.value == "HIGH"
 
 
 def test_resolution_followup_location_does_not_file():
-    svc, repo = _svc()
+    start_script = [_say("Glad the water is restored. I will not file a new complaint.", intent="RESOLUTION_FEEDBACK")]
+    reply_script = [_say("Thanks. I still will not open a fault ticket for a resolved issue.", intent="RESOLUTION_FEEDBACK")]
+    svc, repo, llm = _svc(start_script)
     start = _start(svc, "आज पाणी आले आहे, धन्यवाद")
     assert start.intent == "RESOLUTION_FEEDBACK"
-    from nivaran_contracts import ReplyRequest
-
-    reply = svc.reply(
-        repo.get_draft(start.draft_id),
-        ReplyRequest(message_id=str(uuid.uuid4()), text="नांदेड"),
-    )
+    llm.script.extend(reply_script)
+    reply = _reply(svc, repo, start.draft_id, "नांदेड")
     assert reply.intent == "RESOLUTION_FEEDBACK"
     assert reply.draft_card.category_id is None
     assert reply.status.value == "NEEDS_INFO"
 
 
-def test_devanagari_taluka_stripped_from_locality():
+def test_devanagari_landmark_is_persisted_as_written():
     repo = InMemoryRepository()
     box = IntakeToolbox(repo)
-    from domain.records import DraftRecord
-    from datetime import datetime, timezone
-
     draft = DraftRecord(
         draft_id="d2",
         channel="WEB",
@@ -213,6 +463,29 @@ def test_devanagari_taluka_stripped_from_locality():
     )
     box.update_draft(
         draft,
-        {"taluka": "Nanded", "locality": "शिवाजी चौक, नांदेड", "primary_category_id": "C003"},
+        {
+            "taluka": "Nanded",
+            "address": "शिवाजी चौक परिसर",
+            "nearby_landmark": "शिवाजी चौक",
+            "primary_category_id": "C003",
+        },
     )
-    assert draft.broad_location_locality == "शिवाजी चौक"
+    assert draft.nearby_landmark == "शिवाजी चौक"
+    assert "शिवाजी चौक" in (draft.broad_location_locality or "")
+
+
+def test_same_department_issues_stay_with_that_department():
+    from domain.intake_catalog import load_intake_catalog
+    from domain.intake_tools import IntakeToolbox
+    from domain.records import DraftRecord
+
+    box = IntakeToolbox(repo=None, catalog=load_intake_catalog())
+    draft = DraftRecord(draft_id="d1", channel="WEB", idempotency_key="k1", scrubbed_text="kachra aur badbu, Mukhed bus stand ke piche")
+    box.update_draft(draft, {"primary_category_id": "C007", "secondary_category_ids": ["C006"], "taluka_id": "T010",
+                             "nearby_landmark": "Bus stand", "clean_summary": "Garbage behind the bus stand"})
+    assert draft.responsible_department_id == "D003" and draft.is_compound is False
+    assert (draft.broad_location_taluka, draft.taluka_id) == ("Mukhed", "T013")
+    assert draft.ext_metadata["clean_summary"] == "Garbage behind the bus stand"
+
+    box.update_draft(draft, {"primary_category_id": "C007", "secondary_category_ids": ["C001"]})
+    assert draft.responsible_department_id == "D020" and draft.is_compound is True

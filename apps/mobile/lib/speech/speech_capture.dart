@@ -3,12 +3,13 @@ import 'dart:typed_data';
 class SpeechCaptureResult {
   const SpeechCaptureResult({
     required this.transcript,
-    this.language = 'en',
+    this.language,
     this.audioWav,
   });
 
   final String transcript;
-  final String language;
+  /// Language actually heard, or null when it could not be told.
+  final String? language;
   final Uint8List? audioWav;
 }
 
@@ -20,14 +21,14 @@ class SpeechCaptureException implements Exception {
   final String? message;
 }
 
-/// Mode 1 dictation and Mode 2 turn capture. Stopping never submits intake.
+/// Dictation capture for the intake composer. It listens until [stop] is called,
+/// pauses included. Stopping never submits intake.
 abstract class SpeechCapture {
   bool get isListening;
   Future<bool> ensureReady();
   Future<void> start({
-    required void Function(String partial, String language) onPartial,
+    required void Function(String partial, String? language) onPartial,
     required void Function(double level) onLevel,
-    void Function()? onUtteranceEnd,
   });
   Future<SpeechCaptureResult> stop();
   Future<void> cancel();

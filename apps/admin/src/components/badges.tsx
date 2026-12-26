@@ -1,9 +1,9 @@
 import clsx from 'clsx'
 import { Lock, ShieldAlert, EyeOff, AlertTriangle, Clock, Activity, Check } from 'lucide-react'
-import type { GrievanceStatus, Priority } from '../lib/types'
-import type { HumanStatus, Stage } from '../lib/caseStatus'
+import type { CaseStage, GrievanceStatus, Priority } from '../lib/types'
+import { stageLabel, type HumanStatus } from '../lib/caseStatus'
 import { useI18n } from '../i18n'
-import { isSlaBreached, timeAgo } from '../lib/format'
+import { formatDateTime, isSlaBreached, timeAgo } from '../lib/format'
 
 // ===========================================================================
 // ONE semantic tone system — traffic-light, used for every status / priority /
@@ -149,22 +149,24 @@ export function IdentityHiddenBadge() {
 }
 
 /** SLA chip — breach shows red; time remaining is neutral. */
+const DEMO_SLA_NOTE = 'Demo SLA from the hackathon dataset, not an official government service deadline.'
+
 export function SlaBadge({ slaDueAt, status }: { slaDueAt: string | null; status: string }) {
   const { t } = useI18n()
   if (!slaDueAt) return <span className="text-zinc-300 dark:text-zinc-600">—</span>
   const breached = isSlaBreached(slaDueAt, status)
   if (breached) {
     return (
-      <span className={clsx('chip', TONE_CHIP.red)}>
+      <span className={clsx('chip', TONE_CHIP.red)} title={DEMO_SLA_NOTE}>
         <AlertTriangle className="h-3 w-3" />
-        {t.badges.slaBreached}
+        {t.badges.slaBreached} · Demo
       </span>
     )
   }
   return (
-    <span className={clsx('chip', TONE_CHIP.slate)}>
+    <span className={clsx('chip', TONE_CHIP.slate)} title={DEMO_SLA_NOTE}>
       <Clock className="h-3 w-3" />
-      {timeAgo(slaDueAt)}
+      {timeAgo(slaDueAt)} · Demo SLA
     </span>
   )
 }
@@ -206,56 +208,62 @@ export function HumanStatusBadge({ s, big = false }: { s: HumanStatus; big?: boo
   )
 }
 
-const STAGE_STATE_DOT: Record<Stage['state'], string> = {
+const STAGE_STATE_DOT: Record<CaseStage['state'], string> = {
   done: 'bg-emerald-500 text-white',
   current: 'bg-brand-600 text-white ring-4 ring-brand-500/20',
   pending: 'bg-zinc-200 text-zinc-400 dark:bg-zinc-700 dark:text-zinc-500',
-  skipped: 'bg-zinc-100 text-zinc-300 dark:bg-zinc-800 dark:text-zinc-600',
 }
 
 /**
  * Horizontal processing-stage indicator. Reads the stages built by
  * buildStages() and shows, at a glance, how far a case has travelled.
  */
-export function StageTimeline({ stages }: { stages: Stage[] }) {
+export function StageTimeline({ stages }: { stages: CaseStage[] }) {
   return (
-    <ol className="flex items-start">
+    <ol className="flex flex-col gap-4 sm:flex-row sm:gap-0">
       {stages.map((st, i) => {
         const last = i === stages.length - 1
-        const connectorDone = st.state === 'done'
         return (
-          <li key={st.key} className={clsx('flex items-start', !last && 'flex-1')}>
-            <div className="flex flex-col items-center">
+          <li key={st.key} className={clsx('flex gap-3 sm:block', !last && 'sm:flex-1')}>
+            <div className="flex items-center">
               <span
                 className={clsx(
-                  'flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums transition',
+                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums',
                   STAGE_STATE_DOT[st.state],
                 )}
               >
                 {st.state === 'done' ? <Check className="h-3.5 w-3.5" /> : i + 1}
               </span>
-              <span
+              {!last && (
+                <span
+                  className={clsx(
+                    'mx-1 hidden h-0.5 flex-1 rounded-full sm:block',
+                    st.state === 'done' ? 'bg-emerald-400' : 'bg-zinc-200 dark:bg-zinc-700',
+                  )}
+                />
+              )}
+            </div>
+            <div className="pr-2 sm:mt-2">
+              <div
                 className={clsx(
-                  'mt-1.5 max-w-[72px] text-center text-[10px] font-medium leading-tight',
+                  'text-xs font-medium leading-tight',
                   st.state === 'current'
                     ? 'text-brand-700 dark:text-brand-300'
                     : st.state === 'done'
-                      ? 'text-zinc-600 dark:text-zinc-300'
+                      ? 'text-zinc-700 dark:text-zinc-300'
                       : 'text-zinc-400 dark:text-zinc-500',
-                  st.state === 'skipped' && 'line-through',
                 )}
               >
-                {st.label}
-              </span>
+                {stageLabel(st.key)}
+              </div>
+              {st.at && <div className="mt-0.5 text-[11px] text-zinc-500">{formatDateTime(st.at)}</div>}
+              {st.state === 'current' && st.detail && (
+                <div className="text-[11px] font-medium text-brand-600 dark:text-brand-400">{prettify(st.detail)}</div>
+              )}
+              {st.state === 'current' && st.due_at && (
+                <div className="text-[11px] text-zinc-500">Due {formatDateTime(st.due_at)}</div>
+              )}
             </div>
-            {!last && (
-              <span
-                className={clsx(
-                  'mx-1 mt-3 h-0.5 flex-1 rounded-full',
-                  connectorDone ? 'bg-emerald-400' : 'bg-zinc-200 dark:bg-zinc-700',
-                )}
-              />
-            )}
           </li>
         )
       })}

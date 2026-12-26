@@ -157,6 +157,13 @@ class ResolutionSolver:
             if not auto_ok:
                 reasons.append("AUTO_RESOLUTION_DISALLOWED")
 
+        if grievance.get("routing_lane") == LANE_HUMAN:
+            locked = True
+            reasons.append(grievance.get("routing_reason_code") or "HUMAN_QUEUE_ROUTED")
+        if int(grievance.get("dispute_count") or 0) > 0:
+            locked = True
+            reasons.append("DISPUTE_REOPEN")
+
         uniq = tuple(dict.fromkeys(reasons))
         reason_code = uniq[0] if uniq else "ELIGIBLE_AUTO"
         return PolicyOutcome(
@@ -288,6 +295,7 @@ class ResolutionSolver:
             locked = (
                 grievance.get("sensitive")
                 or grievance.get("identity_hiding")
+                or grievance.get("routing_lane") == LANE_HUMAN
                 or (grievance.get("category_id") in LOCKED_CATEGORY_IDS)
                 or (entry is not None and not entry.ai_closeable)
             )
@@ -406,7 +414,9 @@ class ResolutionSolver:
                 due = _due_from(entry.default_sla_days)
                 task = self.create_department_task(
                     grievance_id,
-                    department_id=entry.department_id,
+                    # The routed owner, not the playbook default: compound and
+                    # misconduct cases belong to district coordination.
+                    department_id=grievance.get("responsible_department_id") or entry.department_id,
                     action_type=entry.action_type,
                     due_at=due,
                     notes="Filed by AI; closure requires human review.",
@@ -420,41 +430,12 @@ class ResolutionSolver:
             outcome.steps.append("notify:ticket_created")
             return outcome
 
-        # AI path.
+        # AI path — delegate to AutonomousResolutionAgent (multi-tool RAG + cluster + department dispatch).
         outcome.steps.append("check_policy:ai")
-        outcome.duplicates = self.search_open_duplicates(grievance_id)
-        if outcome.duplicates:
-            outcome.steps.append("found_duplicates")
-        incident_id = grievance.get("incident_id")
-        if incident_id:
-            self.link_to_incident(grievance_id, incident_id)
-            outcome.steps.append("link_incident")
-        outcome.precedents = self.search_precedents(grievance_id)
-        due = _due_from(entry.default_sla_days)
-        task = self.create_department_task(
-            grievance_id,
-            department_id=entry.department_id,
-            action_type=entry.action_type,
-            due_at=due,
-        )
-        outcome.task_id = task.task_id
-        outcome.steps.append("create_task")
-        self._store.update_grievance(
-            grievance_id,
-            solver_path=SOLVER_PATH_AI,
-            routing_lane=LANE_AI,
-            status="WAITING_ON_DEPT",
-            sla_due_at=due,
-        )
-        outcome.notified = self.notify_citizen(grievance_id, notify.TICKET_CREATED)
-        outcome.steps.append("notify:ticket_created")
-        self.write_audit_log(
-            "resolution.ai_filed",
-            grievance_id=grievance_id,
-            reason_code="ELIGIBLE_AUTO",
-            metadata={"task_id": task.task_id},
-        )
-        return outcome
+        from .agent import AutonomousResolutionAgent
+
+        agent = AutonomousResolutionAgent(self)
+        return agent.execute_ai_lane(grievance, entry, outcome, due_fn=_due_from)
 
     def on_task_done(self, grievance_id: str, task_id: str) -> str | None:
         """Officer marked the department task DONE -> ask the citizen to confirm."""

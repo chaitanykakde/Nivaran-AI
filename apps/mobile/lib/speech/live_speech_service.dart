@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:record/record.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../api/api_client.dart';
@@ -11,26 +10,37 @@ import 'speech_capture.dart';
 import 'wav.dart';
 
 /// Records microphone PCM, streams it to live Deepgram when available, and
-/// otherwise posts a WAV clip to `/api/speech/stt`. Stopping never files intake.
+/// otherwise posts a WAV clip to `/api/speech/stt`.
+///
+/// Recording continues through pauses until [stop] is called, and stopping never
+/// files intake. Audio is held in memory only.
 class LiveSpeechService implements SpeechCapture {
   LiveSpeechService(this._api);
 
   final NivaranApi _api;
   final AudioRecorder _recorder = AudioRecorder();
-  final stt.SpeechToText _fallback = stt.SpeechToText();
 
   WebSocketChannel? _socket;
   StreamSubscription<Uint8List>? _pcmSub;
   StreamSubscription<dynamic>? _wsSub;
-  final BytesBuilder _pcm = BytesBuilder(copy: false);
-  Completer<SpeechCaptureResult>? _liveDone;
+  final List<Uint8List> _chunks = [];
+  Completer<void>? _liveDone;
+  Future<void>? _connecting;
   String _finals = '';
-  String _language = 'en';
+  String _interim = '';
+  /// Characters heard per language; the most spoken one wins.
+  final Map<String, int> _heard = {};
+  int _sent = 0;
+  bool _liveLost = false;
   bool _listening = false;
+  int _attempt = 0;
   bool _live = false;
-  void Function(String partial, String language)? _onPartial;
+  void Function(String partial, String? language)? _onPartial;
   void Function(double level)? _onLevel;
-  void Function()? _onUtteranceEnd;
+
+  String? get _language => _heard.isEmpty
+      ? null
+      : _heard.entries.reduce((a, b) => b.value > a.value ? b : a).key;
 
   @override
   bool get isListening => _listening;
@@ -46,25 +56,28 @@ class LiveSpeechService implements SpeechCapture {
 
   @override
   Future<void> start({
-    required void Function(String partial, String language) onPartial,
+    required void Function(String partial, String? language) onPartial,
     required void Function(double level) onLevel,
-    void Function()? onUtteranceEnd,
   }) async {
     if (_listening) return;
+    final attempt = ++_attempt;
     final allowed = await ensureReady();
     if (!allowed) {
       throw SpeechCaptureException(SpeechCaptureError.denied);
     }
     _onPartial = onPartial;
     _onLevel = onLevel;
-    _onUtteranceEnd = onUtteranceEnd;
-    _pcm.clear();
+    _chunks.clear();
     _finals = '';
-    _language = 'en';
-    _liveDone = Completer<SpeechCaptureResult>();
+    _interim = '';
+    _heard.clear();
+    _sent = 0;
+    _live = false;
+    _liveLost = false;
+    _liveDone = Completer<void>();
 
-    final liveOk = await _tryStartLive();
-    _live = liveOk;
+    // Record first and connect alongside: words spoken while the live link is
+    // still opening are kept and sent as soon as it is ready.
     try {
       final stream = await _recorder.startStream(
         const RecordConfig(
@@ -73,16 +86,32 @@ class LiveSpeechService implements SpeechCapture {
           numChannels: 1,
         ),
       );
+      if (attempt != _attempt) {
+        // Cancelled while the microphone was opening: release it.
+        await _recorder.stop();
+        return;
+      }
       _pcmSub = stream.listen((chunk) {
-        _pcm.add(chunk);
+        _chunks.add(chunk);
         _onLevel?.call(pcm16Rms(chunk) * 4);
-        if (_live && _socket != null) {
-          _socket!.sink.add(chunk);
-        }
+        _flush();
       });
       _listening = true;
-    } catch (_) {
-      await _startFallbackListen();
+    } catch (e) {
+      // Say so rather than show "Listening" while nothing is being recorded.
+      throw SpeechCaptureException(SpeechCaptureError.failed, e.toString());
+    }
+    _connecting = _tryStartLive().then((ok) {
+      _live = ok;
+      _liveLost = !ok;
+      _flush();
+    });
+  }
+
+  void _flush() {
+    if (!_live || _liveLost || _socket == null) return;
+    while (_sent < _chunks.length) {
+      _socket!.sink.add(_chunks[_sent++]);
     }
   }
 
@@ -106,38 +135,39 @@ class LiveSpeechService implements SpeechCapture {
             return;
           }
           if (type == 'error') {
+            _liveLost = true;
             if (!ready.isCompleted) ready.complete(false);
-            return;
-          }
-          if (type == 'utterance_end') {
-            _onUtteranceEnd?.call();
             return;
           }
           if (type != 'transcript') return;
           final piece = (msg['transcript'] as String? ?? '').trim();
-          _language = (msg['language'] as String? ?? _language);
           if (msg['is_final'] == true) {
+            _interim = '';
             if (piece.isNotEmpty) {
               _finals = '$_finals $piece'.trim();
-            }
-            _onPartial?.call(_finals, _language);
-            if (msg['speech_final'] == true) {
-              _onUtteranceEnd?.call();
+              final lang = msg['language'] as String?;
+              if (lang != null) {
+                _heard[lang] = (_heard[lang] ?? 0) + piece.length;
+              }
             }
           } else {
-            _onPartial?.call('$_finals $piece'.trim(), _language);
+            _interim = piece;
           }
+          _onPartial?.call('$_finals $_interim'.trim(), _language);
         },
         onError: (_) {
+          _liveLost = true;
           if (!ready.isCompleted) ready.complete(false);
         },
         onDone: () {
+          // Closed while still recording: the full clip is transcribed on stop.
+          if (_listening) _liveLost = true;
           if (!ready.isCompleted) ready.complete(false);
           _finishLiveIfNeeded();
         },
       );
       return await ready.future.timeout(
-        const Duration(milliseconds: 2500),
+        const Duration(seconds: 6),
         onTimeout: () => false,
       );
     } catch (_) {
@@ -146,33 +176,9 @@ class LiveSpeechService implements SpeechCapture {
     }
   }
 
-  Future<void> _startFallbackListen() async {
-    try {
-      final ok = await _fallback.initialize();
-      if (!ok) {
-        throw SpeechCaptureException(SpeechCaptureError.unavailable);
-      }
-      _listening = true;
-      await _fallback.listen(
-        onResult: (result) {
-          _finals = result.recognizedWords;
-          _onPartial?.call(_finals, _language);
-          if (result.finalResult) _onUtteranceEnd?.call();
-        },
-        listenOptions: stt.SpeechListenOptions(
-          partialResults: true,
-          listenMode: stt.ListenMode.dictation,
-        ),
-      );
-    } catch (e) {
-      if (e is SpeechCaptureException) rethrow;
-      throw SpeechCaptureException(SpeechCaptureError.failed, e.toString());
-    }
-  }
-
   @override
   Future<SpeechCaptureResult> stop() async {
-    if (!_listening && _pcm.isEmpty && _finals.isEmpty) {
+    if (!_listening && _chunks.isEmpty && _finals.isEmpty) {
       return const SpeechCaptureResult(transcript: '');
     }
     _listening = false;
@@ -181,26 +187,29 @@ class LiveSpeechService implements SpeechCapture {
     } catch (_) {}
     await _pcmSub?.cancel();
     _pcmSub = null;
-    try {
-      await _fallback.stop();
-    } catch (_) {}
 
-    if (_live && _socket != null) {
+    await _connecting;
+    _connecting = null;
+    if (_live && !_liveLost && _socket != null) {
+      _flush();
       try {
         _socket!.sink.add(jsonEncode({'type': 'CloseStream'}));
-      } catch (_) {}
-      try {
-        final live = await _liveDone!.future.timeout(const Duration(milliseconds: 900));
-        await _closeSocket();
-        if (live.transcript.trim().isNotEmpty) return live;
+        // The server returns the last words and then closes the link.
+        await _liveDone!.future.timeout(const Duration(seconds: 6));
       } catch (_) {
-        await _closeSocket();
+        _liveLost = true;
       }
-    } else {
-      await _closeSocket();
+    }
+    final complete = _live && !_liveLost;
+    await _closeSocket();
+    if (complete && _finals.trim().isNotEmpty) {
+      return SpeechCaptureResult(transcript: _finals.trim(), language: _language);
     }
 
-    final pcm = _pcm.takeBytes();
+    final builder = BytesBuilder(copy: false);
+    _chunks.forEach(builder.add);
+    _chunks.clear();
+    final pcm = builder.takeBytes();
     if (pcm.isNotEmpty) {
       try {
         final wav = wrapPcm16Wav(Uint8List.fromList(pcm));
@@ -213,10 +222,10 @@ class LiveSpeechService implements SpeechCapture {
           );
         }
       } catch (_) {
-        // Fall through to on-device / live partials.
+        // Fall through to whatever the live link already heard.
       }
     }
-    final text = _finals.trim();
+    final text = '$_finals $_interim'.trim();
     if (text.isEmpty) {
       throw SpeechCaptureException(SpeechCaptureError.empty);
     }
@@ -225,9 +234,7 @@ class LiveSpeechService implements SpeechCapture {
 
   void _finishLiveIfNeeded() {
     if (_liveDone == null || _liveDone!.isCompleted) return;
-    _liveDone!.complete(
-      SpeechCaptureResult(transcript: _finals.trim(), language: _language),
-    );
+    _liveDone!.complete();
   }
 
   Future<void> _closeSocket() async {
@@ -242,17 +249,18 @@ class LiveSpeechService implements SpeechCapture {
 
   @override
   Future<void> cancel() async {
+    _attempt++;
     _listening = false;
+    _onPartial = null;
+    _onLevel = null;
     _finals = '';
-    _pcm.clear();
+    _interim = '';
+    _chunks.clear();
     try {
       await _recorder.stop();
     } catch (_) {}
     await _pcmSub?.cancel();
     _pcmSub = null;
-    try {
-      await _fallback.cancel();
-    } catch (_) {}
     await _closeSocket();
     _finishLiveIfNeeded();
   }

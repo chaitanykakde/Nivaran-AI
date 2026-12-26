@@ -68,5 +68,10 @@ String pretty(dynamic value) {
 String shortTime(dynamic value) {
   final raw = pretty(value);
   if (raw == '—') return raw;
-  return raw.replaceFirst('T', ' ').split('.').first.replaceFirst('+00:00', ' UTC');
+  final parsed = DateTime.tryParse(raw);
+  if (parsed == null) return raw;
+  // The API sends UTC; officers read deadlines in their own time.
+  final t = parsed.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
 }

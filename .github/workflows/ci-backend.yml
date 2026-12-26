@@ -20,13 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Placeholder
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install (same set as the Dockerfile, plus pytest)
         run: |
-          echo "Backend CI stub for services/api, intake-agent, workers, and packages."
-          echo "WhatsApp adapter is parked and must not block Part 1 builds."
-          test -d services/api
-          test -d services/intake-agent
-          test -d services/workers
-          test -d packages/contracts
-          test -d packages/seed-data
-          python3 -m py_compile services/api/main.py services/workers/worker.py
+          pip install ./packages/contracts ./packages/catalog ./packages/db \
+            fastapi uvicorn websockets "psycopg[binary]" boto3 httpx httpx2 \
+            langgraph redis python-multipart pyyaml pytest
+      # Offline and deterministic: conftest.py forces mock LLM/embeddings and no AWS.
+      - name: Tests
+        run: python -m pytest

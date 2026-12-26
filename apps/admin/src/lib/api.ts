@@ -9,6 +9,9 @@
 import { API_BASE } from './config'
 import type {
   Analytics,
+  AuditGroup,
+  CaseEdit,
+  CaseRow,
   CaseDetail,
   DirectGrievance,
   IncidentRow,
@@ -28,9 +31,12 @@ export class ApiError extends Error {
   }
 }
 
-/** True for auth failures that should bounce the user back to login. */
+/**
+ * True only when the session itself is no longer valid. A plain 403 means "not
+ * your case" (e.g. right after forwarding it) and must not sign the officer out.
+ */
 export function isAuthError(e: unknown): boolean {
-  return e instanceof ApiError && (e.status === 401 || e.status === 403)
+  return e instanceof ApiError && (e.status === 401 || (e.status === 403 && /officer token/i.test(e.message)))
 }
 
 async function parseError(res: Response): Promise<never> {
@@ -87,7 +93,7 @@ export function getIncidents(token: string): Promise<{ incidents: IncidentRow[] 
 }
 
 export function getDirectGrievances(token: string): Promise<{ grievances: DirectGrievance[] }> {
-  return getJson('/api/officer/direct-grievances', token)
+  return getJson('/api/officer/direct-grievances?include_ai=true', token)
 }
 
 export function getCaseDetail(id: string, token: string): Promise<CaseDetail> {
@@ -96,6 +102,40 @@ export function getCaseDetail(id: string, token: string): Promise<CaseDetail> {
 
 export function getAnalytics(token: string): Promise<Analytics> {
   return getJson('/api/officer/analytics', token)
+}
+
+/** Activity of the last 30 days, one group per incident. */
+export function getAuditGroups(token: string): Promise<{ groups: AuditGroup[]; truncated: boolean }> {
+  return getJson('/api/officer/audit-groups?days=30&limit=100', token)
+}
+
+/** Open, closed and historical cases; ``query`` is a URL query string. */
+export function getCases(query: string, token: string): Promise<{ cases: CaseRow[]; total: number }> {
+  return getJson(`/api/officer/cases?${query}`, token)
+}
+
+/** Super admin correction of the reported details. */
+export async function editCase(id: string, edit: CaseEdit, token: string): Promise<{ updated: string[] }> {
+  const res = await fetch(`${API_BASE}/api/officer/grievances/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify(edit),
+  })
+  if (!res.ok) await parseError(res)
+  return (await res.json()) as { updated: string[] }
+}
+
+/** Download the scoped audit trail as CSV. Returns true if the row limit cut it short. */
+export async function downloadAuditCsv(days: number, token: string): Promise<boolean> {
+  const res = await fetch(`${API_BASE}/api/officer/audit-export.csv?days=${days}`, { headers: authHeaders(token) })
+  if (!res.ok) await parseError(res)
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `nivaran-audit-${days}d.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return res.headers.get('X-Export-Truncated') === 'true'
 }
 
 // ---- Officer mutations -----------------------------------------------------
@@ -270,4 +310,29 @@ export function humanClose(
   return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/close`, token, {
     resolution_text,
   })
+}
+
+/** Upload department completion proof photo to S3 (unlocked only when dispute_count >= 2). */
+export async function uploadResolutionProof(
+  id: string,
+  file: File,
+  caption: string | null,
+  token: string,
+): Promise<{ grievance_id: string; dispute_count: number; attachment: import('./types').CaseAttachment }> {
+  const form = new FormData()
+  form.append('file', file)
+  if (caption && caption.trim()) {
+    form.append('caption', caption.trim())
+  }
+  const res = await fetch(`${API_BASE}/api/officer/grievances/${encodeURIComponent(id)}/resolution-proof`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+    body: form,
+  })
+  if (!res.ok) await parseError(res)
+  return (await res.json()) as {
+    grievance_id: string
+    dispute_count: number
+    attachment: import('./types').CaseAttachment
+  }
 }

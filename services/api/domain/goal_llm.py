@@ -36,7 +36,7 @@ class GoalLLM:
 
 
 class LiveGoalLLM(GoalLLM):
-    def __init__(self, timeout: float = 20.0) -> None:
+    def __init__(self, timeout: float = 30.0) -> None:
         self.timeout = timeout
         self.model = os.environ.get("DEEPSEEK_MODEL") or "deepseek"
 
@@ -44,7 +44,7 @@ class LiveGoalLLM(GoalLLM):
         last: Exception | None = None
         if deepseek_api_keys():
             try:
-                resp = post_deepseek_chat(prompt, timeout=self.timeout, json_mode=True, max_tokens=1200)
+                resp = post_deepseek_chat(prompt, timeout=self.timeout, json_mode=True, max_tokens=1800)
                 return _loads(deepseek_message_text(resp.json()))
             except Exception as exc:  # noqa: BLE001
                 last = exc

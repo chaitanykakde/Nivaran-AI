@@ -13,6 +13,7 @@ class Precedent:
     grievance_id: str
     similarity: float
     tier: str
+    dedupe_key: str | None = None
 
 
 @dataclass
@@ -39,6 +40,25 @@ def _cell(row, key, index):
     return row[index]
 
 
+def _dedupe_precedents(items: list[Precedent], k: int) -> list[Precedent]:
+    """Prefer distinct historical complaint/resolution texts before falling back to duplicates."""
+    seen_ids: set[str] = set()
+    seen_keys: set[str] = set()
+    unique: list[Precedent] = []
+    dupes: list[Precedent] = []
+    for p in items:
+        if p.grievance_id in seen_ids:
+            continue
+        seen_ids.add(p.grievance_id)
+        if p.dedupe_key and p.dedupe_key in seen_keys:
+            dupes.append(p)
+        else:
+            if p.dedupe_key:
+                seen_keys.add(p.dedupe_key)
+            unique.append(p)
+    return (unique + dupes)[:k]
+
+
 def retrieve_tiered(
     conn,
     vector: list[float],
@@ -50,16 +70,20 @@ def retrieve_tiered(
     k: int = 5,
     similarity_floor: float | None = None,
     degraded: bool = False,
+    exclude_grievance_id: str | None = None,
 ) -> RagSnapshot:
     """Tier 1 category+taluka, tier 2 category+dept, tier 3 pg_trgm."""
     if similarity_floor is None:
         import os
         default_floor = "0.72" if os.environ.get("EMBEDDING_PROVIDER", "mock") == "gemini" else "0.35"
         similarity_floor = float(os.environ.get("RAG_SIMILARITY_FLOOR", default_floor))
+    base_exclude = [exclude_grievance_id] if exclude_grievance_id else [""]
+    fetch_k = max(k * 3, k)
     if degraded or conn is None:
-        lexical = _lexical(conn, complaint_text, category_id, k) if conn is not None else []
-        health = "DEGRADED_VECTOR" if degraded else _health_for(lexical, vector_used=False)
-        return RagSnapshot(precedents=lexical, context_health=health)
+        lexical = _lexical(conn, complaint_text, category_id, fetch_k, exclude=base_exclude) if conn is not None else []
+        picked = _dedupe_precedents(lexical, k)
+        health = "DEGRADED_VECTOR" if degraded else _health_for(picked, vector_used=False)
+        return RagSnapshot(precedents=picked, context_health=health)
 
     literal = to_pgvector_literal(vector)
     found: list[Precedent] = []
@@ -69,34 +93,43 @@ def retrieve_tiered(
                 conn,
                 literal,
                 """
-                SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity
+                SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity,
+                       COALESCE(complaint_text, '') AS complaint_text,
+                       COALESCE(resolution_text, '') AS resolution_text
                 FROM grievances
                 WHERE status IN ('RESOLVED', 'CLOSED')
                   AND embedding IS NOT NULL
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
+                  AND precedent_excluded = FALSE
                   AND category_id = %s
                   AND taluka_id = %s
+                  AND grievance_id <> ALL(%s)
                 ORDER BY embedding <=> %s::vector
                 LIMIT %s
                 """,
-                (literal, category_id, taluka_id, literal, k),
+                (literal, category_id, taluka_id, base_exclude, literal, fetch_k),
                 "tier1",
                 similarity_floor,
             )
         )
-    if len(found) < k:
+    distinct_so_far = _dedupe_precedents([p for p in found if _passes_floor(p)], k)
+    if len(distinct_so_far) < k:
+        exclude_ids = list(dict.fromkeys([*base_exclude, *(p.grievance_id for p in found)]))
         found.extend(
             _vector_query(
                 conn,
                 literal,
                 """
-                SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity
+                SELECT grievance_id, 1 - (embedding <=> %s::vector) AS similarity,
+                       COALESCE(complaint_text, '') AS complaint_text,
+                       COALESCE(resolution_text, '') AS resolution_text
                 FROM grievances
                 WHERE status IN ('RESOLVED', 'CLOSED')
                   AND embedding IS NOT NULL
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
+                  AND precedent_excluded = FALSE
                   AND category_id = %s
                   AND responsible_department_id = %s
                   AND grievance_id <> ALL(%s)
@@ -107,21 +140,23 @@ def retrieve_tiered(
                     literal,
                     category_id,
                     department_id,
-                    [p.grievance_id for p in found] or [""],
+                    exclude_ids,
                     literal,
-                    k - len(found),
+                    fetch_k,
                 ),
                 "tier2",
                 similarity_floor,
             )
         )
-    if len(found) < k:
-        found.extend(_lexical(conn, complaint_text, category_id, k - len(found), exclude=[p.grievance_id for p in found]))
+    distinct_so_far = _dedupe_precedents([p for p in found if _passes_floor(p)], k)
+    if len(distinct_so_far) < k:
+        exclude_ids = list(dict.fromkeys([*base_exclude, *(p.grievance_id for p in found)]))
+        found.extend(_lexical(conn, complaint_text, category_id, fetch_k, exclude=exclude_ids))
 
-    kept = [p for p in found if _passes_floor(p)]
+    kept = _dedupe_precedents([p for p in found if _passes_floor(p)], k)
     if not kept:
         return RagSnapshot(precedents=[], context_health="NOVEL_CASE")
-    return RagSnapshot(precedents=kept[:k], context_health=_health_for(kept, vector_used=True))
+    return RagSnapshot(precedents=kept, context_health=_health_for(kept, vector_used=True))
 
 
 def _passes_floor(precedent: Precedent) -> bool:
@@ -138,13 +173,31 @@ def _health_for(precedents: list[Precedent], *, vector_used: bool) -> str:
     return "NOVEL_CASE"
 
 
+def _row_dedupe_key(row) -> str | None:
+    try:
+        ct = str(_cell(row, "complaint_text", 2) or "").strip().lower()
+        rt = str(_cell(row, "resolution_text", 3) or "").strip().lower()
+    except (KeyError, IndexError):
+        return None
+    if not ct and not rt:
+        return None
+    return f"{' '.join(ct.split())}|{' '.join(rt.split())}"
+
+
 def _vector_query(conn, literal, sql, params, tier, floor) -> list[Precedent]:
     rows = conn.execute(sql, params).fetchall()
     out: list[Precedent] = []
     for row in rows:
         sim = float(_cell(row, "similarity", 1))
         if sim >= floor:
-            out.append(Precedent(grievance_id=_cell(row, "grievance_id", 0), similarity=sim, tier=tier))
+            out.append(
+                Precedent(
+                    grievance_id=_cell(row, "grievance_id", 0),
+                    similarity=sim,
+                    tier=tier,
+                    dedupe_key=_row_dedupe_key(row),
+                )
+            )
     return out
 
 
@@ -154,11 +207,14 @@ def _lexical(conn, text: str, category_id: str, k: int, exclude: list[str] | Non
     exclude = exclude or [""]
     rows = conn.execute(
         """
-        SELECT grievance_id, similarity(complaint_text, %s) AS sim
+        SELECT grievance_id, similarity(complaint_text, %s) AS sim,
+               COALESCE(complaint_text, '') AS complaint_text,
+               COALESCE(resolution_text, '') AS resolution_text
         FROM grievances
         WHERE status IN ('RESOLVED', 'CLOSED')
           AND sensitive = FALSE
           AND identity_hiding = FALSE
+          AND precedent_excluded = FALSE
           AND category_id = %s
           AND complaint_text IS NOT NULL
           AND grievance_id <> ALL(%s)
@@ -172,6 +228,7 @@ def _lexical(conn, text: str, category_id: str, k: int, exclude: list[str] | Non
             grievance_id=_cell(row, "grievance_id", 0),
             similarity=float(_cell(row, "sim", 1) or 0.0),
             tier="tier3",
+            dedupe_key=_row_dedupe_key(row),
         )
         for row in rows
         if float(_cell(row, "sim", 1) or 0.0) >= LEXICAL_OK_FLOOR

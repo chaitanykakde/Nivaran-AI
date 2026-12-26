@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,8 +8,7 @@ import '../theme.dart';
 import '../widgets/brand.dart';
 import '../widgets/confirm_card.dart';
 import '../widgets/receipt_card.dart';
-import 'live_voice_view.dart';
-import 'track_sheet.dart';
+import 'track_page.dart';
 
 class IntakeShell extends StatefulWidget {
   const IntakeShell({super.key});
@@ -56,59 +56,70 @@ class _IntakeShellState extends State<IntakeShell> {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<IntakeController>();
-    if (c.liveMode) {
-      return Scaffold(
-        body: LiveVoiceView(
-          controller: c,
-          onReviewCard: () async {
-            await c.switchToChat();
-          },
-        ),
-      );
-    }
-
     final wide = MediaQuery.sizeOf(context).width >= AppTheme.desktopBreakpoint;
     return Scaffold(
       backgroundColor: AppColors.canvas,
+      bottomNavigationBar: NavigationBar(
+        height: 64,
+        backgroundColor: AppColors.surface,
+        selectedIndex: c.tab,
+        onDestinationSelected: c.selectTab,
+        destinations: [
+          NavigationDestination(
+            key: const Key('tab-complaint'),
+            icon: const Icon(Icons.chat_bubble_outline),
+            selectedIcon: const Icon(Icons.chat_bubble),
+            label: c.t('tabComplaint'),
+          ),
+          NavigationDestination(
+            key: const Key('tab-track'),
+            icon: const Icon(Icons.timeline),
+            label: c.t('tabTrack'),
+          ),
+        ],
+      ),
       body: Row(
         children: [
           if (wide && !c.sidebarCollapsed) _Sidebar(controller: c),
           Expanded(
-            child: Column(
-              children: [
-                _TopBar(
-                  controller: c,
-                  showMenu: wide,
-                  onTrack: () => showTrackSheet(context, c),
-                ),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: AppTheme.chatMaxWidth),
-                      child: c.showWelcome
-                          ? _Welcome(controller: c)
-                          : _Conversation(
-                              controller: c,
-                              scroll: _scroll,
-                              onTrack: (id) => showTrackSheet(context, c, prefill: id),
-                            ),
-                    ),
+            child: c.tab == 1
+                ? TrackPage(controller: c, query: c.trackQuery)
+                : Column(
+                    children: [
+                      _TopBar(
+                        controller: c,
+                        showMenu: wide,
+                        onTrack: c.openTracking,
+                      ),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: AppTheme.chatMaxWidth),
+                            child: c.showWelcome
+                                ? _Welcome(controller: c)
+                                : _Conversation(
+                                    controller: c,
+                                    scroll: _scroll,
+                                    onTrack: c.openTracking,
+                                    onManualLocation: () => _composerFocus.requestFocus(),
+                                  ),
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: AppTheme.chatMaxWidth),
+                          child: _ComposerBar(
+                            controller: c,
+                            textController: _composer,
+                            focusNode: _composerFocus,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: AppTheme.chatMaxWidth),
-                    child: _ComposerBar(
-                      controller: c,
-                      textController: _composer,
-                      focusNode: _composerFocus,
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -228,7 +239,7 @@ class _Sidebar extends StatelessWidget {
               prefixIcon: const Icon(Icons.search),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            onSubmitted: (v) => showTrackSheet(context, controller, prefill: v),
+            onSubmitted: controller.openTracking,
           ),
           const SizedBox(height: 18),
           Text(controller.t('recent'), style: const TextStyle(color: AppColors.muted, fontSize: 12)),
@@ -246,11 +257,9 @@ class _Sidebar extends StatelessWidget {
                           trailing: Icon(
                             r.privacyMode == 'MASKED_RELAY' ? Icons.shield : Icons.circle,
                             size: 12,
-                            color: r.privacyMode == 'MASKED_RELAY'
-                                ? AppColors.shield
-                                : AppColors.emerald,
+                            color: r.privacyMode == 'MASKED_RELAY' ? AppColors.shield : AppColors.emerald,
                           ),
-                          onTap: () => showTrackSheet(context, controller, prefill: r.grievanceId),
+                          onTap: () => controller.openTracking(r.grievanceId),
                         ),
                     ],
                   ),
@@ -268,14 +277,42 @@ class _Welcome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cards = [
-      (Icons.water_drop, controller.t('waterTitle'), controller.t('waterBody'),
-          'There is a water pipeline leak in my area. ', false, AppColors.indigoSoft, AppColors.indigo),
-      (Icons.lightbulb_outline, controller.t('roadTitle'), controller.t('roadBody'),
-          'The streetlight is not working and the road is damaged near ', false, AppColors.indigoSoft, AppColors.indigo),
-      (Icons.cleaning_services_outlined, controller.t('drainTitle'), controller.t('drainBody'),
-          'The drain is blocked and garbage is not being picked up near ', false, AppColors.indigoSoft, AppColors.indigo),
-      (Icons.shield_outlined, controller.t('safetyTitle'), controller.t('safetyBody'),
-          'I need to file a confidential safety report. ', true, AppColors.shield, Colors.white),
+      (
+        Icons.water_drop,
+        controller.t('waterTitle'),
+        controller.t('waterBody'),
+        'There is a water pipeline leak in my area. ',
+        false,
+        AppColors.indigoSoft,
+        AppColors.indigo
+      ),
+      (
+        Icons.lightbulb_outline,
+        controller.t('roadTitle'),
+        controller.t('roadBody'),
+        'The streetlight is not working and the road is damaged near ',
+        false,
+        AppColors.indigoSoft,
+        AppColors.indigo
+      ),
+      (
+        Icons.cleaning_services_outlined,
+        controller.t('drainTitle'),
+        controller.t('drainBody'),
+        'The drain is blocked and garbage is not being picked up near ',
+        false,
+        AppColors.indigoSoft,
+        AppColors.indigo
+      ),
+      (
+        Icons.shield_outlined,
+        controller.t('safetyTitle'),
+        controller.t('safetyBody'),
+        'I need to file a confidential safety report. ',
+        true,
+        AppColors.shield,
+        Colors.white
+      ),
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
@@ -357,11 +394,13 @@ class _Conversation extends StatelessWidget {
     required this.controller,
     required this.scroll,
     required this.onTrack,
+    required this.onManualLocation,
   });
 
   final IntakeController controller;
   final ScrollController scroll;
   final ValueChanged<String> onTrack;
+  final VoidCallback onManualLocation;
 
   @override
   Widget build(BuildContext context) {
@@ -389,7 +428,27 @@ class _Conversation extends StatelessWidget {
           ),
           const SizedBox(height: 16),
         ],
-        for (final turn in controller.turns) _Bubble(turn: turn, officer: controller.t('officer')),
+        for (final turn in controller.turns) ...[
+          _Bubble(turn: turn, officer: controller.t('officer')),
+          if (turn.fromUser)
+            for (final id in _mentionedCases(turn.text))
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: FilledButton.icon(
+                    key: Key('open-$id'),
+                    onPressed: () => onTrack(id),
+                    icon: const Icon(Icons.timeline, size: 18),
+                    label: Text('${controller.t('viewStatus')} #$id'),
+                  ),
+                ),
+              ),
+        ],
+        if (controller.session?.wantsLocation == true && controller.submitted == null)
+          _LocationActionCard(controller: controller, onManual: onManualLocation),
+        if (controller.session?.wantsImages == true && controller.submitted == null)
+          _ImageActionCard(controller: controller),
         if (controller.showConfirmCard)
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 8),
@@ -432,6 +491,11 @@ class _Conversation extends StatelessWidget {
     );
   }
 }
+
+Set<String> _mentionedCases(String text) => RegExp(r'GRV[-\s]?(\d{4})[-\s]?(\d{6})', caseSensitive: false)
+    .allMatches(text)
+    .map((m) => 'GRV-${m[1]}-${m[2]}')
+    .toSet();
 
 class _Bubble extends StatelessWidget {
   const _Bubble({required this.turn, required this.officer});
@@ -507,6 +571,196 @@ class _Bubble extends StatelessWidget {
   }
 }
 
+class _LocationActionCard extends StatelessWidget {
+  const _LocationActionCard({required this.controller, required this.onManual});
+  final IntakeController controller;
+  final VoidCallback onManual;
+
+  @override
+  Widget build(BuildContext context) {
+    final locating = controller.locating;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            key: const Key('share-location'),
+            onPressed: controller.busy ? null : controller.shareCurrentLocation,
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.indigo,
+              foregroundColor: Colors.white,
+            ),
+            icon: locating
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.my_location, size: 18),
+            label: Text(
+              locating ? controller.t('locating') : controller.t('shareLocation'),
+            ),
+          ),
+          OutlinedButton(
+            key: const Key('enter-manually'),
+            onPressed: locating ? null : onManual,
+            child: Text(controller.t('enterManually')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ImageActionCard extends StatelessWidget {
+  const _ImageActionCard({required this.controller});
+  final IntakeController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final attachments = controller.session?.attachments ?? const [];
+    final count = attachments.length;
+    final canAddMore = count < 3;
+    return Container(
+      key: const Key('image-action-card'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.photo_library_outlined, size: 18, color: AppColors.indigo),
+              const SizedBox(width: 6),
+              Text(
+                '${controller.t('photosCount')} ($count/3)',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              if (controller.uploadingPhotos && controller.uploadProgressText != null) ...[
+                const SizedBox(width: 10),
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    controller.uploadProgressText!,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (attachments.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final item in attachments)
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.network(
+                          controller.previewUrl(item),
+                          width: 72,
+                          height: 72,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            width: 72,
+                            height: 72,
+                            color: const Color(0xFFF1F5F9),
+                            child: const Icon(Icons.image_outlined),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: -6,
+                        right: -6,
+                        child: InkWell(
+                          key: Key('remove-photo-${item.id}'),
+                          onTap: controller.busy ? null : () => controller.removeAttachment(item.id),
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                              color: AppColors.rose,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close, size: 14, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (canAddMore)
+                FilledButton.icon(
+                  key: const Key('attach-photo'),
+                  onPressed: controller.busy ? null : () => controller.attachPhotos(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: count == 0 ? AppColors.indigo : AppColors.indigoSoft,
+                    foregroundColor: count == 0 ? Colors.white : AppColors.indigoDeep,
+                  ),
+                  icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                  label: Text(
+                    count == 0 ? controller.t('attachPhoto') : controller.t('addMorePhotos'),
+                  ),
+                ),
+              if (canAddMore && !kIsWeb)
+                OutlinedButton.icon(
+                  key: const Key('take-photo'),
+                  onPressed: controller.busy ? null : () => controller.attachPhotos(camera: true),
+                  icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                  label: Text(controller.t('takePhoto')),
+                ),
+              if (count > 0)
+                FilledButton.icon(
+                  key: const Key('continue-review'),
+                  onPressed: controller.busy ? null : controller.finishPhotos,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.emerald,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                  label: Text(controller.t('continueReview')),
+                )
+              else
+                OutlinedButton(
+                  key: const Key('skip-photo'),
+                  onPressed: controller.busy ? null : controller.skipPhotos,
+                  child: Text(controller.t('skipPhoto')),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ComposerBar extends StatelessWidget {
   const _ComposerBar({
     required this.controller,
@@ -521,6 +775,9 @@ class _ComposerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dictating = controller.dictating;
+    final opening = controller.openingMic;
+    final finishing = controller.finishingDictation;
+    final canSend = !opening && !dictating && !finishing && !controller.busy && textController.text.trim().isNotEmpty;
     return SafeArea(
       top: false,
       child: Padding(
@@ -539,133 +796,153 @@ class _ComposerBar extends StatelessWidget {
                 ),
                 child: Text(controller.micBanner!, style: const TextStyle(color: AppColors.amber)),
               ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: dictating ? AppColors.indigo : AppColors.border,
-                        width: dictating ? 2 : 1,
+            if (controller.statusBanner != null)
+              Container(
+                key: const Key('status-banner'),
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.amberSoft,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  controller.statusBanner!,
+                  style: const TextStyle(color: AppColors.amber, fontSize: 13),
+                ),
+              ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: dictating ? AppColors.indigo : AppColors.border,
+                  width: dictating ? 2 : 1,
+                ),
+              ),
+              child: Column(
+                children: [
+                  TextField(
+                    key: const Key('composer-field'),
+                    controller: textController,
+                    focusNode: focusNode,
+                    minLines: 1,
+                    maxLines: 5,
+                    // Live words are being written here until Stop is pressed.
+                    readOnly: opening || dictating || finishing,
+                    onChanged: controller.setComposer,
+                    decoration: InputDecoration(
+                      hintText:
+                          controller.turns.isEmpty ? controller.t('composerHint') : controller.t('replyHint'),
+                      border: InputBorder.none,
+                    ),
+                  ),
+                  if (opening || dictating || finishing)
+                    Container(
+                      key: const Key('dictation-strip'),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.indigoSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          if (dictating) ...[
+                            const Icon(Icons.circle, color: AppColors.rose, size: 10),
+                            const SizedBox(width: 8),
+                            _MiniWave(level: controller.audioLevel),
+                          ] else
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              dictating
+                                  ? '${controller.t('listeningDictation')} · ${_fmt(controller.dictationElapsed)}'
+                                  : controller.t(opening ? 'openingMic' : 'finishingDictation'),
+                              style: const TextStyle(fontSize: 12, color: AppColors.indigoDeep),
+                            ),
+                          ),
+                          if (dictating)
+                            FilledButton.icon(
+                              key: const Key('stop-dictating'),
+                              onPressed: controller.stopDictation,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.rose,
+                                minimumSize: const Size(88, 44),
+                              ),
+                              icon: const Icon(Icons.stop),
+                              label: Text(controller.t('stopDictating')),
+                            ),
+                          IconButton(
+                            key: const Key('cancel-dictation'),
+                            tooltip: controller.t('cancelDictation'),
+                            onPressed: controller.cancelDictation,
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Column(
-                      children: [
-                        TextField(
-                          key: const Key('composer-field'),
-                          controller: textController,
-                          focusNode: focusNode,
-                          minLines: 1,
-                          maxLines: 5,
-                          onChanged: controller.setComposer,
-                          decoration: InputDecoration(
-                            hintText: controller.turns.isEmpty
-                                ? controller.t('composerHint')
-                                : controller.t('replyHint'),
-                            border: InputBorder.none,
-                          ),
+                  if (controller.dictationReview && controller.detectedSpeechLang != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${controller.detectedSpeechLang!.toUpperCase()} ${controller.t('detected')} • ${controller.t('editable')}',
+                        style: const TextStyle(color: AppColors.indigoDeep, fontSize: 12),
+                      ),
+                    ),
+                  Row(
+                    children: [
+                      IconButton(
+                        key: const Key('mic-button'),
+                        tooltip: controller.t('dictate'),
+                        onPressed:
+                            opening || dictating || finishing || controller.busy ? null : controller.startDictation,
+                        icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: AppColors.indigo),
+                      ),
+                      IconButton(
+                        key: const Key('composer-attach'),
+                        tooltip: controller.t('attachPhoto'),
+                        onPressed: controller.busy ||
+                                controller.draftId == null ||
+                                controller.submitted != null ||
+                                controller.session?.isConversationalOnly == true ||
+                                (controller.session?.attachments.length ?? 0) >= 3
+                            ? null
+                            : () => controller.attachPhotos(),
+                        icon: const Icon(Icons.add_a_photo_outlined, color: AppColors.indigo),
+                      ),
+                      const Spacer(),
+                      IconButton.filled(
+                        key: const Key('send-button'),
+                        tooltip: controller.t('send'),
+                        onPressed: canSend
+                            ? () {
+                                controller.setComposer(textController.text);
+                                controller.sendComposer();
+                              }
+                            : null,
+                        style: IconButton.styleFrom(
+                          backgroundColor: canSend ? AppColors.indigo : const Color(0xFFE2E8F0),
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(48, 48),
                         ),
-                        if (dictating)
-                          Container(
-                            key: const Key('dictation-strip'),
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.indigoSoft,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Wrap(
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 6,
-                              children: [
-                                const Icon(Icons.circle, color: AppColors.rose, size: 10),
-                                _MiniWave(level: controller.audioLevel),
-                                Text(_fmt(controller.dictationElapsed)),
-                                TextButton(
-                                  key: const Key('stop-dictating'),
-                                  onPressed: controller.stopDictation,
-                                  child: Text(controller.t('stopDictating')),
-                                ),
-                                IconButton(
-                                  key: const Key('cancel-dictation'),
-                                  onPressed: controller.cancelDictation,
-                                  icon: const Icon(Icons.close),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (controller.dictationReview)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              '${controller.detectedSpeechLang.toUpperCase()} ${controller.t('detected')} • ${controller.t('editable')}',
-                              style: const TextStyle(color: AppColors.indigoDeep, fontSize: 12),
-                            ),
-                          ),
-                        Row(
-                          children: [
-                            IconButton(
-                              key: const Key('mic-button'),
-                              tooltip: dictating ? controller.t('stopDictating') : controller.t('dictate'),
-                              onPressed: dictating ? controller.stopDictation : controller.startDictation,
-                              icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: AppColors.indigo),
-                            ),
-                            const Spacer(),
-                            IconButton.filled(
-                              key: const Key('send-button'),
-                              tooltip: controller.t('send'),
-                              onPressed: (controller.canSend || textController.text.trim().isNotEmpty) &&
-                                      !controller.busy
-                                  ? () {
-                                      controller.setComposer(textController.text);
-                                      controller.sendComposer();
-                                    }
-                                  : null,
-                              style: IconButton.styleFrom(
-                                backgroundColor: (controller.canSend ||
-                                        textController.text.trim().isNotEmpty)
-                                    ? AppColors.indigo
-                                    : const Color(0xFFE2E8F0),
-                                foregroundColor: Colors.white,
-                                minimumSize: const Size(48, 48),
-                              ),
-                              icon: const Icon(Icons.arrow_upward),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                        icon: const Icon(Icons.arrow_upward),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  height: 72,
-                  child: FilledButton(
-                    key: const Key('live-button'),
-                    onPressed: controller.startLive,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.indigoDeep,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.graphic_eq),
-                        Text(controller.t('live')),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-            if (dictating || controller.dictationReview)
+            if (dictating || finishing || controller.dictationReview)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  controller.t('reviewThenSend'),
+                  controller.t(dictating ? 'dictationHelp' : 'reviewThenSend'),
                   style: const TextStyle(color: AppColors.muted, fontSize: 12),
                 ),
               ),

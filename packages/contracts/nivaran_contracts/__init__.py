@@ -39,6 +39,7 @@ from .schemas import (
     FeedbackResponse,
     GrievanceStatusResponse,
     ReplyRequest,
+    ResolutionPhotoSummary,
     StartSessionRequest,
 )
 from .tokens import (
@@ -80,6 +81,7 @@ __all__ = [
     "EditRequest",
     "DraftSessionResponse",
     "ConfirmCommitResponse",
+    "ResolutionPhotoSummary",
     "GrievanceStatusResponse",
     "FeedbackRequest",
     "FeedbackResponse",

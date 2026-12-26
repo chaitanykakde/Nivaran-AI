@@ -6,8 +6,9 @@ Paths follow the blueprint's /api/intake/session/* ingress group.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from nivaran_contracts import (
     ConfirmCommitResponse,
@@ -23,6 +24,15 @@ from domain.citizen_auth import optional_citizen
 from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
 
 router = APIRouter(prefix="/api/intake/session", tags=["intake"])
+alias_router = APIRouter(tags=["intake"])
+
+
+class LocationShareRequest(BaseModel):
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
+    accuracy_meters: float | None = None
+    reverse_geocoded_address: str | None = None
+    draft_id: str | None = None
 
 
 def _junk_block_response() -> JSONResponse:
@@ -99,4 +109,103 @@ def confirm(
     return get_service().confirm(draft)
 
 
-__all__ = ["router"]
+@router.post("/{draft_id}/location", response_model=DraftSessionResponse)
+def share_location(
+    draft_id: str,
+    req: LocationShareRequest,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    draft = _authorized_draft(request, draft_id, stream_token)
+    return get_service().apply_location(
+        draft,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        accuracy_meters=req.accuracy_meters,
+        reverse_geocoded_address=req.reverse_geocoded_address,
+    )
+
+
+@router.post("/{draft_id}/attachments", response_model=DraftSessionResponse)
+async def upload_attachment(
+    draft_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    draft = _authorized_draft(request, draft_id, stream_token)
+    data = await file.read()
+    return get_service().add_attachment(draft, data=data, declared_mime=file.content_type)
+
+
+@router.post("/{draft_id}/attachments/skip", response_model=DraftSessionResponse)
+def skip_attachments(
+    draft_id: str,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    draft = _authorized_draft(request, draft_id, stream_token)
+    return get_service().skip_supporting_images(draft)
+
+
+@router.post("/{draft_id}/attachments/done", response_model=DraftSessionResponse)
+def finish_attachments(
+    draft_id: str,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    draft = _authorized_draft(request, draft_id, stream_token)
+    return get_service().finish_attachments(draft)
+
+
+@router.delete("/{draft_id}/attachments/{attachment_id}", response_model=DraftSessionResponse)
+def delete_attachment(
+    draft_id: str,
+    attachment_id: str,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    draft = _authorized_draft(request, draft_id, stream_token)
+    return get_service().remove_attachment(draft, attachment_id)
+
+
+@alias_router.post("/intake/{draft_id}/location", response_model=DraftSessionResponse)
+def share_location_alias(
+    draft_id: str,
+    req: LocationShareRequest,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    return share_location(draft_id, req, request, stream_token)
+
+
+@alias_router.post("/intake/{draft_id}/attachments", response_model=DraftSessionResponse)
+async def upload_attachment_alias(
+    draft_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    return await upload_attachment(draft_id, request, file, stream_token)
+
+
+@alias_router.post("/intake/{draft_id}/attachments/done", response_model=DraftSessionResponse)
+def finish_attachments_alias(
+    draft_id: str,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    return finish_attachments(draft_id, request, stream_token)
+
+
+@alias_router.delete("/intake/{draft_id}/attachments/{attachment_id}", response_model=DraftSessionResponse)
+def delete_attachment_alias(
+    draft_id: str,
+    attachment_id: str,
+    request: Request,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    return delete_attachment(draft_id, attachment_id, request, stream_token)
+
+
+__all__ = ["router", "alias_router"]

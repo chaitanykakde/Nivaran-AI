@@ -52,6 +52,21 @@ _TRIPWIRES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# The official 30 categories have none for bribery. Such a complaint accuses the
+# very office its category would route to, so it goes to district coordination
+# (D020) with the citizen's identity hidden, and only a human may handle it.
+_MISCONDUCT = re.compile(
+    r"(\bbrib(?:e|es|ed|ery|ing)\b|\bcorrupt(?:ion|ed)?\b|\bextort\w*|\brishwat\b|\bghoos\b|\blaach\b|"
+    r"रिश्वत|घूस|भ्रष्टाचार|लाच(?=\s|$|[,.।]|ेची|ेसाठी|खोर))",
+    re.IGNORECASE,
+)
+
+
+def alleges_misconduct(text: str | None) -> bool:
+    """True when the citizen reports bribery, corruption or extortion by an official."""
+    return bool(_MISCONDUCT.search(text or ""))
+
+
 def tripwire_category(text: str | None) -> str | None:
     """Return the first sensitive category explicitly present in scrubbed text."""
     raw = text or ""
@@ -71,4 +86,4 @@ def upgrade_category(proposed: str | None, text: str | None) -> tuple[str | None
     return proposed, False
 
 
-__all__ = ["SENSITIVE_IDS", "tripwire_category", "upgrade_category"]
+__all__ = ["SENSITIVE_IDS", "alleges_misconduct", "tripwire_category", "upgrade_category"]

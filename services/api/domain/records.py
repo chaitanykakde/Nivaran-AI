@@ -31,6 +31,11 @@ class DraftRecord:
     responsible_department_id: str | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
+    address: str | None = None
+    nearby_landmark: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    location_source: str | None = None
     urgency: Urgency = Urgency.MEDIUM
     privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
     anon_relay_token: str | None = None
@@ -43,6 +48,9 @@ class DraftRecord:
     #: True once the taluka clarification has been asked — it is asked AT MOST ONCE
     #: per session (after that the draft advances with whatever location it has).
     taluka_prompted: bool = False
+    location_prompted: bool = False
+    images_prompted: bool = False
+    images_skipped: bool = False
     clarification_attempts: dict = field(default_factory=dict)
     detected_language: str = "en"
     intake_confidence: str = "MEDIUM"
@@ -72,6 +80,11 @@ class GrievanceRecord:
     category_label: str | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
+    address: str | None = None
+    nearby_landmark: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    location_source: str | None = None
     priority: Urgency = Urgency.MEDIUM
     privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
     anon_relay_token: str | None = None
@@ -93,7 +106,29 @@ class GrievanceRecord:
     #: Nullable owner link (registered citizen). None for anonymous submissions,
     #: which stay reachable by the tracking number (grievance_id + receipt_token).
     citizen_id: str | None = None
+    dispute_count: int = 0
+    resolution_text: str | None = None
+    routing_lane: str | None = None
+    solver_path: str | None = None
+    incident_code: str | None = None
+    routing_reason_code: str | None = None
+    sla_due_at: datetime | None = None
+    resolved_at: datetime | None = None
     ext_metadata: dict = field(default_factory=dict)
+
+
+@dataclass
+class AttachmentRecord:
+    id: str
+    draft_id: str | None
+    grievance_id: str | None
+    storage_key: str
+    mime_type: str
+    size_bytes: int
+    uploaded_at: datetime | None = None
+    kind: str = "citizen"
+    uploaded_by: str | None = None
+    caption: str | None = None
 
 
 @dataclass
@@ -116,4 +151,4 @@ class AuditRecord:
     created_at: datetime
 
 
-__all__ = ["DraftRecord", "GrievanceRecord", "ReceiptRecord", "AuditRecord"]
+__all__ = ["DraftRecord", "GrievanceRecord", "AttachmentRecord", "ReceiptRecord", "AuditRecord"]

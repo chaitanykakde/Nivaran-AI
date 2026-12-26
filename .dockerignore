@@ -12,6 +12,5 @@ vishal-docs/
 infra/terraform/**/.terraform/
 infra/terraform/**/*.tfstate
 infra/terraform/**/*.tfstate.*
-apps/web/node_modules/
 apps/mobile/build/
 *.log

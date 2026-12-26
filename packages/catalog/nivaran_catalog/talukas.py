@@ -93,6 +93,32 @@ def _canonical_taluka_in(text: str | None) -> str | None:
     return None
 
 
+def talukas_named(text: str | None) -> list[str]:
+    """Every canonical taluka the citizen named, in order of last mention."""
+    if not text:
+        return []
+    last: dict[str, int] = {}
+    for name in TALUKA_NAMES:
+        spots = [m.start() for m in _LATIN_PATTERNS[name].finditer(text)]
+        spots += [text.rfind(a) for a in TALUKA_DEVANAGARI_ALIASES.get(name, ()) if a in text]
+        if spots:
+            last[name] = max(spots)
+    return sorted(last, key=last.__getitem__)
+
+
+def grounded_taluka(proposed: str | None, citizen_text: str | None) -> str | None:
+    """Reject a taluka the citizen never said when they did name another one.
+
+    "Nanded" is also the district, so any other named taluka wins over it. With
+    no taluka in the text (GPS, village lookup) the proposal stands.
+    """
+    named = talukas_named(citizen_text)
+    if not named or proposed in named:
+        return proposed
+    specific = [name for name in named if name != "Nanded"]
+    return (specific or named)[-1]
+
+
 def scan_taluka(text: str | None, allowed=None) -> str | None:
     """Find a known Nanded taluka named in ``text`` (English or Devanagari) and
     return the catalog's canonical spelling, or ``None``.

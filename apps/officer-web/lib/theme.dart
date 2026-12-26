@@ -191,8 +191,8 @@ ThemeData officerTheme() {
       collapsedIconColor: muted,
       textColor: ink,
       collapsedTextColor: ink,
-      shape: const RoundedRectangleBorder(borderSide: BorderSide.none),
-      collapsedShape: const RoundedRectangleBorder(borderSide: BorderSide.none),
+      shape: const RoundedRectangleBorder(side: BorderSide.none),
+      collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
     ),
     dataTableTheme: DataTableThemeData(
       headingTextStyle: const TextStyle(

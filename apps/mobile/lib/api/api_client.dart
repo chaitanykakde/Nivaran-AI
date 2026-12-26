@@ -45,6 +45,34 @@ abstract class NivaranApi {
     required String draftId,
     required String streamToken,
   });
+  Future<DraftSessionResponse> shareLocation({
+    required String draftId,
+    required String streamToken,
+    required double latitude,
+    required double longitude,
+    double? accuracyMeters,
+  });
+  Future<DraftSessionResponse> uploadAttachment({
+    required String draftId,
+    required String streamToken,
+    required Uint8List bytes,
+    required String filename,
+    required String mimeType,
+  });
+  Future<DraftSessionResponse> skipAttachments({
+    required String draftId,
+    required String streamToken,
+  });
+  Future<DraftSessionResponse> finishAttachments({
+    required String draftId,
+    required String streamToken,
+  });
+  Future<DraftSessionResponse> deleteAttachment({
+    required String draftId,
+    required String streamToken,
+    required String attachmentId,
+  });
+  String attachmentUrl(String previewPath, {String? streamToken});
   Future<GrievanceStatus> getGrievance(String grievanceId);
   Future<void> sendFeedback({
     required String grievanceId,
@@ -119,6 +147,114 @@ class ApiClient implements NivaranApi {
       query: {'stream_token': streamToken},
     );
     return ConfirmCommitResponse.fromJson(json);
+  }
+
+  @override
+  Future<DraftSessionResponse> shareLocation({
+    required String draftId,
+    required String streamToken,
+    required double latitude,
+    required double longitude,
+    double? accuracyMeters,
+  }) async {
+    final json = await _postJson(
+      '/api/intake/session/$draftId/location',
+      {
+        'latitude': latitude,
+        'longitude': longitude,
+        if (accuracyMeters != null) 'accuracy_meters': accuracyMeters,
+      },
+      query: {'stream_token': streamToken},
+    );
+    return DraftSessionResponse.fromJson(json);
+  }
+
+  @override
+  Future<DraftSessionResponse> uploadAttachment({
+    required String draftId,
+    required String streamToken,
+    required Uint8List bytes,
+    required String filename,
+    required String mimeType,
+  }) async {
+    try {
+      final request = http.MultipartRequest(
+        'POST',
+        _uri('/api/intake/session/$draftId/attachments', {'stream_token': streamToken}),
+      );
+      request.files.add(
+        http.MultipartFile.fromBytes('file', bytes, filename: filename),
+      );
+      final streamed = await request.send().timeout(AppConfig.requestTimeout);
+      final response = await http.Response.fromStream(streamed);
+      return DraftSessionResponse.fromJson(_decode(response));
+    } on TimeoutException {
+      throw ApiException('The request timed out. Please check your connection.');
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('Could not upload that photo. Please try again.');
+    }
+  }
+
+  @override
+  Future<DraftSessionResponse> skipAttachments({
+    required String draftId,
+    required String streamToken,
+  }) async {
+    final json = await _postJson(
+      '/api/intake/session/$draftId/attachments/skip',
+      const <String, dynamic>{},
+      query: {'stream_token': streamToken},
+    );
+    return DraftSessionResponse.fromJson(json);
+  }
+
+  @override
+  Future<DraftSessionResponse> finishAttachments({
+    required String draftId,
+    required String streamToken,
+  }) async {
+    final json = await _postJson(
+      '/api/intake/session/$draftId/attachments/done',
+      const <String, dynamic>{},
+      query: {'stream_token': streamToken},
+    );
+    return DraftSessionResponse.fromJson(json);
+  }
+
+  @override
+  Future<DraftSessionResponse> deleteAttachment({
+    required String draftId,
+    required String streamToken,
+    required String attachmentId,
+  }) async {
+    try {
+      final response = await _http
+          .delete(
+            _uri(
+              '/api/intake/session/$draftId/attachments/$attachmentId',
+              {'stream_token': streamToken},
+            ),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(AppConfig.requestTimeout);
+      return DraftSessionResponse.fromJson(_decode(response));
+    } on TimeoutException {
+      throw ApiException('The request timed out. Please check your connection.');
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('Could not remove that photo. Please try again.');
+    }
+  }
+
+  @override
+  String attachmentUrl(String previewPath, {String? streamToken}) {
+    final path = previewPath.startsWith('http') ? previewPath : previewPath;
+    if (previewPath.startsWith('http')) return previewPath;
+    final uri = _uri(path, streamToken == null ? null : {'stream_token': streamToken});
+    return uri.toString();
   }
 
   @override

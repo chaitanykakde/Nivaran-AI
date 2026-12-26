@@ -14,14 +14,14 @@ from fastapi.responses import JSONResponse
 
 from domain.draft_service import DraftServiceError
 from guards.ratelimit import RateLimitMiddleware
-from routers import admin, agent, citizen, grievances, intake, officer, reference, speech
+from routers import admin, agent, attachments, citizen, grievances, intake, officer, reference, speech
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
 
 # Per-IP rate limiting (protects the public LLM endpoints / credits).
 app.add_middleware(RateLimitMiddleware)
 
-# CORS: allow browser clients (apps/web) to call the API. Auth is header/query
+# CORS: allow browser clients (apps/mobile Flutter web) to call the API. Auth is header/query
 # token based (no cookies), so a wildcard origin is safe here. Restrict in prod
 # by setting CORS_ALLOW_ORIGINS to a comma-separated list of allowed origins.
 _cors_origins = [o.strip() for o in os.environ.get("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()]
@@ -45,6 +45,8 @@ async def _draft_service_error_handler(request: Request, exc: DraftServiceError)
 
 
 app.include_router(intake.router)
+app.include_router(intake.alias_router)
+app.include_router(attachments.router)
 app.include_router(grievances.router)
 app.include_router(citizen.router)
 app.include_router(agent.router)

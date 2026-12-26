@@ -2,12 +2,14 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout'
 import { ActionToast } from './components/common'
 import { useAuth } from './lib/auth'
+import { useLiveUpdates } from './lib/live'
 import { useI18n } from './i18n'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import GrievancesList from './pages/GrievancesList'
 import CaseDetail from './pages/CaseDetail'
 import Incidents from './pages/Incidents'
+import Cases from './pages/Cases'
 import Logs from './pages/Logs'
 import Settings from './pages/Settings'
 
@@ -26,11 +28,12 @@ function BootSplash() {
 
 export default function App() {
   const { status, session, isSuperAdmin } = useAuth()
+  useLiveUpdates(session?.token)
 
   if (status === 'booting') return <BootSplash />
   if (status === 'anon' || !session) return <Login />
 
-  // Super Admin (read-only) lands on analytics; officers land on the incident queue.
+  // Super Admin lands on analytics; officers land on the incident queue.
   const home = isSuperAdmin ? '/dashboard' : '/incidents'
 
   return (
@@ -42,6 +45,7 @@ export default function App() {
           <Route path="/incidents" element={<Incidents />} />
           <Route path="/grievances" element={<GrievancesList />} />
           <Route path="/grievances/:id" element={<CaseDetail />} />
+          <Route path="/cases" element={<Cases />} />
           <Route path="/activity" element={<Logs />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/login" element={<Navigate to={home} replace />} />

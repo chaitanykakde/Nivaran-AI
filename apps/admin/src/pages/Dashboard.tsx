@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Lock,
 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { useReference } from '../lib/reference'
 import { useAuthedQuery } from '../lib/useApi'
@@ -109,7 +110,8 @@ function HBar({
 }
 
 export default function Dashboard() {
-  const { isSuperAdmin } = useAuth()
+  const { isReadOnly } = useAuth()
+  const navigate = useNavigate()
   const { deptName, talukaName } = useReference()
   const { t } = useI18n()
   const { data, loading, error, refetch } = useAuthedQuery('analytics', getAnalytics)
@@ -132,7 +134,7 @@ export default function Dashboard() {
   }
   if (!data) return null
 
-  const readOnly = data.read_only || isSuperAdmin
+  const readOnly = data.read_only || isReadOnly
   const vol = data.volume ?? {}
   const totalDisputes = data.by_department.reduce((s, d) => s + (d.disputes || 0), 0)
 
@@ -175,9 +177,10 @@ export default function Dashboard() {
             label={t.analytics.totalGrievances}
             value={grievances}
             hint="Total in scope"
+            to="/cases"
             accent={ACCENT.brand}
           />
-          <StatTile icon={Layers} label={t.analytics.incidents} value={incidents} hint="Clustered cases" accent={ACCENT.neutral} />
+          <StatTile icon={Layers} label={t.analytics.incidents} value={incidents} to="/incidents" hint="Clustered cases" accent={ACCENT.neutral} />
           <StatTile
             icon={CalendarClock}
             label={t.analytics.slaBreaches}
@@ -247,7 +250,10 @@ export default function Dashboard() {
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                   {data.by_department.map((d) => (
-                    <tr key={d.department_id ?? 'none'} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                    <tr
+                      key={d.department_id ?? 'none'}
+                      onClick={() => navigate(`/cases?department_id=${d.department_id ?? ''}`)}
+                      className="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
                       <td className="px-5 py-3 text-zinc-700 dark:text-zinc-300">{deptName(d.department_id)}</td>
                       <td className="px-5 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">{d.n}</td>
                       <td className="px-5 py-3 text-right tabular-nums">
@@ -293,7 +299,12 @@ export default function Dashboard() {
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                   {data.dept_taluka.map((d, i) => (
-                    <tr key={i} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                    <tr
+                      key={i}
+                      onClick={() =>
+                        navigate(`/cases?department_id=${d.department_id ?? ''}&taluka_id=${d.taluka_id ?? ''}`)
+                      }
+                      className="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
                       <td className="px-5 py-3 text-zinc-700 dark:text-zinc-300">{deptName(d.department_id)}</td>
                       <td className="px-5 py-3 text-zinc-600 dark:text-zinc-400">{talukaName(d.taluka_id)}</td>
                       <td className="px-5 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">{d.n}</td>

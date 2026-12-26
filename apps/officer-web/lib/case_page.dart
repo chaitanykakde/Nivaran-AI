@@ -74,6 +74,8 @@ class _CasePageState extends State<CasePage> {
                           children: [
                             Wrap(spacing: 6, runSpacing: 6, children: [
                               StatusChip('${d['status']}', tone: toneForStatus('${d['status']}')),
+                              if (d['incident_code'] != null)
+                                StatusChip('#${d['incident_code']}', tone: ChipTone.info, icon: Icons.layers_outlined),
                               StatusChip('${d['category_id']}', tone: ChipTone.info),
                               StatusChip('${d['taluka_id']}', icon: Icons.place_outlined),
                               StatusChip('${d['department_id']}', icon: Icons.apartment_outlined),
@@ -93,6 +95,21 @@ class _CasePageState extends State<CasePage> {
                                 ),
                               ],
                             ),
+                            if (d['nearby_landmark'] != null || d['locality'] != null) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Icon(Icons.location_on_outlined, size: 15, color: muted),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      pretty(d['nearby_landmark'] ?? d['locality']),
+                                      style: const TextStyle(color: mutedStrong, fontSize: 13),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             if (d['anon_relay_token'] != null) ...[
                               const SizedBox(height: 6),
                               Row(
@@ -104,9 +121,60 @@ class _CasePageState extends State<CasePage> {
                                 ],
                               ),
                             ],
+                            if (d['explanation'] is Map) ...[
+                              const SizedBox(height: 12),
+                              const SectionTitle('Why it is here'),
+                              Text('${d['explanation']['department_reason']} ${d['explanation']['handling_reason']}'),
+                            ],
                             const SizedBox(height: 12),
                             const SectionTitle('Citizen report'),
                             Text(pretty(d['complaint_text']), style: Theme.of(context).textTheme.bodyLarge),
+                            if ((d['attachments'] as List? ?? []).isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              SectionTitle('Citizen photos (${(d['attachments'] as List).length})'),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                children: [
+                                  for (final raw in (d['attachments'] as List))
+                                    Builder(builder: (context) {
+                                      final att = raw as Map;
+                                      final preview = '${att['preview_url'] ?? ''}';
+                                      final url = preview.startsWith('http')
+                                          ? preview
+                                          : '$apiBase$preview';
+                                      final headers = {'Authorization': 'Bearer ${widget.token}'};
+                                      return InkWell(
+                                        onTap: () => showDialog<void>(
+                                          context: context,
+                                          builder: (ctx) => Dialog(
+                                            child: InteractiveViewer(
+                                              child: Image.network(url, headers: headers, fit: BoxFit.contain),
+                                            ),
+                                          ),
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(10),
+                                          child: Image.network(
+                                            url,
+                                            headers: headers,
+                                            width: 130,
+                                            height: 98,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => Container(
+                                              width: 130,
+                                              height: 98,
+                                              color: const Color(0xFFE2E8F0),
+                                              child: const Icon(Icons.broken_image_outlined),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                ],
+                              ),
+                            ],
                             if (d['draft_note'] != null) ...[
                               const SectionTitle('AI lane draft'),
                               Text('${d['draft_note']}'),
@@ -126,7 +194,10 @@ class _CasePageState extends State<CasePage> {
                             for (final p in (d['precedents'] as List? ?? []))
                               ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: Text('#${(p as Map)['grievance_id']}'),
+                                title: Text(
+                                  '#${(p as Map)['grievance_id']}'
+                                  '${p['similarity'] != null ? '  ·  ${((p['similarity'] as num) * 100).round()}% match' : ''}',
+                                ),
                                 subtitle: Text(pretty(p['resolution_text'] ?? p['complaint_text'])),
                               ),
                             if ((d['precedents'] as List? ?? []).isEmpty)

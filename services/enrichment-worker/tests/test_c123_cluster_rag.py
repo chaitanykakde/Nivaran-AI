@@ -15,10 +15,10 @@ for extra in (
 ):
     sys.path.insert(0, str(extra))
 
-from incident_cluster import IncidentCandidate, decide_cluster
+from incident_cluster import IncidentCandidate, decide_cluster, places_conflict
 from routing_policy import evaluate
 from nivaran_catalog.provider import CatalogProvider
-from tiered_rag import LEXICAL_OK_FLOOR, VECTOR_OK_FLOOR, Precedent, _health_for, _passes_floor
+from tiered_rag import LEXICAL_OK_FLOOR, VECTOR_OK_FLOOR, Precedent, _dedupe_precedents, _health_for, _passes_floor
 
 
 def _unit_at_cosine(score: float) -> list[float]:
@@ -118,3 +118,90 @@ def test_compound_and_unmapped_policy_locks():
     fallback = evaluate(catalog, category_id="C003", department_id="D002", llm_unavailable=True)
     assert fallback.lane == "HUMAN_QUEUE"
     assert fallback.reason_code == "LLM_UNAVAILABLE"
+
+
+def test_conflicting_landmarks_never_merge_same_taluka():
+    now = datetime.now(timezone.utc)
+    active = [
+        IncidentCandidate(
+            incident_id="i1",
+            incident_code="INC-2026-000010",
+            taluka_id="T015",
+            category_id="C009",
+            status="OPEN",
+            centroid=[1.0, 0.0],
+            created_at=now,
+            locality="Shivaji Chowk, Nanded",
+            complaint_text="Streetlight not working near Shivaji Chowk Nanded",
+        )
+    ]
+    assert places_conflict("Nanded bus stand, Nanded", "Shivaji Chowk, Nanded") is True
+    assert places_conflict("Nanded bus stand, Nanded", "central bustand") is False
+    decision = decide_cluster(
+        taluka_id="T015",
+        category_id="C009",
+        vector=_unit_at_cosine(0.94),
+        occurred_at=now,
+        active=active,
+        recently_resolved=[],
+        sensitive=False,
+        identity_hiding=False,
+        locality="Nanded bus stand, Nanded",
+        complaint_text="Streetlight not working near Nanded bus stand",
+    )
+    assert decision.action == "CREATE_NEW"
+    assert decision.reason_code == "CANDIDATE_RELATED"
+
+
+def test_unlocalized_candidate_requires_high_similarity_when_place_not_mentioned():
+    now = datetime.now(timezone.utc)
+    active = [
+        IncidentCandidate(
+            incident_id="i1",
+            incident_code="INC-2026-000038",
+            taluka_id="T006",
+            category_id="C003",
+            status="OPEN",
+            centroid=[1.0, 0.0],
+            created_at=now,
+            locality=None,
+            complaint_text="Overhead water tank overflow flooding Hadgaon town lane since dawn",
+        )
+    ]
+    decision = decide_cluster(
+        taluka_id="T006",
+        category_id="C003",
+        vector=_unit_at_cosine(0.82),
+        occurred_at=now,
+        active=active,
+        recently_resolved=[],
+        sensitive=False,
+        identity_hiding=False,
+        locality="Hadgaon bus stand, Hadgaon",
+        complaint_text="Drinking water pipeline burst near Hadgaon bus stand",
+    )
+    assert decision.action == "CREATE_NEW"
+
+
+def test_rag_dedupe_prefers_distinct_precedents():
+    items = [
+        Precedent("GRV-1", 0.90, "tier1", "same text|same res"),
+        Precedent("GRV-2", 0.90, "tier1", "same text|same res"),
+        Precedent("GRV-3", 0.85, "tier1", "other text|other res"),
+    ]
+    picked = _dedupe_precedents(items, k=2)
+    assert [p.grievance_id for p in picked] == ["GRV-1", "GRV-3"]
+
+
+def test_routing_sibling_does_not_inherit_dispute_reopen():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "routing_worker_mod",
+        ROOT / "services" / "routing-worker" / "worker.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    assert "DISPUTE_REOPEN" in mod._NON_INHERITABLE_REASONS
+    assert "PROOF_REQUIRED" in mod._NON_INHERITABLE_REASONS

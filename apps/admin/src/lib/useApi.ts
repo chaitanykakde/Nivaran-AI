@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from './auth'
 import { isAuthError } from './api'
+import { LIVE_EVENT } from './live'
 
 interface QueryState<T> {
   data: T | undefined
@@ -29,6 +30,11 @@ export function useAuthedQuery<T>(
   const alive = useRef(true)
 
   const refetch = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    window.addEventListener(LIVE_EVENT, refetch)
+    return () => window.removeEventListener(LIVE_EVENT, refetch)
+  }, [refetch])
 
   useEffect(() => {
     alive.current = true

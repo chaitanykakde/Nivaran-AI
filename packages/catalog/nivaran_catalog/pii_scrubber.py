@@ -15,7 +15,7 @@ _AADHAAR = re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b")
 _PHONE = re.compile(r"(?:\+?91[\-\s]?)?\b[6-9]\d{9}\b")
 _ADDRESS = re.compile(
     r"(?i)\b(?:flat|house|h\.?\s?no\.?|door\s?no\.?|plot|room|quarter|ward)\b"
-    r"[^,.\n]{0,24}"
+    r"[^,.\n]{0,24}[^\s,.]*"
 )
 _GENERIC_ID = re.compile(
     r"(?i)(?P<cue>\b(?:my\s+id\s+is|id\s*(?:no\.?|number|#)?|roll(?:\s*no\.?)?|"

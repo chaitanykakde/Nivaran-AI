@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Layers,
   MapPin,
@@ -11,6 +11,8 @@ import {
   ArrowUpRight,
   AlertTriangle,
   Building2,
+  Camera,
+  X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useReference } from '../lib/reference'
@@ -54,10 +56,41 @@ export default function Incidents() {
   const { t } = useI18n()
   const { showToast, logActivity } = useToast()
   const { data, loading, error, refetch } = useAuthedQuery('incidents', getIncidents)
+  const [params, setParams] = useSearchParams()
+  const q = (params.get('q') ?? '').trim()
+  const lane = params.get('lane') ?? ''
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [closing, setClosing] = useState<IncidentRow | null>(null)
 
-  const incidents = data?.incidents ?? []
+  const laneCounts = useMemo(() => {
+    const all = data?.incidents ?? []
+    return {
+      all: all.length,
+      human: all.filter((i) => i.grievances.some((m) => m.routing_lane === 'HUMAN_QUEUE')).length,
+      ai: all.filter((i) => i.grievances.some((m) => m.routing_lane === 'AI_LANE')).length,
+    }
+  }, [data])
+
+  const incidents = useMemo(() => {
+    const all = data?.incidents ?? []
+    return all.filter((inc) => {
+      if (lane === 'HUMAN_QUEUE' && !inc.grievances.some((m) => m.routing_lane === 'HUMAN_QUEUE')) {
+        return false
+      }
+      if (lane === 'AI_LANE' && !inc.grievances.some((m) => m.routing_lane === 'AI_LANE')) {
+        return false
+      }
+      if (!q) return true
+      const needle = q.toLowerCase()
+      const memberMatch = inc.grievances.some((m) =>
+        m.grievance_id.toLowerCase().includes(needle),
+      )
+      const hay = `${inc.incident_code} ${inc.category_id} ${catLabel(inc.category_id)} ${
+        inc.taluka_id ?? ''
+      } ${talukaName(inc.taluka_id)} ${deptName(inc.department_id)}`.toLowerCase()
+      return memberMatch || hay.includes(needle)
+    })
+  }, [data, q, lane, catLabel, talukaName, deptName])
   const totalMembers = useMemo(
     () => incidents.reduce((s, i) => s + (i.member_count || i.grievances.length), 0),
     [incidents],
@@ -99,19 +132,57 @@ export default function Incidents() {
         title={t.live.incidentQueue}
         subtitle={`${incidents.length} ${t.nav.incidents.toLowerCase()} · ${totalMembers} ${t.live.members}`}
         actions={
-          <button onClick={refetch} className="btn-ghost">
-            <RefreshCw className="h-4 w-4" />
-            {t.live.refresh}
-          </button>
+          <div className="flex items-center gap-2">
+            {q && (
+              <button
+                onClick={() => setParams(new URLSearchParams(), { replace: true })}
+                className="btn-ghost text-xs"
+              >
+                <X className="h-3.5 w-3.5" />
+                {q}
+              </button>
+            )}
+            <button onClick={refetch} className="btn-ghost">
+              <RefreshCw className="h-4 w-4" />
+              {t.live.refresh}
+            </button>
+          </div>
         }
       />
+
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: '', label: `All incidents (${laneCounts.all})` },
+            { id: 'HUMAN_QUEUE', label: `Human Queue (${laneCounts.human})` },
+            { id: 'AI_LANE', label: `AI Agent Lane (${laneCounts.ai})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id || 'all'}
+            onClick={() => {
+              const next = new URLSearchParams(params)
+              if (!tab.id) next.delete('lane')
+              else next.set('lane', tab.id)
+              setParams(next, { replace: true })
+            }}
+            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              lane === tab.id
+                ? 'border-brand-600 bg-brand-600 text-white'
+                : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
       {incidents.length === 0 ? (
         <EmptyState title={t.live.noOpenIncidents} />
       ) : (
         <div className="space-y-3">
           {incidents.map((inc) => {
-            const isOpen = expanded[inc.incident_code]
+            const isOpen = expanded[inc.incident_code] ?? (Boolean(q) && incidents.length <= 3)
             const meta = catMeta(inc.category_id)
             const priority = categoryPriority(inc.category_id)
             const sla = worstSla(inc)
@@ -206,6 +277,12 @@ export default function Incidents() {
                                   #{m.grievance_id}
                                 </span>
                                 <HumanStatusBadge s={humanStatus(m)} />
+                                {(m.attachment_count ?? 0) > 0 && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                    <Camera className="h-3 w-3" />
+                                    {m.attachment_count}
+                                  </span>
+                                )}
                                 {m.dispute_count > 0 && (
                                   <Tag label={`${t.live.disputes}: ${m.dispute_count}`} />
                                 )}

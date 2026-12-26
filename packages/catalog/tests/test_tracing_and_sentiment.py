@@ -1,0 +1,86 @@
+"""Tracing stays off without keys and never leaks PII; sentiment is multilingual."""
+
+from __future__ import annotations
+
+import pytest
+
+from nivaran_catalog import tracing
+from nivaran_catalog.pii_scrubber import scrub_text
+from nivaran_catalog.provider import CatalogProvider
+from nivaran_catalog.sentiment import classify_sentiment, normalize_sentiment
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    batches: list = []
+    monkeypatch.setattr(tracing, "_send", batches.append)
+    return batches
+
+
+def _enable(monkeypatch):
+    monkeypatch.setenv("LANGFUSE_ENABLED", "1")
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk")
+    monkeypatch.setenv("LANGFUSE_HOST", "https://trace.example/")
+
+
+def test_disabled_without_keys(monkeypatch, sent):
+    monkeypatch.setenv("LANGFUSE_ENABLED", "1")
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    assert tracing.record_span("d1", "x", input={"a": 1}) is None
+    assert sent == []
+
+
+def test_all_stages_share_one_trace_and_are_scrubbed(monkeypatch, sent):
+    _enable(monkeypatch)
+    first = tracing.record_span("d1", "intake", input={"scrubbed_text": "call 9876543210", "address": "Lane 4"})
+    second = tracing.record_span("d1", "routing", output={"lane": "AI_LANE"})
+    assert first == second and first.startswith("https://trace.example/trace/")
+    span = sent[0][1]["body"]
+    assert "9876543210" not in str(span) and "Lane 4" not in str(span)
+    assert sent[0][1]["body"]["traceId"] == sent[1][1]["body"]["traceId"]
+
+
+def test_sensitive_free_text_is_withheld(monkeypatch, sent):
+    _enable(monkeypatch)
+    tracing.record_span("d2", "intake", input={"scrubbed_text": "private story"},
+                        output={"tools": [{"arguments": {"q": "private story"}}]}, sensitive=True)
+    assert "private story" not in str(sent)
+
+
+@pytest.mark.parametrize("text,label", [
+    ("Street light is off near the school", "CALM"),
+    ("I am worried, the open drain is dangerous", "CONCERNED"),
+    ("Nobody is listening, complained many times", "FRUSTRATED"),
+    ("कोई नहीं सुनता, बार-बार शिकायत की", "FRUSTRATED"),
+    ("मला भीती वाटते, धमकी दिली", "DISTRESSED"),
+])
+def test_sentiment(text, label):
+    assert classify_sentiment(text) == label
+
+
+def test_sentiment_rejects_unknown_labels():
+    assert normalize_sentiment("calm") == "CALM"
+    assert normalize_sentiment("HAPPY") is None
+
+
+def test_address_redaction_does_not_cut_words():
+    out = scrub_text("Ward 12 near tank overflowing water, daily")
+    assert out == "[ADDR_REF], daily" or "[ADDR_REF] " in out
+
+
+def test_every_protected_category_is_locked():
+    import csv
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "seed-data" / "fixtures" / "grievance_category_master.csv"
+    catalog = CatalogProvider()
+    with path.open(encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 30
+    for row in rows:
+        protected = "true" in (row["sensitive"].lower(), row["identity_hiding"].lower()) or (
+            row["auto_resolution_allowed"].lower() == "false"
+        )
+        assert catalog.category(row["category_id"]).locked is protected, row["category_id"]

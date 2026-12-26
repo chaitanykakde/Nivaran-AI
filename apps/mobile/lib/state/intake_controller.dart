@@ -6,49 +6,60 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../config.dart';
 import '../i18n.dart';
+import '../location/location_capture.dart';
+import '../media/image_capture.dart';
 import '../speech/speech_capture.dart';
 import 'receipt_store.dart';
 
-enum LivePhase { idle, listening, thinking, speaking }
+const int _maxPhotoBytes = 5 * 1024 * 1024;
+const int _maxPhotos = 3;
 
-/// Session controller for Mode 1 chat and Mode 2 live voice.
+/// Session controller for citizen intake chat.
 ///
-/// Mode 1 dictation fills the composer and never auto-sends. Mode 2 may send
-/// after a completed spoken turn. Switching modes keeps draft_id and history.
+/// Dictation fills the composer and never auto-sends. The citizen reviews
+/// the transcript and taps Send.
 class IntakeController extends ChangeNotifier {
   IntakeController({
     required NivaranApi api,
     required SpeechCapture speech,
     required ReceiptStore receipts,
-    TtsPlayer? tts,
+    LocationCapture? locationCapture,
+    ImageCapture? imageCapture,
     this.languageCode = 'en',
   })  : _api = api,
         _speech = speech,
         _receipts = receipts,
-        _tts = tts;
+        _location = locationCapture ?? const GeolocatorLocationCapture(),
+        _images = imageCapture ?? ImagePickerCapture();
 
   final NivaranApi _api;
   final SpeechCapture _speech;
   final ReceiptStore _receipts;
-  final TtsPlayer? _tts;
+  final LocationCapture _location;
+  final ImageCapture _images;
 
   String languageCode;
   String composerText = '';
   String? micBanner;
+  String? statusBanner;
   String? errorBanner;
   bool retryable = false;
   bool busy = false;
+  bool locating = false;
+  bool uploadingPhotos = false;
+  String? uploadProgressText;
   bool dictating = false;
+  /// Stop was pressed and the last words are still being converted.
+  bool openingMic = false;
+  bool finishingDictation = false;
   bool dictationReview = false;
-  bool liveMode = false;
-  bool liveMuted = false;
-  bool captionsOn = true;
   bool sidebarCollapsed = false;
   bool privacyRequested = false;
-  LivePhase livePhase = LivePhase.idle;
   double audioLevel = 0;
   Duration dictationElapsed = Duration.zero;
-  String detectedSpeechLang = 'en';
+  /// Language heard in the current composer text; null when it was typed.
+  String? detectedSpeechLang;
+  String _beforeDictation = '';
 
   String? draftId;
   String? streamToken;
@@ -58,20 +69,20 @@ class IntakeController extends ChangeNotifier {
   List<SavedReceipt> recentReceipts = [];
   Map<String, String> departments = Map<String, String>.from(AppConfig.departmentNames);
 
+  /// 0 = complaint chat, 1 = tracking.
+  int tab = 0;
+  String trackQuery = '';
   GrievanceStatus? trackResult;
   String? trackError;
   bool trackBusy = false;
 
   Timer? _dictationTimer;
-  Timer? _vadTimer;
-  DateTime? _lastVoiceAt;
-  bool _heardVoice = false;
   String? _pendingRetryText;
-  bool _liveLooping = false;
 
   String t(String key) => Strings.of(languageCode, key);
 
-  bool get canSend => composerText.trim().isNotEmpty && !busy;
+  bool get canSend =>
+      composerText.trim().isNotEmpty && !busy && !openingMic && !dictating && !finishingDictation;
   bool get showWelcome => turns.isEmpty && submitted == null && !dictating;
   bool get showConfirmCard => session?.showConfirmCard == true && submitted == null;
   bool get showPrivacyShield => session?.showPrivacyShield == true;
@@ -107,58 +118,61 @@ class IntakeController extends ChangeNotifier {
   }
 
   Future<void> startDictation() async {
-    if (busy || dictating || liveMode) return;
+    if (busy || openingMic || dictating || finishingDictation) return;
+    _beforeDictation = composerText.trim();
     micBanner = null;
     errorBanner = null;
     dictationReview = false;
-    dictating = true;
+    // "Listening" is shown only once audio is being captured, so the first
+    // words are not spoken into a microphone that is still opening.
+    openingMic = true;
     dictationElapsed = Duration.zero;
-    notifyListeners();
     _dictationTimer?.cancel();
-    _dictationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      dictationElapsed += const Duration(seconds: 1);
-      notifyListeners();
-    });
+    notifyListeners();
     try {
       await _speech.start(
         onPartial: (partial, language) {
-          composerText = partial;
-          detectedSpeechLang = language;
+          composerText = _withDictation(partial);
+          detectedSpeechLang = language ?? detectedSpeechLang;
           notifyListeners();
         },
         onLevel: (level) {
           audioLevel = level.clamp(0, 1);
           notifyListeners();
         },
-        onUtteranceEnd: () {
-          // Mode 1 silence timeout stops capture only. Never auto-send.
-          unawaited(stopDictation());
-        },
       );
+      if (!openingMic) return; // cancelled meanwhile
+      openingMic = false;
+      dictating = true;
+      _dictationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        dictationElapsed += const Duration(seconds: 1);
+        notifyListeners();
+      });
+      notifyListeners();
     } on SpeechCaptureException catch (e) {
-      dictating = false;
-      _dictationTimer?.cancel();
+      openingMic = false;
       micBanner = e.code == SpeechCaptureError.denied ? t('micDenied') : t('speechFailed');
       notifyListeners();
     } catch (_) {
-      dictating = false;
-      _dictationTimer?.cancel();
+      openingMic = false;
       micBanner = t('speechFailed');
       notifyListeners();
     }
   }
 
-  /// Stops Mode 1 capture and keeps the transcript editable. Does not send.
+  /// Stops dictation capture and keeps the transcript editable. Does not send.
   Future<void> stopDictation() async {
     if (!dictating) return;
     dictating = false;
+    finishingDictation = true;
     _dictationTimer?.cancel();
     notifyListeners();
     try {
       final result = await _speech.stop();
+      if (!finishingDictation) return; // cancelled meanwhile
       if (result.transcript.trim().isNotEmpty) {
-        composerText = result.transcript.trim();
-        detectedSpeechLang = result.language;
+        composerText = _withDictation(result.transcript);
+        detectedSpeechLang = result.language ?? detectedSpeechLang;
       }
       dictationReview = composerText.trim().isNotEmpty;
     } on SpeechCaptureException catch (e) {
@@ -174,39 +188,45 @@ class IntakeController extends ChangeNotifier {
         micBanner = t('speechFailed');
       }
     }
+    finishingDictation = false;
     notifyListeners();
   }
 
+  /// Dictation is added after anything already typed.
+  String _withDictation(String spoken) => '$_beforeDictation ${spoken.trim()}'.trim();
+
   Future<void> cancelDictation() async {
+    openingMic = false;
     dictating = false;
+    finishingDictation = false;
     dictationReview = false;
+    composerText = _beforeDictation;
+    detectedSpeechLang = null;
     _dictationTimer?.cancel();
     await _speech.cancel();
     notifyListeners();
   }
 
   Future<void> sendComposer() async {
-    if (dictating) {
-      await stopDictation();
-    }
+    // Sending is always a separate step: the citizen presses Stop first.
     final text = composerText.trim();
-    if (text.isEmpty || busy) return;
+    if (!canSend) return;
     composerText = '';
     dictationReview = false;
     await sendText(text);
   }
 
-  Future<void> sendText(String text, {bool fromLive = false}) async {
+  Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || busy) return;
     busy = true;
     errorBanner = null;
+    statusBanner = null;
     micBanner = null;
     retryable = false;
     _pendingRetryText = trimmed;
     turns.add(ChatTurn(text: trimmed, fromUser: true));
     turns.add(ChatTurn(text: '', fromUser: false, pending: true));
-    if (fromLive) livePhase = LivePhase.thinking;
     notifyListeners();
 
     try {
@@ -214,7 +234,7 @@ class IntakeController extends ChangeNotifier {
       if (draftId == null || streamToken == null) {
         resp = await _api.startSession(
           text: trimmed,
-          languageCode: languageCode,
+          languageCode: detectedSpeechLang ?? languageCode,
           privacyRequested: privacyRequested,
         );
         draftId = resp.draftId;
@@ -228,9 +248,7 @@ class IntakeController extends ChangeNotifier {
       }
       _applySession(resp);
       _pendingRetryText = null;
-      if (fromLive) {
-        await _speakAgent(resp.agentText, resp.detectedLanguage ?? languageCode);
-      }
+      detectedSpeechLang = null;
     } on ApiException catch (e) {
       _failTurn(e.isRateLimited ? t('rateLimited') : e.message, retry: true);
     } catch (_) {
@@ -251,11 +269,220 @@ class IntakeController extends ChangeNotifier {
       turns.removeLast();
     }
     composerText = text;
-    await sendText(text, fromLive: liveMode);
+    await sendText(text);
   }
 
   void editDetails() {
     notifyListeners();
+  }
+
+  Future<void> shareCurrentLocation() async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    locating = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final position = await _location.capture();
+      final resp = await _api.shareLocation(
+        draftId: draftId!,
+        streamToken: streamToken!,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracyMeters: position.accuracyMeters,
+      );
+      turns.add(ChatTurn(
+        text: '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
+        fromUser: true,
+      ));
+      _applySession(resp);
+    } on LocationCaptureException catch (e) {
+      switch (e.code) {
+        case LocationCaptureError.serviceDisabled:
+          statusBanner = t('locationDisabled');
+          break;
+        case LocationCaptureError.timeout:
+          statusBanner = t('locationTimeout');
+          break;
+        case LocationCaptureError.insecureContext:
+          statusBanner = t('locationInsecure');
+          break;
+        case LocationCaptureError.permissionDenied:
+        case LocationCaptureError.permissionDeniedForever:
+        case LocationCaptureError.unknown:
+          statusBanner = t('locationDenied');
+          break;
+      }
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      statusBanner = t('locationDenied');
+    } finally {
+      locating = false;
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void focusManualLocation() {
+    notifyListeners();
+  }
+
+  Future<void> attachPhoto({bool camera = false}) => attachPhotos(camera: camera);
+
+  Future<void> attachPhotos({bool camera = false}) async {
+    if (busy || draftId == null || streamToken == null) return;
+    final currentCount = session?.attachments.length ?? 0;
+    final remaining = _maxPhotos - currentCount;
+    if (remaining <= 0) {
+      statusBanner = t('maxPhotosReached');
+      notifyListeners();
+      return;
+    }
+
+    errorBanner = null;
+    statusBanner = null;
+    List<PickedPhoto> picked = const [];
+    try {
+      if (camera) {
+        final one = await _images.pickCamera();
+        if (one != null) picked = [one];
+      } else {
+        picked = await _images.pickGallery(maxCount: remaining);
+      }
+    } catch (_) {
+      statusBanner = t('networkError');
+      notifyListeners();
+      return;
+    }
+    if (picked.isEmpty) return;
+
+    final valid = <PickedPhoto>[];
+    var skippedTooLarge = false;
+    for (final photo in picked.take(remaining)) {
+      if (photo.bytes.length > _maxPhotoBytes) {
+        skippedTooLarge = true;
+      } else {
+        valid.add(photo);
+      }
+    }
+    if (skippedTooLarge) {
+      statusBanner = t('photoTooLarge');
+    }
+    if (valid.isEmpty) {
+      notifyListeners();
+      return;
+    }
+
+    busy = true;
+    uploadingPhotos = true;
+    notifyListeners();
+    try {
+      for (var i = 0; i < valid.length; i++) {
+        final photo = valid[i];
+        uploadProgressText = '${t('uploadingPhoto')} ${i + 1}/${valid.length}…';
+        notifyListeners();
+        final resp = await _api.uploadAttachment(
+          draftId: draftId!,
+          streamToken: streamToken!,
+          bytes: photo.bytes,
+          filename: photo.filename,
+          mimeType: photo.mimeType,
+        );
+        // Keep thumbnails synced without repeating the agent bubble on every upload.
+        session = resp;
+        notifyListeners();
+      }
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      uploadingPhotos = false;
+      uploadProgressText = null;
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> removeAttachment(String attachmentId) async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final resp = await _api.deleteAttachment(
+        draftId: draftId!,
+        streamToken: streamToken!,
+        attachmentId: attachmentId,
+      );
+      session = resp;
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> finishPhotos() async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final count = session?.attachments.length ?? 0;
+      final resp = await _api.finishAttachments(
+        draftId: draftId!,
+        streamToken: streamToken!,
+      );
+      if (count > 0) {
+        turns.add(ChatTurn(
+          text: '${t('photosCount')}: $count/$_maxPhotos',
+          fromUser: true,
+        ));
+      }
+      _applySession(resp);
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> skipPhotos() async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final resp = await _api.skipAttachments(
+        draftId: draftId!,
+        streamToken: streamToken!,
+      );
+      turns.add(ChatTurn(text: t('skipPhoto'), fromUser: true));
+      _applySession(resp);
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  String previewUrl(DraftAttachment attachment) {
+    return _api.attachmentUrl(attachment.previewUrl, streamToken: streamToken);
   }
 
   Future<void> confirmDraft() async {
@@ -288,57 +515,33 @@ class IntakeController extends ChangeNotifier {
     }
   }
 
-  Future<void> startLive() async {
-    liveMode = true;
-    liveMuted = false;
-    livePhase = LivePhase.listening;
+  void selectTab(int index) {
+    if (tab == index) return;
+    if (dictating) unawaited(stopDictation());
+    tab = index;
     notifyListeners();
-    await _listenLiveTurn();
   }
 
-  Future<void> toggleMute() async {
-    liveMuted = !liveMuted;
-    if (liveMuted) {
-      await _speech.cancel();
-      livePhase = LivePhase.idle;
-    } else if (liveMode && !busy) {
-      livePhase = LivePhase.listening;
+  /// Opens the tracking page, looking up [grievanceId] when given.
+  void openTracking([String grievanceId = '']) {
+    selectTab(1);
+    if (grievanceId.isNotEmpty) unawaited(lookup(grievanceId));
+  }
+
+  /// Quiet refresh of the case on screen; failures keep what is shown.
+  Future<void> refreshTrack() async {
+    final shown = trackResult;
+    if (shown == null || trackBusy) return;
+    try {
+      final latest = await _api.getGrievance(shown.grievanceId);
+      if (trackBusy || trackResult?.grievanceId != latest.grievanceId) return;
+      trackResult = latest;
       notifyListeners();
-      await _listenLiveTurn();
-      return;
-    }
-    notifyListeners();
-  }
-
-  Future<void> bargeIn() async {
-    await _tts?.stop();
-    if (liveMode && !liveMuted) {
-      livePhase = LivePhase.listening;
-      notifyListeners();
-      await _listenLiveTurn();
-    }
-  }
-
-  Future<void> switchToChat() async {
-    await _stopLiveAudio();
-    liveMode = false;
-    livePhase = LivePhase.idle;
-    notifyListeners();
-  }
-
-  Future<void> endLive() async {
-    await _stopLiveAudio();
-    liveMode = false;
-    livePhase = LivePhase.idle;
-    notifyListeners();
-  }
-
-  void toggleCaptions() {
-    captionsOn = !captionsOn;
-    notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> lookup(String rawId) async {
+    trackQuery = rawId.trim();
     trackBusy = true;
     trackError = null;
     trackResult = null;
@@ -361,23 +564,32 @@ class IntakeController extends ChangeNotifier {
     }
   }
 
-  Future<void> sendTrackFeedback(String decision) async {
-    final status = trackResult;
-    if (status == null) return;
-    SavedReceipt? saved;
+  String? receiptTokenFor(String grievanceId) {
     for (final item in recentReceipts) {
-      if (item.grievanceId == status.grievanceId) {
-        saved = item;
-        break;
+      if (item.grievanceId == grievanceId && item.receiptToken.isNotEmpty) {
+        return item.receiptToken;
       }
     }
-    final token = saved?.receiptToken ?? submitted?.receiptToken;
+    if (submitted?.grievanceId == grievanceId &&
+        (submitted?.receiptToken.isNotEmpty ?? false)) {
+      return submitted!.receiptToken;
+    }
+    return null;
+  }
+
+  Future<void> sendTrackFeedback(String decision, {String? overrideReceiptToken}) async {
+    final status = trackResult;
+    if (status == null) return;
+    final token = (overrideReceiptToken != null && overrideReceiptToken.trim().isNotEmpty)
+        ? overrideReceiptToken.trim()
+        : receiptTokenFor(status.grievanceId);
     if (token == null || token.isEmpty) {
-      trackError = 'Receipt token is required to confirm or dispute.';
+      trackError = t('receiptRequired');
       notifyListeners();
       return;
     }
     trackBusy = true;
+    trackError = null;
     notifyListeners();
     try {
       await _api.sendFeedback(
@@ -388,7 +600,7 @@ class IntakeController extends ChangeNotifier {
       trackResult = await _api.getGrievance(status.grievanceId);
     } on ApiException catch (e) {
       trackError = e.isConflict
-          ? 'This grievance is not ready for confirm or dispute yet.'
+          ? t('notReadyForFeedback')
           : e.message;
     } catch (_) {
       trackError = t('networkError');
@@ -399,7 +611,8 @@ class IntakeController extends ChangeNotifier {
   }
 
   Future<void> resetSession() async {
-    await _stopLiveAudio();
+    tab = 0;
+    await _speech.cancel();
     draftId = null;
     streamToken = null;
     session = null;
@@ -408,9 +621,15 @@ class IntakeController extends ChangeNotifier {
     composerText = '';
     privacyRequested = false;
     dictating = false;
+    finishingDictation = false;
+    detectedSpeechLang = null;
+    _dictationTimer?.cancel();
     dictationReview = false;
-    liveMode = false;
+    locating = false;
+    uploadingPhotos = false;
+    uploadProgressText = null;
     errorBanner = null;
+    statusBanner = null;
     micBanner = null;
     notifyListeners();
   }
@@ -435,124 +654,12 @@ class IntakeController extends ChangeNotifier {
     if (_pendingRetryText != null) {
       composerText = _pendingRetryText!;
     }
-    if (liveMode) livePhase = LivePhase.listening;
-  }
-
-  Future<void> _listenLiveTurn() async {
-    if (!liveMode || liveMuted || _liveLooping) return;
-    _liveLooping = true;
-    livePhase = LivePhase.listening;
-    _heardVoice = false;
-    _lastVoiceAt = DateTime.now();
-    notifyListeners();
-    try {
-      await _speech.start(
-        onPartial: (partial, language) {
-          composerText = partial;
-          detectedSpeechLang = language;
-          notifyListeners();
-        },
-        onLevel: (level) {
-          audioLevel = level.clamp(0, 1);
-          if (level > 0.08) {
-            _heardVoice = true;
-            _lastVoiceAt = DateTime.now();
-          }
-          notifyListeners();
-        },
-        onUtteranceEnd: () {
-          unawaited(_finishLiveTurn());
-        },
-      );
-      _vadTimer?.cancel();
-      _vadTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (!liveMode || liveMuted || livePhase != LivePhase.listening) return;
-        final last = _lastVoiceAt;
-        if (_heardVoice &&
-            last != null &&
-            DateTime.now().difference(last) > const Duration(milliseconds: 1400)) {
-          unawaited(_finishLiveTurn());
-        }
-      });
-    } on SpeechCaptureException catch (e) {
-      micBanner = e.code == SpeechCaptureError.denied ? t('micDenied') : t('speechFailed');
-      livePhase = LivePhase.idle;
-      notifyListeners();
-    } finally {
-      _liveLooping = false;
-    }
-  }
-
-  Future<void> _finishLiveTurn() async {
-    if (!liveMode || livePhase != LivePhase.listening) return;
-    _vadTimer?.cancel();
-    livePhase = LivePhase.thinking;
-    notifyListeners();
-    String transcript = composerText.trim();
-    try {
-      final result = await _speech.stop();
-      if (result.transcript.trim().isNotEmpty) {
-        transcript = result.transcript.trim();
-        detectedSpeechLang = result.language;
-      }
-    } catch (_) {}
-    composerText = '';
-    if (transcript.isEmpty) {
-      if (liveMode && !liveMuted) await _listenLiveTurn();
-      return;
-    }
-    if (_isVoiceConfirm(transcript) && showConfirmCard) {
-      turns.add(ChatTurn(text: transcript, fromUser: true));
-      await confirmDraft();
-      if (submitted != null) {
-        await _speakAgent(
-          '${t('submitted')} ${submitted!.displayId}',
-          languageCode,
-        );
-      }
-      return;
-    }
-    await sendText(transcript, fromLive: true);
-    if (liveMode && !liveMuted && submitted == null) {
-      await _listenLiveTurn();
-    }
-  }
-
-  Future<void> _speakAgent(String text, String language) async {
-    if (!liveMode || text.trim().isEmpty || _tts == null) return;
-    livePhase = LivePhase.speaking;
-    notifyListeners();
-    try {
-      final bytes = await _api.synthesize(text, language);
-      await _tts.speak(bytes);
-    } catch (_) {
-      // Keep the loop going even if TTS fails.
-    }
-  }
-
-  bool _isVoiceConfirm(String text) {
-    final lower = text.toLowerCase();
-    return lower.contains('confirm') ||
-        lower.contains('submit') ||
-        lower.contains('हाँ जमा') ||
-        lower.contains('पुष्टि') ||
-        lower.contains('खात्री') ||
-        lower.contains('होय सादर');
-  }
-
-  Future<void> _stopLiveAudio() async {
-    _vadTimer?.cancel();
-    _liveLooping = false;
-    await _speech.cancel();
-    await _tts?.stop();
   }
 
   @override
   void dispose() {
     _dictationTimer?.cancel();
-    _vadTimer?.cancel();
     unawaited(_speech.dispose());
-    unawaited(_tts?.dispose() ?? Future<void>.value());
     _api.close();
     super.dispose();
   }

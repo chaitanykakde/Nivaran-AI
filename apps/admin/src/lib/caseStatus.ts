@@ -8,7 +8,7 @@
 //
 // This module is the SINGLE place that turns those machine fields into
 //   • a legible, traffic-light status  (humanStatus)
-//   • a plain-words processing timeline (buildStages)
+//   • plain-words stage names            (stageLabel)
 //   • friendly labels for the audit trail (auditLabel)
 // Nothing else in the UI should re-interpret the raw codes.
 // ---------------------------------------------------------------------------
@@ -69,6 +69,14 @@ export function humanStatus(g: StatusInput, tasks?: DepartmentTaskLike[]): Human
       hint: 'Corrective action recorded. Awaiting final closure.',
     }
 
+  if (status === 'RESOLVED_PENDING_ACK')
+    return {
+      key: 'pending_ack',
+      label: 'Awaiting citizen confirmation',
+      tone: 'brand',
+      hint: 'The department finished its work. The citizen has been asked to confirm.',
+    }
+
   // 2. Dispute / reopen always need a human — surface loudly.
   if (status === 'DISPUTED')
     return {
@@ -110,6 +118,14 @@ export function humanStatus(g: StatusInput, tasks?: DepartmentTaskLike[]): Human
     }
   }
 
+  if (status === 'WAITING_ON_DEPT')
+    return {
+      key: 'assigned_dept',
+      label: 'Assigned to department',
+      tone: 'amber',
+      hint: 'A department work order is open.',
+    }
+
   // 4. Explicit escalation / human queue.
   if (up(g.reason_code) === 'ESCALATED')
     return {
@@ -139,55 +155,20 @@ export function humanStatus(g: StatusInput, tasks?: DepartmentTaskLike[]): Human
   return { key: 'new', label: 'New', tone: 'slate', hint: 'Newly submitted — not yet routed.' }
 }
 
-// ---------------------------------------------------------------------------
-// Processing timeline — Submitted → Classified → (AI handling | Human review)
-// → Department task → Inspection → Resolved, in plain words.
-// ---------------------------------------------------------------------------
-
-export type StageState = 'done' | 'current' | 'pending' | 'skipped'
-
-export interface Stage {
-  key: string
-  label: string
-  state: StageState
+/** Labels for the stages the server computes; citizens see the same stages. */
+const STAGE_LABELS: Record<string, string> = {
+  submitted: 'Submitted',
+  assigned: 'Sent to department',
+  reopened: 'Reopened after dispute',
+  ai_review: 'AI review',
+  officer_review: 'Officer review',
+  inspection: 'Site inspection',
+  work: 'Work in progress',
+  confirmation: 'Citizen confirmation',
+  closed: 'Closed',
 }
 
-export function buildStages(g: StatusInput, tasks?: DepartmentTaskLike[]): Stage[] {
-  const status = up(g.status)
-  const resolved = status === 'RESOLVED' || status === 'CLOSED'
-  const taskList = tasks ?? []
-  const hasTask = taskList.length > 0
-  const anyTaskDone = taskList.some((t) => t.status === 'done')
-  const inspection = taskList.find((t) => isInspection(t.action_type))
-
-  const isHuman =
-    isHumanLane(g.routing_lane) ||
-    !!g.locked ||
-    status === 'DISPUTED' ||
-    status === 'REOPENED' ||
-    !!g.sensitive ||
-    !!g.identity_hiding
-
-  const handlingState: StageState = resolved || hasTask ? 'done' : 'current'
-  const taskState: StageState = anyTaskDone || resolved ? 'done' : hasTask ? 'current' : 'pending'
-  const inspectionState: StageState = inspection
-    ? inspection.status === 'done'
-      ? 'done'
-      : 'current'
-    : resolved
-      ? 'skipped'
-      : 'pending'
-  const resolvedState: StageState = resolved ? 'done' : anyTaskDone ? 'current' : 'pending'
-
-  return [
-    { key: 'submitted', label: 'Submitted', state: 'done' },
-    { key: 'classified', label: 'Classified', state: 'done' },
-    { key: 'handling', label: isHuman ? 'Human review' : 'AI handling', state: handlingState },
-    { key: 'task', label: 'Department task', state: taskState },
-    { key: 'inspection', label: 'Inspection', state: inspectionState },
-    { key: 'resolved', label: status === 'CLOSED' ? 'Closed' : 'Resolved', state: resolvedState },
-  ]
-}
+export const stageLabel = (key: string) => STAGE_LABELS[key] ?? prettify(key)
 
 // ---------------------------------------------------------------------------
 // Audit-code → friendly label. Translates the raw action strings written to
@@ -204,6 +185,11 @@ const AUDIT_LABELS: Record<string, string> = {
   'resolution.notify': 'Citizen notified',
   'resolution.citizen_confirm': 'Citizen confirmed fix',
   'resolution.auto_close': 'Auto-closed by AI',
+  'grievance.committed': 'Complaint submitted by citizen',
+  'grievance.feedback.confirm': 'Citizen confirmed the fix',
+  'grievance.feedback.dispute': 'Citizen said it is not fixed',
+  'comp2.reembed': 'Saved for future reference',
+  'officer.edit_case': 'Case details corrected',
   'officer.assign': 'Assigned to department',
   'officer.resolve': 'Resolved by officer',
   'officer.reopen': 'Reopened for review',
@@ -214,6 +200,15 @@ const AUDIT_LABELS: Record<string, string> = {
   'officer.request_evidence': 'Evidence requested',
   'officer.change_priority': 'Priority changed',
   'officer.escalate_to_authority': 'Escalated to authority',
+  'officer.incident_close': 'Resolved with its incident',
+  'officer.upload_resolution_proof': 'Completion photo uploaded',
+  'resolution.agent_plan': 'AI agent planned the work order',
+  'resolution.link_incident': 'Linked to incident',
+  'resolution.to_human': 'Sent to a human officer',
+  'resolution.close': 'Case closed',
+  'comp3.dispute_requeue': 'Reopened after citizen dispute',
+  'sla.breached': 'SLA breached, escalated to an officer',
+  'outbox.dispatched': 'Notification recorded',
 }
 
 export function auditLabel(action: string): string {

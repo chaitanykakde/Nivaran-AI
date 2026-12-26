@@ -36,6 +36,11 @@ class DraftCard {
     this.responsibleDepartmentId,
     this.broadLocationTaluka,
     this.broadLocationLocality,
+    this.address,
+    this.nearbyLandmark,
+    this.latitude,
+    this.longitude,
+    this.locationSource,
     this.urgency,
     this.privacyMode,
     this.anonRelayToken,
@@ -50,6 +55,11 @@ class DraftCard {
   final String? responsibleDepartmentId;
   final String? broadLocationTaluka;
   final String? broadLocationLocality;
+  final String? address;
+  final String? nearbyLandmark;
+  final double? latitude;
+  final double? longitude;
+  final String? locationSource;
   final String? urgency;
   final String? privacyMode;
   final String? anonRelayToken;
@@ -65,6 +75,11 @@ class DraftCard {
       responsibleDepartmentId: json['responsible_department_id'] as String?,
       broadLocationTaluka: json['broad_location_taluka'] as String?,
       broadLocationLocality: json['broad_location_locality'] as String?,
+      address: json['address'] as String?,
+      nearbyLandmark: json['nearby_landmark'] as String?,
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
+      locationSource: json['location_source'] as String?,
       urgency: json['urgency'] as String?,
       privacyMode: json['privacy_mode'] as String?,
       anonRelayToken: json['anon_relay_token'] as String?,
@@ -96,6 +111,8 @@ class DraftSessionResponse {
     this.intent,
     this.citizenMessage,
     this.fallbackReason,
+    this.uiActions = const [],
+    this.attachments = const [],
   });
 
   final String draftId;
@@ -113,6 +130,8 @@ class DraftSessionResponse {
   final String? intent;
   final String? citizenMessage;
   final String? fallbackReason;
+  final List<Map<String, dynamic>> uiActions;
+  final List<DraftAttachment> attachments;
 
   factory DraftSessionResponse.fromJson(Map<String, dynamic> json) {
     return DraftSessionResponse(
@@ -135,8 +154,16 @@ class DraftSessionResponse {
       intent: json['intent'] as String?,
       citizenMessage: json['citizen_message'] as String?,
       fallbackReason: json['fallback_reason'] as String?,
+      uiActions: _mapList(json['ui_actions']),
+      attachments: _attachmentList(json['attachments']),
     );
   }
+
+  bool get wantsLocation =>
+      uiActions.any((action) => action['type'] == 'REQUEST_LOCATION');
+
+  bool get wantsImages =>
+      uiActions.any((action) => action['type'] == 'REQUEST_IMAGES');
 
   String get agentText {
     final msg = (citizenMessage ?? '').trim();
@@ -149,6 +176,8 @@ class DraftSessionResponse {
     const skip = {
       'RESOLUTION_FEEDBACK',
       'STATUS_INQUIRY',
+      'OUT_OF_JURISDICTION',
+      'OUT_OF_SCOPE',
       'UNCLEAR_OR_NON_CIVIC',
       'OTHER',
     };
@@ -218,6 +247,56 @@ class ConfirmCommitResponse {
   }
 }
 
+class ResolutionPhoto {
+  const ResolutionPhoto({
+    required this.id,
+    required this.previewUrl,
+    required this.mimeType,
+    required this.sizeBytes,
+    this.caption,
+    this.uploadedAt,
+  });
+
+  final String id;
+  final String previewUrl;
+  final String mimeType;
+  final int sizeBytes;
+  final String? caption;
+  final DateTime? uploadedAt;
+
+  factory ResolutionPhoto.fromJson(Map<String, dynamic> json) {
+    return ResolutionPhoto(
+      id: json['id'] as String? ?? '',
+      previewUrl: json['preview_url'] as String? ?? '',
+      mimeType: json['mime_type'] as String? ?? 'image/png',
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      caption: json['caption'] as String?,
+      uploadedAt: _parseDate(json['uploaded_at']),
+    );
+  }
+}
+
+/// One step of a case, as shown to the citizen and the department alike.
+class CaseStage {
+  const CaseStage({required this.key, required this.state, this.at, this.dueAt, this.detail});
+
+  final String key;
+
+  /// done | current | pending
+  final String state;
+  final DateTime? at;
+  final DateTime? dueAt;
+  final String? detail;
+
+  factory CaseStage.fromJson(Map<String, dynamic> json) => CaseStage(
+        key: json['key'] as String? ?? '',
+        state: json['state'] as String? ?? 'pending',
+        at: _parseDate(json['at']),
+        dueAt: _parseDate(json['due_at']),
+        detail: json['detail'] as String?,
+      );
+}
+
 class GrievanceStatus {
   const GrievanceStatus({
     required this.grievanceId,
@@ -229,6 +308,20 @@ class GrievanceStatus {
     this.priority,
     this.scrubbedSummary,
     this.submittedAt,
+    this.resolutionText,
+    this.disputeCount = 0,
+    this.proofPhotoRequired = false,
+    this.routingLane,
+    this.solverPath,
+    this.incidentCode,
+    this.resolutionPhotos = const [],
+    this.currentStage,
+    this.stages = const [],
+    this.expectedBy,
+    this.lastUpdateAt,
+    this.handledBy,
+    this.handlingReasonCode,
+    this.departmentReasonCode,
   });
 
   final String grievanceId;
@@ -240,8 +333,33 @@ class GrievanceStatus {
   final String? priority;
   final String? scrubbedSummary;
   final DateTime? submittedAt;
+  final String? resolutionText;
+  final int disputeCount;
+  final bool proofPhotoRequired;
+  final String? routingLane;
+  final String? solverPath;
+  final String? incidentCode;
+  final List<ResolutionPhoto> resolutionPhotos;
+  final String? currentStage;
+  final List<CaseStage> stages;
+  final DateTime? expectedBy;
+  final DateTime? lastUpdateAt;
+  final String? handledBy;
+  final String? handlingReasonCode;
+  final String? departmentReasonCode;
 
   factory GrievanceStatus.fromJson(Map<String, dynamic> json) {
+    final rawPhotos = json['resolution_photos'];
+    final photos = <ResolutionPhoto>[];
+    if (rawPhotos is List) {
+      for (final item in rawPhotos) {
+        if (item is Map<String, dynamic>) {
+          photos.add(ResolutionPhoto.fromJson(item));
+        } else if (item is Map) {
+          photos.add(ResolutionPhoto.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
     return GrievanceStatus(
       grievanceId: json['grievance_id'] as String? ?? '',
       status: json['status'] as String? ?? 'SUBMITTED',
@@ -252,6 +370,23 @@ class GrievanceStatus {
       priority: json['priority'] as String?,
       scrubbedSummary: json['scrubbed_summary'] as String?,
       submittedAt: _parseDate(json['submitted_at']),
+      resolutionText: json['resolution_text'] as String?,
+      disputeCount: (json['dispute_count'] as num?)?.toInt() ?? 0,
+      proofPhotoRequired: json['proof_photo_required'] as bool? ?? false,
+      routingLane: json['routing_lane'] as String?,
+      solverPath: json['solver_path'] as String?,
+      incidentCode: json['incident_code'] as String?,
+      resolutionPhotos: photos,
+      currentStage: json['current_stage'] as String?,
+      stages: [
+        for (final item in (json['stages'] as List? ?? const []))
+          CaseStage.fromJson(Map<String, dynamic>.from(item as Map)),
+      ],
+      expectedBy: _parseDate(json['expected_by']),
+      lastUpdateAt: _parseDate(json['last_update_at']),
+      handledBy: json['handled_by'] as String?,
+      handlingReasonCode: json['handling_reason_code'] as String?,
+      departmentReasonCode: json['department_reason_code'] as String?,
     );
   }
 
@@ -314,6 +449,26 @@ class SavedReceipt {
   }
 }
 
+class DraftAttachment {
+  const DraftAttachment({
+    required this.id,
+    required this.previewUrl,
+    this.mimeType,
+  });
+
+  final String id;
+  final String previewUrl;
+  final String? mimeType;
+
+  factory DraftAttachment.fromJson(Map<String, dynamic> json) {
+    return DraftAttachment(
+      id: json['id'] as String? ?? '',
+      previewUrl: json['preview_url'] as String? ?? '',
+      mimeType: json['mime_type'] as String?,
+    );
+  }
+}
+
 class ChatTurn {
   ChatTurn({
     required this.text,
@@ -326,6 +481,22 @@ class ChatTurn {
   final bool fromUser;
   final String? languageBadge;
   final bool pending;
+}
+
+List<Map<String, dynamic>> _mapList(dynamic value) {
+  if (value is! List) return const [];
+  return value
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .toList();
+}
+
+List<DraftAttachment> _attachmentList(dynamic value) {
+  if (value is! List) return const [];
+  return value
+      .whereType<Map>()
+      .map((item) => DraftAttachment.fromJson(Map<String, dynamic>.from(item)))
+      .toList();
 }
 
 List<String> _stringList(dynamic value) {
@@ -347,6 +518,9 @@ String normalizeGrievanceId(String raw) {
   if (id.startsWith('#')) id = id.substring(1);
   if (id.startsWith('GRV')) return id;
   if (RegExp(r'^\d{4}-\d{6}$').hasMatch(id)) return 'GRV-$id';
+  if (RegExp(r'^\d{1,6}$').hasMatch(id)) {
+    return 'GRV-${DateTime.now().year}-${id.padLeft(6, '0')}';
+  }
   return id;
 }
 

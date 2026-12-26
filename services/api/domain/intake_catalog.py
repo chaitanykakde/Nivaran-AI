@@ -135,6 +135,21 @@ def load_intake_catalog() -> IntakeCatalog:
     return _CACHE
 
 
+OUT_OF_DISTRICT_PLACES = frozenset({
+    "pune", "mumbai", "bombay", "thane", "navi mumbai", "nagpur", "nashik",
+    "aurangabad", "chhatrapati sambhajinagar", "sambhajinagar", "latur",
+    "parbhani", "hingoli", "solapur", "kolhapur", "satara", "sangli",
+    "beed", "osmanabad", "dharashiv", "jalna", "akola", "amravati",
+    "yavatmal", "wardha", "chandrapur", "ahmednagar", "ahilyanagar",
+    "dhule", "jalgaon", "ratnagiri", "sindhudurg", "raigad", "palghar",
+    "hyderabad", "bengaluru", "bangalore", "delhi", "new delhi", "chennai",
+    "kolkata", "ahmedabad", "surat", "indore", "bhopal", "jaipur",
+    "nizamabad", "adilabad", "bidar", "gulbarga", "kalaburagi",
+    "पुणे", "मुंबई", "नागपूर", "नाशिक", "लातूर", "परभणी", "हिंगोली",
+    "औरंगाबाद", "छत्रपती संभाजीनगर", "हैदराबाद", "दिल्ली",
+})
+
+
 def resolve_taluka_query(query: str, catalog: IntakeCatalog | None = None) -> dict:
     catalog = catalog or load_intake_catalog()
     raw = (query or "").strip()
@@ -147,6 +162,20 @@ def resolve_taluka_query(query: str, catalog: IntakeCatalog | None = None) -> di
             "suggestions": [],
         }
     lowered = raw.lower()
+    for outside in OUT_OF_DISTRICT_PLACES:
+        if outside in lowered:
+            return {
+                "status": "OUT_OF_DISTRICT",
+                "taluka_id": None,
+                "canonical_name": None,
+                "matched_outside_place": raw,
+                "coverage": "Nanded district talukas T001-T016 only",
+                "suggested_portals": [
+                    "Aaple Sarkar Grievance Portal (grievances.maharashtra.gov.in)",
+                    "Local Municipal Corporation grievance portal",
+                    "CPGRAMS (pgportal.gov.in)",
+                ],
+            }
     suggestions = [
         {"taluka_id": tid, "canonical_name": name}
         for name, tid in catalog.talukas.items()

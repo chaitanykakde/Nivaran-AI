@@ -117,6 +117,78 @@ class ConfirmCard extends StatelessWidget {
                   label: controller.t('location'),
                   value: _location(card),
                 ),
+                if (card.latitude != null && card.longitude != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        key: const Key('gps-badge'),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppColors.emeraldSoft,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${controller.t('gpsPin')} (${card.latitude!.toStringAsFixed(5)}, ${card.longitude!.toStringAsFixed(5)})',
+                          style: const TextStyle(
+                            color: AppColors.emerald,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if ((session.attachments).isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final item in session.attachments)
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.network(
+                                controller.previewUrl(item),
+                                width: 72,
+                                height: 72,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  width: 72,
+                                  height: 72,
+                                  color: const Color(0xFFF1F5F9),
+                                  child: const Icon(Icons.image_outlined),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: -6,
+                              right: -6,
+                              child: InkWell(
+                                key: Key('confirm-remove-photo-${item.id}'),
+                                onTap: controller.busy
+                                    ? null
+                                    : () => controller.removeAttachment(item.id),
+                                borderRadius: BorderRadius.circular(999),
+                                child: Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: const BoxDecoration(
+                                    color: AppColors.rose,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.close, size: 14, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
                 if (session.needsLocationTriage ||
                     (card.broadLocationTaluka == null || card.broadLocationTaluka!.isEmpty))
                   Padding(
@@ -198,14 +270,17 @@ class ConfirmCard extends StatelessWidget {
   }
 
   String _location(DraftCard card) {
+    final locality = card.broadLocationLocality;
+    if (locality != null && locality.isNotEmpty) return locality;
     final taluka = card.broadLocationTaluka;
-    final landmark = card.broadLocationLocality;
-    if ((taluka == null || taluka.isEmpty) && (landmark == null || landmark.isEmpty)) {
-      return '—';
-    }
-    if (taluka == null || taluka.isEmpty) return landmark!;
-    if (landmark == null || landmark.isEmpty) return taluka;
-    return '$taluka • $landmark';
+    final address = card.address;
+    final landmark = card.nearbyLandmark;
+    final parts = <String>[
+      if (address != null && address.isNotEmpty) address,
+      if (landmark != null && landmark.isNotEmpty && landmark != address) landmark,
+      if (taluka != null && taluka.isNotEmpty) taluka,
+    ];
+    return parts.isEmpty ? '—' : parts.join(', ');
   }
 }
 

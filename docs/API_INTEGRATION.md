@@ -1,23 +1,19 @@
 # Nivaran AI — Client Integration Guide (Web & Mobile)
 
-For `apps/web` (Next.js PWA) and `apps/mobile` (Flutter) developers integrating the backend.
+For `apps/mobile` (Flutter citizen intake, web and Android) developers integrating the backend.
 All endpoints are **live and verified**.
 
 ## Base URL
 ```
 http://43.205.217.182:8000
 ```
-> Put this in an env var (`NEXT_PUBLIC_API_BASE_URL` / Flutter `--dart-define=API_BASE_URL=`).
+> Put this in Flutter `--dart-define=NIVARAN_API_BASE=`. Live web uses the CloudFront origin.
 > The dev instance's IP can change on restarts; don't hard-code it. Health check: `GET /health` → `{"status":"ok","service":"api","part":1}`.
 
 ## Client environment (dev) — this is ALL a client needs
 ```bash
-# web (apps/web)
-NEXT_PUBLIC_API_BASE_URL=http://43.205.217.182:8000
-NEXT_PUBLIC_DEEPGRAM_API_KEY=<your own Deepgram key>   # client-side STT
-# mobile (apps/mobile, via --dart-define)
-API_BASE_URL=http://43.205.217.182:8000
-DEEPGRAM_API_KEY=<your own Deepgram key>
+# Flutter citizen intake (apps/mobile, via --dart-define)
+NIVARAN_API_BASE=https://dq8boqvd8dkmu.cloudfront.net
 # ONLY if you build the officer/admin screen (not the citizen app)
 OFFICER_API_TOKEN=<officer token — request from the backend/ops team, never commit it>
 ```

@@ -236,8 +236,8 @@ class _OfficerHomeState extends State<OfficerHome> {
           child: ExpansionTile(
             tilePadding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
             childrenPadding: EdgeInsets.zero,
-            shape: const RoundedRectangleBorder(borderSide: BorderSide.none),
-            collapsedShape: const RoundedRectangleBorder(borderSide: BorderSide.none),
+            shape: const RoundedRectangleBorder(side: BorderSide.none),
+            collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
             leading: Container(
               width: 42,
               height: 42,
@@ -254,7 +254,7 @@ class _OfficerHomeState extends State<OfficerHome> {
                 StatusChip('${raw['category_id']}', tone: ChipTone.info),
                 StatusChip('${raw['taluka_id']}', icon: Icons.place_outlined),
                 StatusChip('${raw['status']}', tone: toneForStatus('${raw['status']}')),
-                StatusChip('${raw['member_count']} members', icon: Icons.groups_outlined),
+                StatusChip('${raw['member_count']} ${raw['member_count'] == 1 ? 'member' : 'members'}', icon: Icons.groups_outlined),
                 StatusChip('SLA ${shortTime(raw['sla_deadline'])}', tone: ChipTone.warn, icon: Icons.schedule),
               ]),
             ),

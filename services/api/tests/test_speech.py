@@ -46,8 +46,9 @@ def test_stt_returns_transcript_and_detected_language(monkeypatch):
 
     def fake_post(url, **kwargs):
         assert "listen" in url
-        assert kwargs["params"]["language"] == "multi"
-        assert kwargs["params"]["model"] == "nova-3"
+        assert ("language", "multi") in kwargs["params"]
+        assert ("model", "nova-3") in kwargs["params"]
+        assert ("keyterm", "Bhokar") in kwargs["params"]
         assert kwargs["content"] == b"webm-bytes"
         return _FakeResp(
             payload={
@@ -123,7 +124,13 @@ def test_parse_live_event_maps_interim_and_final():
     assert final["speech_final"] is True
     assert final["language"] == "mr"
     assert deepgram_speech.parse_live_event({"type": "UtteranceEnd"}) == {"type": "utterance_end"}
-    assert "encoding=linear16" in deepgram_speech.live_listen_url()
+    # A silent piece carries no language, so it can never reset the speaker to English.
+    silent = deepgram_speech.parse_live_event(
+        {"type": "Results", "is_final": True, "channel": {"alternatives": [{"transcript": ""}]}}
+    )
+    assert silent["language"] is None
+    url = deepgram_speech.live_listen_url()
+    assert "encoding=linear16" in url and "language=multi" in url and "keyterm=Kinwat" in url
 
 
 def test_live_stt_without_key_closes(monkeypatch):

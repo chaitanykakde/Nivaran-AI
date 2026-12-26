@@ -29,6 +29,7 @@ export interface BaseDict {
     dashboard: string
     grievances: string
     incidents: string
+    cases: string
     logs: string
     queue: string
     settings: string
@@ -365,8 +366,8 @@ const extra: ExtraDict = {
     logout: 'Sign out',
     incidentQueue: 'Incident queue',
     incidentQueueSub: 'Clustered grievances (#INC) in your scope — expand to see member cases',
-    directLane: 'Sensitive / direct lane',
-    directLaneSub: 'Sensitive, identity-hidden, disputed and human-queue grievances',
+    directLane: 'Grievance queue',
+    directLaneSub: 'Open cases for your department: human queue, AI Agent Lane, protected and disputed',
     members: 'members',
     expand: 'Expand',
     collapse: 'Collapse',
@@ -392,7 +393,7 @@ const extra: ExtraDict = {
     confidence: 'confidence',
     complaint: 'Complaint',
     readOnlyMode: 'Read-only',
-    readOnlyNote: 'Super Admin is read-only — officer actions are disabled.',
+    readOnlyNote: 'This account is view-only, so officer actions are disabled.',
     resolutionRequired: 'A resolution note (min. 3 characters) is required.',
     assignPlaceholder: 'Officer username (blank = assign to me)',
     assignSelf: 'Assign to me',
@@ -404,7 +405,7 @@ const extra: ExtraDict = {
   analytics: {
     title: 'District analytics',
     subtitle: 'Live volume, routing and queue-health metrics',
-    readOnlyBanner: 'Super Admin — read-only, district-wide view. Write actions are disabled.',
+    readOnlyBanner: 'View-only account. Officer actions are disabled.',
     volume: 'Volume',
     totalGrievances: 'Grievances',
     incidents: 'Incidents',
@@ -468,6 +469,8 @@ export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
   en: {
     SUBMITTED: 'Submitted',
     IN_REVIEW: 'In review',
+    WAITING_ON_DEPT: 'With department',
+    RESOLVED_PENDING_ACK: 'Awaiting citizen confirmation',
     RESOLVED: 'Resolved',
     DISPUTED: 'Disputed',
     REOPENED: 'Reopened',
@@ -476,6 +479,8 @@ export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
   hi: {
     SUBMITTED: 'प्रस्तुत',
     IN_REVIEW: 'समीक्षा में',
+    WAITING_ON_DEPT: 'विभाग के पास',
+    RESOLVED_PENDING_ACK: 'नागरिक की पुष्टि बाकी',
     RESOLVED: 'सुलझाया',
     DISPUTED: 'विवादित',
     REOPENED: 'पुनः खोला',
@@ -484,6 +489,8 @@ export const STATUS_LABELS: Record<Lang, Record<GrievanceStatus, string>> = {
   mr: {
     SUBMITTED: 'सादर',
     IN_REVIEW: 'पुनरावलोकनात',
+    WAITING_ON_DEPT: 'विभागाकडे',
+    RESOLVED_PENDING_ACK: 'नागरिकाच्या पुष्टीची प्रतीक्षा',
     RESOLVED: 'निराकरण',
     DISPUTED: 'विवादित',
     REOPENED: 'पुन्हा उघडले',
@@ -516,6 +523,7 @@ const en: BaseDict = {
     dashboard: 'Dashboard',
     grievances: 'Grievances',
     incidents: 'Incidents',
+    cases: 'Case history',
     logs: 'Activity log',
     queue: 'Review queue',
     settings: 'Settings',
@@ -682,9 +690,9 @@ const en: BaseDict = {
   },
   settings: {
     title: 'Settings',
-    subtitle: 'Phase 2 — officer accounts & RBAC (designed, not enabled in the demo)',
+    subtitle: 'Active officer session, department & taluka scope, and RBAC policy locks',
     phaseNote:
-      'Login/sign-up is intentionally omitted in phase 1. The real console authenticates via a server-side officer bearer token (never exposed to the browser).',
+      'Department-scoped officer accounts and read-only Super Admin RBAC are enforced server-side via signed bearer tokens.',
     apiMode: 'Data source',
     demo: 'Seed data (demo)',
     live: 'Live admin API',
@@ -704,6 +712,7 @@ const hi: BaseDict = {
     dashboard: 'डैशबोर्ड',
     grievances: 'शिकायतें',
     incidents: 'घटनाएँ',
+    cases: 'सभी मामले',
     logs: 'गतिविधि लॉग',
     queue: 'समीक्षा कतार',
     settings: 'सेटिंग्स',
@@ -870,9 +879,9 @@ const hi: BaseDict = {
   },
   settings: {
     title: 'सेटिंग्स',
-    subtitle: 'चरण 2 — अधिकारी खाते व RBAC (डिज़ाइन किया गया, डेमो में सक्षम नहीं)',
+    subtitle: 'सक्रिय अधिकारी सत्र, विभाग व तालुका दायरा, और RBAC नीति लॉक',
     phaseNote:
-      'चरण 1 में लॉगिन/साइन-अप जानबूझकर नहीं है। वास्तविक कंसोल सर्वर-साइड अधिकारी बियरर टोकन से प्रमाणित होता है (ब्राउज़र को कभी उजागर नहीं)।',
+      'विभाग-आधारित अधिकारी खाते और रीड-ओनली सुपर एडमिन RBAC सर्वर-साइड पर बियरर टोकन द्वारा लागू हैं।',
     apiMode: 'डेटा स्रोत',
     demo: 'सीड डेटा (डेमो)',
     live: 'लाइव एडमिन API',
@@ -892,6 +901,7 @@ const mr: BaseDict = {
     dashboard: 'डॅशबोर्ड',
     grievances: 'तक्रारी',
     incidents: 'घटना',
+    cases: 'सर्व प्रकरणे',
     logs: 'क्रियाकलाप नोंद',
     queue: 'पुनरावलोकन रांग',
     settings: 'सेटिंग्ज',
@@ -1058,9 +1068,9 @@ const mr: BaseDict = {
   },
   settings: {
     title: 'सेटिंग्ज',
-    subtitle: 'टप्पा 2 — अधिकारी खाती व RBAC (रचना केली, डेमोमध्ये सक्षम नाही)',
+    subtitle: 'सक्रिय अधिकारी सत्र, विभाग व तालुका मर्यादा, आणि RBAC धोरण लॉक',
     phaseNote:
-      'टप्पा 1 मध्ये लॉगिन/साइन-अप मुद्दाम वगळले आहे. खरे कन्सोल सर्व्हर-साइड अधिकारी बेअरर टोकनने प्रमाणित होते (ब्राउझरला कधीही उघड होत नाही).',
+      'विभाग-आधारित अधिकारी खाती आणि रीड-ओन्ली सुपर अ‍ॅडमिन RBAC सर्व्हर-साइडवर बेअरर टोकनद्वारे लागू आहेत.',
     apiMode: 'डेटा स्रोत',
     demo: 'सीड डेटा (डेमो)',
     live: 'लाइव्ह अ‍ॅडमिन API',

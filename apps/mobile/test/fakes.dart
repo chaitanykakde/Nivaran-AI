@@ -1,21 +1,42 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:nivaran_mobile/api/api_client.dart';
 import 'package:nivaran_mobile/api/models.dart';
+import 'package:nivaran_mobile/location/location_capture.dart';
+import 'package:nivaran_mobile/media/image_capture.dart';
 import 'package:nivaran_mobile/speech/speech_capture.dart';
 import 'package:nivaran_mobile/state/receipt_store.dart';
 
 class FakeApi implements NivaranApi {
-  FakeApi({this.startHandler, this.replyHandler, this.confirmHandler, this.statusHandler});
+  FakeApi({
+    this.startHandler,
+    this.replyHandler,
+    this.confirmHandler,
+    this.statusHandler,
+    this.locationHandler,
+    this.uploadHandler,
+    this.deleteAttachmentHandler,
+    this.finishAttachmentsHandler,
+  });
 
+  String? lastLanguage;
   int startCalls = 0;
   int replyCalls = 0;
   int confirmCalls = 0;
+  int locationCalls = 0;
+  int uploadCalls = 0;
+  int deleteAttachmentCalls = 0;
+  int finishAttachmentsCalls = 0;
   String? lastText;
   DraftSessionResponse Function(String text)? startHandler;
   DraftSessionResponse Function(String text)? replyHandler;
   ConfirmCommitResponse Function()? confirmHandler;
   GrievanceStatus Function(String id)? statusHandler;
+  DraftSessionResponse Function(double lat, double lng)? locationHandler;
+  DraftSessionResponse Function(Uint8List bytes, String filename, String mimeType)? uploadHandler;
+  DraftSessionResponse Function(String attachmentId)? deleteAttachmentHandler;
+  DraftSessionResponse Function()? finishAttachmentsHandler;
   ApiException? nextError;
 
   @override
@@ -33,6 +54,7 @@ class FakeApi implements NivaranApi {
     required String languageCode,
     bool privacyRequested = false,
   }) async {
+    lastLanguage = languageCode;
     startCalls++;
     lastText = text;
     if (nextError != null) throw nextError!;
@@ -70,6 +92,64 @@ class FakeApi implements NivaranApi {
           'submitted_at': '2026-12-26T00:00:00Z',
         });
   }
+
+  @override
+  Future<DraftSessionResponse> shareLocation({
+    required String draftId,
+    required String streamToken,
+    required double latitude,
+    required double longitude,
+    double? accuracyMeters,
+  }) async {
+    locationCalls++;
+    return locationHandler?.call(latitude, longitude) ??
+        session(status: 'NEEDS_INFO', message: 'Location received.');
+  }
+
+  @override
+  Future<DraftSessionResponse> uploadAttachment({
+    required String draftId,
+    required String streamToken,
+    required Uint8List bytes,
+    required String filename,
+    required String mimeType,
+  }) async {
+    uploadCalls++;
+    return uploadHandler?.call(bytes, filename, mimeType) ??
+        session(status: 'NEEDS_INFO', message: 'Photo attached.');
+  }
+
+  @override
+  Future<DraftSessionResponse> skipAttachments({
+    required String draftId,
+    required String streamToken,
+  }) async {
+    return session(status: 'AWAITING_CONFIRM', message: 'Please review.');
+  }
+
+  @override
+  Future<DraftSessionResponse> finishAttachments({
+    required String draftId,
+    required String streamToken,
+  }) async {
+    finishAttachmentsCalls++;
+    return finishAttachmentsHandler?.call() ??
+        session(status: 'AWAITING_CONFIRM', message: 'Please review.');
+  }
+
+  @override
+  Future<DraftSessionResponse> deleteAttachment({
+    required String draftId,
+    required String streamToken,
+    required String attachmentId,
+  }) async {
+    deleteAttachmentCalls++;
+    return deleteAttachmentHandler?.call(attachmentId) ??
+        session(status: 'NEEDS_INFO', message: 'Photo removed.');
+  }
+
+  @override
+  String attachmentUrl(String previewPath, {String? streamToken}) => previewPath;
 
   @override
   Future<GrievanceStatus> getGrievance(String grievanceId) async {
@@ -115,6 +195,8 @@ DraftSessionResponse session({
   bool isCompound = false,
   String? intent,
   String? privacyMode,
+  List<Map<String, dynamic>> uiActions = const [],
+  List<Map<String, dynamic>> attachments = const [],
 }) {
   return DraftSessionResponse.fromJson({
     'draft_id': draftId,
@@ -128,7 +210,9 @@ DraftSessionResponse session({
     'is_compound': isCompound,
     'intent': intent ?? 'NEW_GRIEVANCE',
     'privacy_mode': privacyMode,
-    'detected_language': 'mr',
+    'detected_language': 'en',
+    'ui_actions': uiActions,
+    'attachments': attachments,
     'draft_card': card ??
         {
           'category_id': 'C003',
@@ -142,14 +226,48 @@ DraftSessionResponse session({
   });
 }
 
+class FakeLocationCapture implements LocationCapture {
+  FakeLocationCapture({this.result, this.error});
+
+  LocationCaptureResult? result;
+  LocationCaptureException? error;
+
+  @override
+  Future<LocationCaptureResult> capture() async {
+    if (error != null) throw error!;
+    return result ??
+        const LocationCaptureResult(
+          latitude: 19.1538,
+          longitude: 77.3210,
+          accuracyMeters: 12,
+        );
+  }
+}
+
+class FakeImageCapture implements ImageCapture {
+  FakeImageCapture({this.galleryPhotos = const [], this.cameraPhoto});
+
+  List<PickedPhoto> galleryPhotos;
+  PickedPhoto? cameraPhoto;
+
+  @override
+  Future<List<PickedPhoto>> pickGallery({required int maxCount}) async {
+    return galleryPhotos.take(maxCount).toList();
+  }
+
+  @override
+  Future<PickedPhoto?> pickCamera() async => cameraPhoto;
+}
+
 class FakeSpeech implements SpeechCapture {
   FakeSpeech({this.transcript = 'Shivaji Chowk जवळ पाण्याची पाइपलाइन फुटली आहे'});
 
   final String transcript;
   bool listening = false;
+  Completer<void>? opening;
   int startCalls = 0;
   int stopCalls = 0;
-  void Function(String partial, String language)? _onPartial;
+  void Function(String partial, String? language)? _onPartial;
 
   @override
   bool get isListening => listening;
@@ -159,11 +277,11 @@ class FakeSpeech implements SpeechCapture {
 
   @override
   Future<void> start({
-    required void Function(String partial, String language) onPartial,
+    required void Function(String partial, String? language) onPartial,
     required void Function(double level) onLevel,
-    void Function()? onUtteranceEnd,
   }) async {
     startCalls++;
+    await opening?.future;
     listening = true;
     _onPartial = onPartial;
     onPartial(transcript, 'mr');

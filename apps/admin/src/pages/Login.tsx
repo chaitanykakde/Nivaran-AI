@@ -97,6 +97,33 @@ export default function Login() {
             <ShieldCheck className="h-3.5 w-3.5" />
             {t.auth.demoHint}
           </p>
+
+          <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
+            <div className="mb-2 text-center text-[11px] font-medium text-zinc-400">
+              Quick role switch (RBAC)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { label: 'Water · D002', user: 'officer.d002' },
+                { label: 'Electrical · D005', user: 'officer.d005' },
+                { label: 'Women Cell · D017', user: 'officer.d017' },
+                { label: 'Super Admin', user: 'superadmin' },
+              ].map((role) => (
+                <button
+                  key={role.user}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setUsername(role.user)
+                    setPassword(DEMO_OFFICER.password)
+                  }}
+                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-[11px] font-medium text-zinc-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/10"
+                >
+                  {role.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </form>
       </div>
     </div>

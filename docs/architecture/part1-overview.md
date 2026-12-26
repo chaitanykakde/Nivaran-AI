@@ -1,19 +1,18 @@
 # Part 1 architecture overview
 
-Part 1 lets a citizen file a grievance from the Web PWA or Flutter app. The backend accepts transcript and metadata, runs a short clarification loop, and later hands the confirmed grievance to async workers.
+Part 1 lets a citizen file a grievance from the Flutter intake app (web and Android). The backend accepts transcript and metadata, runs a short clarification loop, and later hands the confirmed grievance to async workers.
 
 ## Channels
 
 | Channel | Part 1 role |
 | --- | --- |
-| `apps/web` | Primary PWA: guest and logged-in intake, client Deepgram STT, receipt download |
-| `apps/mobile` | Flutter: offline-friendly metadata, camera/GPS, device or Deepgram STT |
+| `apps/mobile` | Flutter citizen intake: web at CloudFront `/` and Android; transcript + metadata only |
 | `services/adapters/whatsapp` | Parked. Not required to build or run Part 1 |
 
 ## Runtime pieces
 
 ```
-[ Web PWA / Flutter ]
+[ Flutter citizen intake ]
         |  transcript + metadata
         |  (no raw audio)
         v

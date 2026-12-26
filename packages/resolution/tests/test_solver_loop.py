@@ -134,6 +134,83 @@ def test_duplicates_detected_via_cluster():
     assert "GRV-2026-000002" in outcome.duplicates
 
 
+def test_human_queue_from_router_is_never_downgraded_to_ai_lane():
+    solver, store, _ = _solver()
+    _seed(
+        store,
+        gid="GRV-2026-000901",
+        category_id="C004",
+        responsible_department_id="D005",
+        routing_lane=LANE_HUMAN,
+        routing_reason_code="LOW_CONFIDENCE",
+    )
+    outcome = solver.solve("GRV-2026-000901")
+    assert outcome.lane == LANE_HUMAN
+    assert outcome.solver_path == SOLVER_PATH_HUMAN
+    assert outcome.reason_code == "LOW_CONFIDENCE"
+    g = store.get_grievance("GRV-2026-000901")
+    assert g["routing_lane"] == LANE_HUMAN
+    assert g["human_review"] is True
+    with pytest.raises(PermissionError):
+        solver.close_ticket("GRV-2026-000901", actor=ACTOR_AI_SYSTEM, ai_auto_closed=True)
+
+
+def test_autonomous_agent_uses_tools_rag_cluster_and_dispatches_to_department():
+    solver, store, _ = _solver()
+    _seed(
+        store,
+        gid="GRV-2026-000010",
+        category_id="C003",
+        responsible_department_id="D002",
+        status="RESOLVED",
+        resolution_text="Isolated main valve and replaced burst collar at Nanded bus stand.",
+    )
+    _seed(
+        store,
+        gid="GRV-2026-000910",
+        category_id="C003",
+        responsible_department_id="D002",
+        duplicate_cluster_id="INC-SURGE-1",
+        precedent_ids=["GRV-2026-000010"],
+        nearby_landmark="Nanded bus stand",
+        broad_location_taluka="Nanded",
+        priority="MEDIUM",
+    )
+    _seed(store, gid="GRV-2026-000911", duplicate_cluster_id="INC-SURGE-1", status="SUBMITTED")
+    _seed(store, gid="GRV-2026-000912", duplicate_cluster_id="INC-SURGE-1", status="SUBMITTED")
+
+    outcome = solver.solve("GRV-2026-000910")
+    assert outcome.lane == LANE_AI
+    assert outcome.solver_path == SOLVER_PATH_AI
+    assert outcome.task_id is not None
+    # Cluster surge (>=3 reports) upgrades priority to HIGH and dispatches department outbox.
+    g = store.get_grievance("GRV-2026-000910")
+    assert g["priority"] == "HIGH"
+    assert len(store.dispatches) == 1
+    assert store.dispatches[0]["department_id"] == "D002"
+    task = store.get_task(outcome.task_id)
+    assert "GRV-2026-000010" in (task.notes or "")
+    assert "Nanded bus stand" in (task.notes or "")
+    plan_audit = next(a for a in store.audit if a["action"] == "resolution.agent_plan")
+    assert "retrieve_rag_precedents" in plan_audit["metadata"]["tools_called"]
+    assert "forward_to_department" in plan_audit["metadata"]["tools_called"]
+
+
+def test_disputed_grievance_is_locked_to_human_path():
+    solver, store, _ = _solver()
+    _seed(
+        store,
+        gid="GRV-2026-000920",
+        category_id="C003",
+        responsible_department_id="D002",
+        dispute_count=2,
+    )
+    outcome = solver.solve("GRV-2026-000920")
+    assert outcome.lane == LANE_HUMAN
+    assert outcome.solver_path == SOLVER_PATH_HUMAN
+    assert outcome.reason_code == "DISPUTE_REOPEN"
+
+
 def _done(store, task_id):
     from nivaran_resolution.tasks import TASK_DONE as _D, TASK_IN_PROGRESS as _P
     store.set_task_status(task_id, _P)

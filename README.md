@@ -1,6 +1,6 @@
 # Nivaran AI
 
-Nivaran AI is a grievance-intake platform. **Part 1** is Web/App-first: citizens file a grievance from a Next.js PWA or Flutter app, the backend runs a short clarification loop, and the system stores transcript plus metadata. WhatsApp is reserved as a later channel.
+Nivaran AI is a grievance-intake platform. **Part 1** is Web/App-first: citizens file a grievance from the Flutter intake app (`apps/mobile`, also served as the CloudFront web UI), the backend runs a short clarification loop, and the system stores transcript plus metadata. WhatsApp is reserved as a later channel.
 
 This repository is a monorepo. Business logic is still thin: the folder layout, local stack, shared contracts, and low-credit AWS bootstrap are in place so later work can land in the right place.
 
@@ -14,7 +14,7 @@ This repository is a monorepo. Business logic is still thin: the folder layout, 
 | Local Docker stack (Postgres 16 + pgvector, API placeholder, worker placeholder) | Ready |
 | AWS bootstrap (S3 media bucket, SQS `grievance-submitted`, SQS `grievance-dlq`) | Applied in `nivaran-dev` |
 | Dev RDS Postgres 16 + pgvector, schema, and S3 seed | Applied in `nivaran-dev` |
-| FastAPI intake endpoints, LangGraph agent, Next.js PWA, Flutter app | Scaffold only |
+| FastAPI intake endpoints, LangGraph agent, Flutter citizen intake | Live on CloudFront |
 | WhatsApp adapter | Parked for Part 2+ |
 
 ## Repository layout
@@ -22,8 +22,7 @@ This repository is a monorepo. Business logic is still thin: the folder layout, 
 ```
 Nivaran-AI/
 ├── apps/
-│   ├── web/                     # Next.js PWA
-│   └── mobile/                  # Flutter app
+│   └── mobile/                  # Flutter citizen intake (web + Android)
 ├── services/
 │   ├── api/                     # FastAPI intake API
 │   ├── intake-agent/            # LangGraph intake agent

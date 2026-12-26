@@ -19,6 +19,11 @@ from outbox import Notification, SafeOutbox  # noqa: E402
 
 logger = logging.getLogger("nivaran.outbox")
 
+# CITIZEN_NOTIFY / DEPT_DISPATCH come from the resolution layer and officer
+# forwarding; NOTIFY_* come from the router. All share the same sandbox guard.
+DEPARTMENT_EVENT_TYPES = frozenset({"NOTIFY_DEPARTMENT", "DEPT_DISPATCH"})
+DISPATCH_EVENT_TYPES = ("NOTIFY_CITIZEN", "CITIZEN_NOTIFY", "NOTIFY_DEPARTMENT", "DEPT_DISPATCH")
+
 
 def relay_route_ready(limit: int = 20) -> int:
     """Publish PENDING ROUTE_READY rows to SQS route.ready. Routing marks SENT."""
@@ -69,13 +74,13 @@ def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
             SELECT event_id, event_type, aggregate_id, payload, idempotency_key
             FROM outbox_events
             WHERE status = 'PENDING'
-              AND event_type IN ('NOTIFY_CITIZEN', 'NOTIFY_DEPARTMENT')
+              AND event_type = ANY(%s)
               AND next_attempt_at <= NOW()
             ORDER BY next_attempt_at
             FOR UPDATE SKIP LOCKED
             LIMIT %s
             """,
-            (limit,),
+            (list(DISPATCH_EVENT_TYPES), limit),
         ).fetchall()
         for event_id, event_type, aggregate_id, payload, idem in rows:
             data = payload if isinstance(payload, dict) else json.loads(payload)
@@ -94,6 +99,9 @@ def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
                 )
                 continue
             dept_id = g[0] if not isinstance(g, dict) else g["responsible_department_id"]
+            if event_type in DEPARTMENT_EVENT_TYPES:
+                # A forward goes to the department named on the work order.
+                dept_id = data.get("department_id") or dept_id
             identity_hiding = g[1] if not isinstance(g, dict) else g["identity_hiding"]
             relay = g[2] if not isinstance(g, dict) else g["anon_relay_token"]
             real = conn.execute(
@@ -123,7 +131,7 @@ def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
                 INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
                 VALUES ('SYSTEM_WORKER', 'SYSTEM_WORKER', 'outbox-dispatcher', 'outbox.dispatched', %s, %s, %s::jsonb)
                 """,
-                (gid, "SANDBOXED" if result.sandboxed else "DELIVERED", json.dumps(result.as_meta())),
+                (gid, "SANDBOXED" if result.sandboxed else "DELIVERED", json.dumps({**result.as_meta(), "event_type": event_type})),
             )
             sent += 1
     return sent
