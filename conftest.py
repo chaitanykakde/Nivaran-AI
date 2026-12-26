@@ -22,6 +22,8 @@ for _key in (
     "GEMINI_API_KEY_BACKUP",
     "GOOGLE_API_KEY",
     "DEEPGRAM_API_KEY",
+    "BREVO_API_KEY",
+    "CITIZEN_EMAIL_ENABLED",
 ):
     os.environ.pop(_key, None)
 

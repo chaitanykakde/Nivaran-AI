@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from domain.draft_service import DraftServiceError
 
@@ -16,6 +17,24 @@ from deps import get_repo, get_service
 from domain.citizen_auth import optional_citizen
 
 router = APIRouter(prefix="/api/grievances", tags=["grievances"])
+
+
+class ReceiptStatusRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    receipt_token: str = Field(min_length=16, max_length=256)
+
+
+@router.post('/{grievance_id}/private-status', response_model=GrievanceStatusResponse)
+def private_status(grievance_id: str, req: ReceiptStatusRequest) -> GrievanceStatusResponse:
+    """Read-only capability verification for anonymous external integrations.
+
+    Raw receipts are supplied in the body, never query URLs or logs. Invalid and
+    nonexistent cases return the same error to avoid a verification oracle.
+    """
+    repo = get_repo()
+    if not repo.verify_receipt(grievance_id, req.receipt_token):
+        raise DraftServiceError('Valid case receipt required', 403)
+    return get_service().get_status(grievance_id)
 
 
 @router.get("/{grievance_id}", response_model=GrievanceStatusResponse)

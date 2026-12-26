@@ -171,7 +171,7 @@ def seed_database(csv_dir: Path, dsn: str, apply_ddl: bool = False) -> dict[str,
                     {**cat.__dict__, "responsible_department_id": dept_id},
                 )
 
-            for row in history:
+            for row in history if os.getenv("SEED_INCLUDE_HISTORY", "1") == "1" else []:
                 dept_id = loader.resolve_department(row.department_id, departments)
                 cur.execute(
                     """
@@ -216,7 +216,8 @@ def seed_database(csv_dir: Path, dsn: str, apply_ddl: bool = False) -> dict[str,
 
             playbook_sql = Path(__file__).resolve().parent / "sql" / "86-resolution_playbook.sql"
             cur.execute(playbook_sql.read_text(encoding="utf-8"))
-            _upsert_historical_grievances(cur, history, departments)
+            if os.getenv("SEED_INCLUDE_HISTORY", "1") == "1":
+                _upsert_historical_grievances(cur, history, departments)
             _seed_officer_accounts(cur)
 
             counts = {

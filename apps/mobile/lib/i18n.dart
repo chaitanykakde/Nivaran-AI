@@ -9,6 +9,18 @@ class Strings {
 
   static const Map<String, Map<String, String>> _all = {
     'en': {
+      'emailVerified':
+          "Email verified. You can now receive grievance status updates.",
+      'emailUpdatesHelp':
+          "Verify your email once to receive updates about your account-linked requests. Anonymous and confidential reports stay private.",
+      'verificationSent': "Check your inbox for a verification link.",
+      'verifyEmail': "Verify email for updates",
+      'accessTitle': "Your voice. A clear path to resolution.",
+      'accessBody':
+          "Sign in to keep your requests together and receive email updates. You can also report a concern anonymously.",
+      'anonymousAccessBody':
+          "Your report will be anonymous. Save the receipt to follow its progress and respond to updates.",
+      'continueAnonymously': "Continue anonymously",
       'proofAccess': 'Enter your receipt to view completion photos',
       'myCases': 'My cases',
       'signIn': 'Sign in',
@@ -28,7 +40,8 @@ class Strings {
       'appTitle': 'Nivaran-AI',
       'track': 'Track #GRV',
       'hero': 'How can I help with your area today?',
-      'heroSub': 'आज मी तुमच्या परिसरासाठी काय मदत करू शकतो? / मैं आज आपकी क्या मदद कर सकता हूँ?',
+      'heroSub':
+          'आज मी तुमच्या परिसरासाठी काय मदत करू शकतो? / मैं आज आपकी क्या मदद कर सकता हूँ?',
       'waterTitle': 'Water / Pipeline Issue',
       'waterBody': 'Leaks, low pressure, or no supply',
       'roadTitle': 'Streetlight / Road Damage',
@@ -45,20 +58,25 @@ class Strings {
       'reviewThenSend': 'Review or edit your text, then tap Send',
       'listeningDictation': 'Listening',
       'openingMic': 'Opening the microphone…',
-      'dictationHelp': 'Speak in Marathi, Hindi, or English. Pauses are fine. Press Stop when you finish.',
+      'dictationHelp':
+          'Speak in Marathi, Hindi, or English. Pauses are fine. Press Stop when you finish.',
       'editable': 'Editable',
-      'micDenied': 'Microphone permission is needed to dictate. You can still type your complaint.',
-      'speechFailed': 'Could not transcribe that clip. Please type or try again.',
+      'micDenied':
+          'Microphone permission is needed to dictate. You can still type your complaint.',
+      'speechFailed':
+          'Could not transcribe that clip. Please type or try again.',
       'reviewTitle': 'Review Before Filing',
       'confirm': 'Confirm & Submit',
       'editDetails': 'Edit Details',
-      'disclaimer': 'AI-assisted summary • You can edit any detail before submitting',
+      'disclaimer':
+          'AI-assisted summary • You can edit any detail before submitting',
       'category': 'Category',
       'department': 'Department',
       'location': 'Taluka & Landmark',
       'triage': 'Area Pending Officer Triage',
       'compound': 'D020 Joint Coordination',
-      'privacyBanner': 'Identity Protected • ANON Masked Relay • Assigned to Human Officer Only — Never Auto-Closed',
+      'privacyBanner':
+          'Identity Protected • ANON Masked Relay • Assigned to Human Officer Only — Never Auto-Closed',
       'submitted': 'Grievance Submitted',
       'routed': 'Submitted • Routed to Officer',
       'receiptId': 'Official Receipt ID',
@@ -87,10 +105,14 @@ class Strings {
       'locating': 'Getting location…',
       'enterManually': 'Enter Manually',
       'locationShared': 'Location shared',
-      'locationDenied': 'Location permission was denied. Allow location in browser/app settings, or type the area or landmark below.',
-      'locationDisabled': 'Location services are off. Enable GPS or type the area or landmark below.',
-      'locationTimeout': 'Could not get a GPS fix in time. Try again or type the area or landmark below.',
-      'locationInsecure': 'Location requires HTTPS or localhost. Open via http://localhost or type the area or landmark below.',
+      'locationDenied':
+          'Location permission was denied. Allow location in browser/app settings, or type the area or landmark below.',
+      'locationDisabled':
+          'Location services are off. Enable GPS or type the area or landmark below.',
+      'locationTimeout':
+          'Could not get a GPS fix in time. Try again or type the area or landmark below.',
+      'locationInsecure':
+          'Location requires HTTPS or localhost. Open via http://localhost or type the area or landmark below.',
       'attachPhoto': 'Attach Photos',
       'addMorePhotos': 'Add More Photos',
       'takePhoto': 'Camera',
@@ -121,11 +143,14 @@ class Strings {
       'incident': 'Group',
       'disputes': 'Times disputed',
       'yourComplaint': 'Your complaint',
-      'proofRequired': 'The department must upload a completion photo before closing this.',
+      'proofRequired':
+          'The department must upload a completion photo before closing this.',
       'isItFixed': 'Is the problem fixed?',
       'receiptToken': 'Receipt token',
-      'receiptRequired': 'Enter the receipt token you were given when you submitted this complaint.',
-      'notReadyForFeedback': 'This complaint is not ready for your confirmation yet.',
+      'receiptRequired':
+          'Enter the receipt token you were given when you submitted this complaint.',
+      'notReadyForFeedback':
+          'This complaint is not ready for your confirmation yet.',
       'actionTaken': 'Action taken by the department',
       'stage_submitted': 'Submitted',
       'stage_assigned': 'Sent to department',
@@ -140,33 +165,65 @@ class Strings {
       'stageHint_assigned': 'We are choosing the right department.',
       'stageHint_reopened': 'Your complaint is being looked at again.',
       'stageHint_ai_review': 'The AI agent is preparing the work order.',
-      'stageHint_officer_review': 'An officer is reviewing it and will decide the next step.',
-      'stageHint_inspection': 'The department has been asked to inspect the site.',
+      'stageHint_officer_review':
+          'An officer is reviewing it and will decide the next step.',
+      'stageHint_inspection':
+          'The department has been asked to inspect the site.',
       'stageHint_work': 'The department has been asked to do the work.',
-      'stageHint_confirmation': 'The department says it is done. Please tell us if it is fixed.',
+      'stageHint_confirmation':
+          'The department says it is done. Please tell us if it is fixed.',
       'stageHint_closed': 'This complaint is complete.',
       'detail_scheduled': 'Scheduled',
       'detail_in_progress': 'In progress',
       'detail_blocked': 'On hold',
-      'deptWhy_CATEGORY': '{dept} was chosen because it is responsible for this type of complaint: {category}.',
-      'deptWhy_FORWARDED': '{dept} was chosen because an officer forwarded the complaint to it.',
-      'deptWhy_MULTI_DEPT': '{dept} was chosen because more than one department is needed.',
-      'deptWhy_INDEPENDENT_REVIEW': '{dept} was chosen so that the review is independent.',
-      'aiWhy': 'The AI agent is handling it because it is a routine complaint. An officer takes over if you say it is not fixed or the deadline passes.',
-      'routingWhy': 'We are still deciding whether AI or an officer should handle it.',
-      'humanWhy_OTHER': 'An officer is handling it because it needs a human decision.',
-      'humanWhy_POLICY_LOCK_SENSITIVE': 'An officer is handling it because it is a sensitive matter.',
-      'humanWhy_POLICY_LOCK_IDENTITY_HIDING': 'An officer is handling it because your identity must stay protected.',
-      'humanWhy_D020_FALLBACK': 'An officer is handling it because no single department clearly owns it.',
-      'humanWhy_MULTI_DEPT_COORDINATION': 'An officer is handling it because departments must work together.',
-      'humanWhy_UNMAPPED_LOCATION_TRIAGE': 'An officer is handling it because the location needs checking.',
-      'humanWhy_LOW_CONFIDENCE': 'An officer is handling it because the AI was not sure enough.',
-      'humanWhy_DISPUTE_REOPEN': 'An officer is handling it because you said it was not fixed.',
-      'humanWhy_PROOF_REQUIRED': 'An officer is handling it because you disputed the fix. A completion photo is now required.',
-      'humanWhy_SLA_BREACH': 'An officer is handling it because the deadline passed.',
-      'humanWhy_ESCALATED': 'An officer is handling it because it was escalated to a higher authority.',
+      'deptWhy_CATEGORY':
+          '{dept} was chosen because it is responsible for this type of complaint: {category}.',
+      'deptWhy_FORWARDED':
+          '{dept} was chosen because an officer forwarded the complaint to it.',
+      'deptWhy_MULTI_DEPT':
+          '{dept} was chosen because more than one department is needed.',
+      'deptWhy_INDEPENDENT_REVIEW':
+          '{dept} was chosen so that the review is independent.',
+      'aiWhy':
+          'The AI agent is handling it because it is a routine complaint. An officer takes over if you say it is not fixed or the deadline passes.',
+      'routingWhy':
+          'We are still deciding whether AI or an officer should handle it.',
+      'humanWhy_OTHER':
+          'An officer is handling it because it needs a human decision.',
+      'humanWhy_POLICY_LOCK_SENSITIVE':
+          'An officer is handling it because it is a sensitive matter.',
+      'humanWhy_POLICY_LOCK_IDENTITY_HIDING':
+          'An officer is handling it because your identity must stay protected.',
+      'humanWhy_D020_FALLBACK':
+          'An officer is handling it because no single department clearly owns it.',
+      'humanWhy_MULTI_DEPT_COORDINATION':
+          'An officer is handling it because departments must work together.',
+      'humanWhy_UNMAPPED_LOCATION_TRIAGE':
+          'An officer is handling it because the location needs checking.',
+      'humanWhy_LOW_CONFIDENCE':
+          'An officer is handling it because the AI was not sure enough.',
+      'humanWhy_DISPUTE_REOPEN':
+          'An officer is handling it because you said it was not fixed.',
+      'humanWhy_PROOF_REQUIRED':
+          'An officer is handling it because you disputed the fix. A completion photo is now required.',
+      'humanWhy_SLA_BREACH':
+          'An officer is handling it because the deadline passed.',
+      'humanWhy_ESCALATED':
+          'An officer is handling it because it was escalated to a higher authority.',
     },
     'hi': {
+      'emailVerified':
+          "ईमेल सत्यापित है। अब शिकायत की स्थिति के अपडेट मिलेंगे।",
+      'emailUpdatesHelp':
+          "अपनी शिकायतों के अपडेट पाने के लिए ईमेल सत्यापित करें। गुमनाम और गोपनीय शिकायतें निजी रहेंगी।",
+      'verificationSent': "सत्यापन लिंक के लिए अपना इनबॉक्स देखें।",
+      'verifyEmail': "अपडेट के लिए ईमेल सत्यापित करें",
+      'accessTitle': "आपकी आवाज़, समाधान की ओर।",
+      'accessBody':
+          "अपनी शिकायतें एक जगह देखने और ईमेल अपडेट पाने के लिए साइन इन करें। आप गुमनाम शिकायत भी कर सकते हैं।",
+      'anonymousAccessBody':
+          "आपकी शिकायत गुमनाम रहेगी। स्थिति देखने और प्रतिक्रिया देने के लिए पावती सहेजें।",
+      'continueAnonymously': "गुमनाम रूप से जारी रखें",
       'proofAccess': 'काम पूरा होने की फ़ोटो देखने के लिए रसीद दर्ज करें',
       'myCases': 'मेरे मामले',
       'signIn': 'साइन इन करें',
@@ -176,7 +233,8 @@ class Strings {
       'password': 'पासवर्ड',
       'anonymousReport': 'गुमनाम शिकायत करें',
       'filingAnonymously': 'गुमनाम शिकायत दर्ज हो रही है',
-      'accountHelp': 'अपने मामलों का इतिहास देखने और सहेजने के लिए साइन इन करें।',
+      'accountHelp':
+          'अपने मामलों का इतिहास देखने और सहेजने के लिए साइन इन करें।',
       'linkCase': 'पुराना मामला जोड़ें',
       'refreshCases': 'रीफ़्रेश करें',
       'noCases': 'इस खाते से कोई मामला जुड़ा नहीं है।',
@@ -203,9 +261,11 @@ class Strings {
       'reviewThenSend': 'पाठ जाँचें या सुधारें, फिर भेजें दबाएँ',
       'listeningDictation': 'सुन रहा हूँ',
       'openingMic': 'माइक्रोफ़ोन चालू हो रहा है…',
-      'dictationHelp': 'मराठी, हिंदी या अंग्रेज़ी में बोलें। बीच में रुक सकते हैं। पूरा होने पर रोकें दबाएँ।',
+      'dictationHelp':
+          'मराठी, हिंदी या अंग्रेज़ी में बोलें। बीच में रुक सकते हैं। पूरा होने पर रोकें दबाएँ।',
       'editable': 'संपादन योग्य',
-      'micDenied': 'डिक्टेशन के लिए माइक्रोफ़ोन अनुमति चाहिए। आप टाइप भी कर सकते हैं।',
+      'micDenied':
+          'डिक्टेशन के लिए माइक्रोफ़ोन अनुमति चाहिए। आप टाइप भी कर सकते हैं।',
       'speechFailed': 'आवाज़ समझ नहीं आई। कृपया टाइप करें या फिर कोशिश करें।',
       'reviewTitle': 'दर्ज करने से पहले जाँचें',
       'confirm': 'पुष्टि करें और जमा करें',
@@ -216,7 +276,8 @@ class Strings {
       'location': 'तालुका और स्थान',
       'triage': 'क्षेत्र अधिकारी समीक्षा में',
       'compound': 'D020 संयुक्त समन्वय',
-      'privacyBanner': 'पहचान सुरक्षित • ANON मास्क्ड रिले • केवल मानव अधिकारी — कभी ऑटो-क्लोज नहीं',
+      'privacyBanner':
+          'पहचान सुरक्षित • ANON मास्क्ड रिले • केवल मानव अधिकारी — कभी ऑटो-क्लोज नहीं',
       'submitted': 'शिकायत जमा हो गई',
       'routed': 'जमा • अधिकारी को भेजी गई',
       'receiptId': 'आधिकारिक रसीद संख्या',
@@ -245,10 +306,14 @@ class Strings {
       'locating': 'स्थान प्राप्त किया जा रहा है…',
       'enterManually': 'खुद लिखें',
       'locationShared': 'स्थान साझा किया गया',
-      'locationDenied': 'स्थान की अनुमति नहीं मिली। ब्राउज़र/ऐप सेटिंग में अनुमति दें, या नीचे इलाका/लैंडमार्क लिखें।',
-      'locationDisabled': 'लोकेशन सेवा बंद है। GPS चालू करें या नीचे इलाका/लैंडमार्क लिखें।',
-      'locationTimeout': 'समय पर GPS स्थान नहीं मिला। फिर प्रयास करें या नीचे इलाका/लैंडमार्क लिखें।',
-      'locationInsecure': 'लोकेशन के लिए HTTPS या localhost ज़रूरी है। कृपया नीचे इलाका/लैंडमार्क लिखें।',
+      'locationDenied':
+          'स्थान की अनुमति नहीं मिली। ब्राउज़र/ऐप सेटिंग में अनुमति दें, या नीचे इलाका/लैंडमार्क लिखें।',
+      'locationDisabled':
+          'लोकेशन सेवा बंद है। GPS चालू करें या नीचे इलाका/लैंडमार्क लिखें।',
+      'locationTimeout':
+          'समय पर GPS स्थान नहीं मिला। फिर प्रयास करें या नीचे इलाका/लैंडमार्क लिखें।',
+      'locationInsecure':
+          'लोकेशन के लिए HTTPS या localhost ज़रूरी है। कृपया नीचे इलाका/लैंडमार्क लिखें।',
       'attachPhoto': 'फोटो जोड़ें',
       'addMorePhotos': 'और फोटो जोड़ें',
       'takePhoto': 'कैमरा',
@@ -279,7 +344,8 @@ class Strings {
       'incident': 'समूह',
       'disputes': 'कितनी बार आपत्ति',
       'yourComplaint': 'आपकी शिकायत',
-      'proofRequired': 'बंद करने से पहले विभाग को काम पूरा होने की फ़ोटो देनी होगी।',
+      'proofRequired':
+          'बंद करने से पहले विभाग को काम पूरा होने की फ़ोटो देनी होगी।',
       'isItFixed': 'क्या समस्या ठीक हो गई?',
       'receiptToken': 'रसीद टोकन',
       'receiptRequired': 'शिकायत जमा करते समय मिला रसीद टोकन लिखें।',
@@ -301,30 +367,58 @@ class Strings {
       'stageHint_officer_review': 'अधिकारी समीक्षा करके अगला कदम तय करेंगे।',
       'stageHint_inspection': 'विभाग को स्थल निरीक्षण के लिए कहा गया है।',
       'stageHint_work': 'विभाग को काम करने के लिए कहा गया है।',
-      'stageHint_confirmation': 'विभाग के अनुसार काम पूरा है। कृपया बताएं कि समस्या ठीक हुई या नहीं।',
+      'stageHint_confirmation':
+          'विभाग के अनुसार काम पूरा है। कृपया बताएं कि समस्या ठीक हुई या नहीं।',
       'stageHint_closed': 'यह शिकायत पूरी हो गई है।',
       'detail_scheduled': 'निर्धारित',
       'detail_in_progress': 'जारी',
       'detail_blocked': 'रुका हुआ',
-      'deptWhy_CATEGORY': '{dept} चुना गया क्योंकि इस तरह की शिकायत उसी की ज़िम्मेदारी है: {category}।',
-      'deptWhy_FORWARDED': '{dept} चुना गया क्योंकि अधिकारी ने शिकायत वहाँ भेजी।',
-      'deptWhy_MULTI_DEPT': '{dept} चुना गया क्योंकि एक से अधिक विभागों की ज़रूरत है।',
-      'deptWhy_INDEPENDENT_REVIEW': '{dept} चुना गया ताकि समीक्षा निष्पक्ष रहे।',
-      'aiWhy': 'यह सामान्य शिकायत है, इसलिए एआई एजेंट इसे देख रहा है। समस्या ठीक न होने या समय बीतने पर अधिकारी इसे संभालेंगे।',
+      'deptWhy_CATEGORY':
+          '{dept} चुना गया क्योंकि इस तरह की शिकायत उसी की ज़िम्मेदारी है: {category}।',
+      'deptWhy_FORWARDED':
+          '{dept} चुना गया क्योंकि अधिकारी ने शिकायत वहाँ भेजी।',
+      'deptWhy_MULTI_DEPT':
+          '{dept} चुना गया क्योंकि एक से अधिक विभागों की ज़रूरत है।',
+      'deptWhy_INDEPENDENT_REVIEW':
+          '{dept} चुना गया ताकि समीक्षा निष्पक्ष रहे।',
+      'aiWhy':
+          'यह सामान्य शिकायत है, इसलिए एआई एजेंट इसे देख रहा है। समस्या ठीक न होने या समय बीतने पर अधिकारी इसे संभालेंगे।',
       'routingWhy': 'अभी तय हो रहा है कि इसे एआई देखेगा या अधिकारी।',
-      'humanWhy_OTHER': 'अधिकारी इसे देख रहे हैं क्योंकि इसमें मानवीय निर्णय चाहिए।',
-      'humanWhy_POLICY_LOCK_SENSITIVE': 'अधिकारी इसे देख रहे हैं क्योंकि यह संवेदनशील मामला है।',
-      'humanWhy_POLICY_LOCK_IDENTITY_HIDING': 'अधिकारी इसे देख रहे हैं क्योंकि आपकी पहचान सुरक्षित रखनी है।',
-      'humanWhy_D020_FALLBACK': 'अधिकारी इसे देख रहे हैं क्योंकि कोई एक विभाग स्पष्ट नहीं है।',
-      'humanWhy_MULTI_DEPT_COORDINATION': 'अधिकारी इसे देख रहे हैं क्योंकि कई विभागों को साथ काम करना है।',
-      'humanWhy_UNMAPPED_LOCATION_TRIAGE': 'अधिकारी इसे देख रहे हैं क्योंकि स्थान की जाँच करनी है।',
-      'humanWhy_LOW_CONFIDENCE': 'अधिकारी इसे देख रहे हैं क्योंकि एआई पूरी तरह निश्चित नहीं था।',
-      'humanWhy_DISPUTE_REOPEN': 'अधिकारी इसे देख रहे हैं क्योंकि आपने बताया कि समस्या ठीक नहीं हुई।',
-      'humanWhy_PROOF_REQUIRED': 'अधिकारी इसे देख रहे हैं क्योंकि आपने आपत्ति की। अब काम पूरा होने की फ़ोटो ज़रूरी है।',
+      'humanWhy_OTHER':
+          'अधिकारी इसे देख रहे हैं क्योंकि इसमें मानवीय निर्णय चाहिए।',
+      'humanWhy_POLICY_LOCK_SENSITIVE':
+          'अधिकारी इसे देख रहे हैं क्योंकि यह संवेदनशील मामला है।',
+      'humanWhy_POLICY_LOCK_IDENTITY_HIDING':
+          'अधिकारी इसे देख रहे हैं क्योंकि आपकी पहचान सुरक्षित रखनी है।',
+      'humanWhy_D020_FALLBACK':
+          'अधिकारी इसे देख रहे हैं क्योंकि कोई एक विभाग स्पष्ट नहीं है।',
+      'humanWhy_MULTI_DEPT_COORDINATION':
+          'अधिकारी इसे देख रहे हैं क्योंकि कई विभागों को साथ काम करना है।',
+      'humanWhy_UNMAPPED_LOCATION_TRIAGE':
+          'अधिकारी इसे देख रहे हैं क्योंकि स्थान की जाँच करनी है।',
+      'humanWhy_LOW_CONFIDENCE':
+          'अधिकारी इसे देख रहे हैं क्योंकि एआई पूरी तरह निश्चित नहीं था।',
+      'humanWhy_DISPUTE_REOPEN':
+          'अधिकारी इसे देख रहे हैं क्योंकि आपने बताया कि समस्या ठीक नहीं हुई।',
+      'humanWhy_PROOF_REQUIRED':
+          'अधिकारी इसे देख रहे हैं क्योंकि आपने आपत्ति की। अब काम पूरा होने की फ़ोटो ज़रूरी है।',
       'humanWhy_SLA_BREACH': 'अधिकारी इसे देख रहे हैं क्योंकि समय सीमा बीत गई।',
-      'humanWhy_ESCALATED': 'अधिकारी इसे देख रहे हैं क्योंकि मामला उच्च अधिकारी को भेजा गया।',
+      'humanWhy_ESCALATED':
+          'अधिकारी इसे देख रहे हैं क्योंकि मामला उच्च अधिकारी को भेजा गया।',
     },
     'mr': {
+      'emailVerified':
+          "ईमेल पडताळला आहे. आता तक्रारीच्या स्थितीचे अपडेट मिळतील.",
+      'emailUpdatesHelp':
+          "तक्रारींचे अपडेट मिळवण्यासाठी ईमेल पडताळा. निनावी आणि गोपनीय तक्रारी खाजगी राहतील.",
+      'verificationSent': "पडताळणी लिंकसाठी तुमचा इनबॉक्स तपासा.",
+      'verifyEmail': "अपडेटसाठी ईमेल पडताळा",
+      'accessTitle': "तुमचा आवाज, समाधानाचा मार्ग.",
+      'accessBody':
+          "तुमच्या तक्रारी एकत्र पाहण्यासाठी आणि ईमेल अपडेट मिळवण्यासाठी साइन इन करा. तुम्ही निनावी तक्रारही करू शकता.",
+      'anonymousAccessBody':
+          "तुमची तक्रार निनावी राहील. स्थिती पाहण्यासाठी आणि प्रतिसाद देण्यासाठी पावती जतन करा.",
+      'continueAnonymously': "निनावी पुढे जा",
       'proofAccess': 'काम पूर्ण झाल्याचे फोटो पाहण्यासाठी पावती प्रविष्ट करा',
       'myCases': 'माझी प्रकरणे',
       'signIn': 'साइन इन करा',
@@ -334,7 +428,8 @@ class Strings {
       'password': 'पासवर्ड',
       'anonymousReport': 'निनावी तक्रार करा',
       'filingAnonymously': 'निनावी तक्रार नोंदवत आहात',
-      'accountHelp': 'आपल्या प्रकरणांचा इतिहास जतन करण्यासाठी आणि पाहण्यासाठी साइन इन करा.',
+      'accountHelp':
+          'आपल्या प्रकरणांचा इतिहास जतन करण्यासाठी आणि पाहण्यासाठी साइन इन करा.',
       'linkCase': 'जुने प्रकरण जोडा',
       'refreshCases': 'रीफ्रेश करा',
       'noCases': 'या खात्याशी कोणतेही प्रकरण जोडलेले नाही.',
@@ -361,10 +456,13 @@ class Strings {
       'reviewThenSend': 'मजकूर तपासा किंवा बदला, मग पाठवा दाबा',
       'listeningDictation': 'ऐकत आहे',
       'openingMic': 'मायक्रोफोन सुरू होत आहे…',
-      'dictationHelp': 'मराठी, हिंदी किंवा इंग्रजीत बोला. मध्ये थांबलात तरी चालेल. झाल्यावर थांबवा दाबा.',
+      'dictationHelp':
+          'मराठी, हिंदी किंवा इंग्रजीत बोला. मध्ये थांबलात तरी चालेल. झाल्यावर थांबवा दाबा.',
       'editable': 'संपादनयोग्य',
-      'micDenied': 'डिक्टेशनसाठी मायक्रोफोन परवानगी हवी. तुम्ही टाइपही करू शकता.',
-      'speechFailed': 'आवाज समजला नाही. कृपया टाइप करा किंवा पुन्हा प्रयत्न करा.',
+      'micDenied':
+          'डिक्टेशनसाठी मायक्रोफोन परवानगी हवी. तुम्ही टाइपही करू शकता.',
+      'speechFailed':
+          'आवाज समजला नाही. कृपया टाइप करा किंवा पुन्हा प्रयत्न करा.',
       'reviewTitle': 'नोंदवण्यापूर्वी तपासा',
       'confirm': 'खात्री करा आणि सादर करा',
       'editDetails': 'तपशील बदला',
@@ -374,7 +472,8 @@ class Strings {
       'location': 'तालुका आणि ठिकाण',
       'triage': 'परिसर अधिकारी तपासणीत',
       'compound': 'D020 संयुक्त समन्वय',
-      'privacyBanner': 'ओळख सुरक्षित • ANON मास्क्ड रिले • फक्त मानवी अधिकारी — कधीही ऑटो-क्लोज नाही',
+      'privacyBanner':
+          'ओळख सुरक्षित • ANON मास्क्ड रिले • फक्त मानवी अधिकारी — कधीही ऑटो-क्लोज नाही',
       'submitted': 'तक्रार सादर झाली',
       'routed': 'सादर • अधिकाऱ्याकडे पाठवली',
       'receiptId': 'अधिकृत पावती क्रमांक',
@@ -403,10 +502,14 @@ class Strings {
       'locating': 'स्थान मिळवत आहे…',
       'enterManually': 'स्वतः लिहा',
       'locationShared': 'स्थान शेअर केले',
-      'locationDenied': 'स्थानाची परवानगी मिळाली नाही. ब्राउझर/अॅप सेटिंगमध्ये परवानगी द्या किंवा खाली परिसर/खूण लिहा.',
-      'locationDisabled': 'लोकेशन सेवा बंद आहे. GPS सुरू करा किंवा खाली परिसर/खूण लिहा.',
-      'locationTimeout': 'वेळेत GPS स्थान मिळाले नाही. पुन्हा प्रयत्न करा किंवा खाली परिसर/खूण लिहा.',
-      'locationInsecure': 'लोकेशनसाठी HTTPS किंवा localhost आवश्यक आहे. कृपया खाली परिसर/खूण लिहा.',
+      'locationDenied':
+          'स्थानाची परवानगी मिळाली नाही. ब्राउझर/अॅप सेटिंगमध्ये परवानगी द्या किंवा खाली परिसर/खूण लिहा.',
+      'locationDisabled':
+          'लोकेशन सेवा बंद आहे. GPS सुरू करा किंवा खाली परिसर/खूण लिहा.',
+      'locationTimeout':
+          'वेळेत GPS स्थान मिळाले नाही. पुन्हा प्रयत्न करा किंवा खाली परिसर/खूण लिहा.',
+      'locationInsecure':
+          'लोकेशनसाठी HTTPS किंवा localhost आवश्यक आहे. कृपया खाली परिसर/खूण लिहा.',
       'attachPhoto': 'फोटो जोडा',
       'addMorePhotos': 'अजून फोटो जोडा',
       'takePhoto': 'कॅमेरा',
@@ -437,7 +540,8 @@ class Strings {
       'incident': 'गट',
       'disputes': 'किती वेळा हरकत',
       'yourComplaint': 'तुमची तक्रार',
-      'proofRequired': 'बंद करण्यापूर्वी विभागाने काम पूर्ण झाल्याचा फोटो देणे आवश्यक आहे.',
+      'proofRequired':
+          'बंद करण्यापूर्वी विभागाने काम पूर्ण झाल्याचा फोटो देणे आवश्यक आहे.',
       'isItFixed': 'समस्या सुटली का?',
       'receiptToken': 'पावती टोकन',
       'receiptRequired': 'तक्रार नोंदवताना मिळालेले पावती टोकन लिहा.',
@@ -459,26 +563,39 @@ class Strings {
       'stageHint_officer_review': 'अधिकारी तपासून पुढील पाऊल ठरवतील.',
       'stageHint_inspection': 'विभागाला स्थळ पाहणी करण्यास सांगितले आहे.',
       'stageHint_work': 'विभागाला काम करण्यास सांगितले आहे.',
-      'stageHint_confirmation': 'विभागाच्या मते काम पूर्ण आहे. समस्या सुटली का ते सांगा.',
+      'stageHint_confirmation':
+          'विभागाच्या मते काम पूर्ण आहे. समस्या सुटली का ते सांगा.',
       'stageHint_closed': 'ही तक्रार पूर्ण झाली आहे.',
       'detail_scheduled': 'नियोजित',
       'detail_in_progress': 'सुरू आहे',
       'detail_blocked': 'थांबले आहे',
-      'deptWhy_CATEGORY': '{dept} निवडला कारण अशा तक्रारींची जबाबदारी त्यांची आहे: {category}.',
-      'deptWhy_FORWARDED': '{dept} निवडला कारण अधिकाऱ्याने तक्रार तिकडे पाठवली.',
-      'deptWhy_MULTI_DEPT': '{dept} निवडला कारण एकापेक्षा जास्त विभागांची गरज आहे.',
-      'deptWhy_INDEPENDENT_REVIEW': '{dept} निवडला जेणेकरून तपासणी निष्पक्ष राहील.',
-      'aiWhy': 'ही नेहमीची तक्रार असल्याने एआय एजंट पाहत आहे. समस्या न सुटल्यास किंवा मुदत संपल्यास अधिकारी ती हाती घेतील.',
+      'deptWhy_CATEGORY':
+          '{dept} निवडला कारण अशा तक्रारींची जबाबदारी त्यांची आहे: {category}.',
+      'deptWhy_FORWARDED':
+          '{dept} निवडला कारण अधिकाऱ्याने तक्रार तिकडे पाठवली.',
+      'deptWhy_MULTI_DEPT':
+          '{dept} निवडला कारण एकापेक्षा जास्त विभागांची गरज आहे.',
+      'deptWhy_INDEPENDENT_REVIEW':
+          '{dept} निवडला जेणेकरून तपासणी निष्पक्ष राहील.',
+      'aiWhy':
+          'ही नेहमीची तक्रार असल्याने एआय एजंट पाहत आहे. समस्या न सुटल्यास किंवा मुदत संपल्यास अधिकारी ती हाती घेतील.',
       'routingWhy': 'ही तक्रार एआय पाहील की अधिकारी, हे ठरत आहे.',
       'humanWhy_OTHER': 'अधिकारी पाहत आहेत कारण येथे मानवी निर्णय हवा आहे.',
-      'humanWhy_POLICY_LOCK_SENSITIVE': 'अधिकारी पाहत आहेत कारण ही संवेदनशील बाब आहे.',
-      'humanWhy_POLICY_LOCK_IDENTITY_HIDING': 'अधिकारी पाहत आहेत कारण तुमची ओळख सुरक्षित ठेवायची आहे.',
+      'humanWhy_POLICY_LOCK_SENSITIVE':
+          'अधिकारी पाहत आहेत कारण ही संवेदनशील बाब आहे.',
+      'humanWhy_POLICY_LOCK_IDENTITY_HIDING':
+          'अधिकारी पाहत आहेत कारण तुमची ओळख सुरक्षित ठेवायची आहे.',
       'humanWhy_D020_FALLBACK': 'अधिकारी पाहत आहेत कारण एक विभाग स्पष्ट नाही.',
-      'humanWhy_MULTI_DEPT_COORDINATION': 'अधिकारी पाहत आहेत कारण अनेक विभागांनी एकत्र काम करायचे आहे.',
-      'humanWhy_UNMAPPED_LOCATION_TRIAGE': 'अधिकारी पाहत आहेत कारण ठिकाण तपासायचे आहे.',
-      'humanWhy_LOW_CONFIDENCE': 'अधिकारी पाहत आहेत कारण एआयला पुरेशी खात्री नव्हती.',
-      'humanWhy_DISPUTE_REOPEN': 'अधिकारी पाहत आहेत कारण तुम्ही समस्या सुटली नाही असे सांगितले.',
-      'humanWhy_PROOF_REQUIRED': 'अधिकारी पाहत आहेत कारण तुम्ही हरकत घेतली. आता काम पूर्ण झाल्याचा फोटो आवश्यक आहे.',
+      'humanWhy_MULTI_DEPT_COORDINATION':
+          'अधिकारी पाहत आहेत कारण अनेक विभागांनी एकत्र काम करायचे आहे.',
+      'humanWhy_UNMAPPED_LOCATION_TRIAGE':
+          'अधिकारी पाहत आहेत कारण ठिकाण तपासायचे आहे.',
+      'humanWhy_LOW_CONFIDENCE':
+          'अधिकारी पाहत आहेत कारण एआयला पुरेशी खात्री नव्हती.',
+      'humanWhy_DISPUTE_REOPEN':
+          'अधिकारी पाहत आहेत कारण तुम्ही समस्या सुटली नाही असे सांगितले.',
+      'humanWhy_PROOF_REQUIRED':
+          'अधिकारी पाहत आहेत कारण तुम्ही हरकत घेतली. आता काम पूर्ण झाल्याचा फोटो आवश्यक आहे.',
       'humanWhy_SLA_BREACH': 'अधिकारी पाहत आहेत कारण मुदत संपली.',
       'humanWhy_ESCALATED': 'अधिकारी पाहत आहेत कारण तक्रार वरिष्ठांकडे पाठवली.',
     },

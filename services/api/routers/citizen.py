@@ -191,6 +191,19 @@ def password_reset_confirm(req: ResetConfirmRequest, request: Request) -> dict:
     return {"ok": True, "detail": "Password updated. Please log in again."}
 
 
+@router.post('/verify-email/request')
+def resend_verification(request: Request, principal: CitizenPrincipal = Depends(require_citizen)) -> dict:
+    enforce_rate_limit('reset', request, extra=principal.citizen_id)
+    store = get_citizen_store()
+    account = store.get_by_id(principal.citizen_id)
+    if account is not None and not account.is_verified:
+        token = generate_token()
+        store.invalidate_tokens(account.citizen_id, 'EMAIL_VERIFY')
+        store.add_token(account.citizen_id, 'EMAIL_VERIFY', token, _now() + _VERIFY_TTL)
+        get_notifier().send('EMAIL_VERIFY', recipient_ref=account.citizen_id, context={'verify_token': token})
+    return {'ok': True, 'detail': 'Check your inbox for verification instructions.'}
+
+
 @router.post("/verify-email/confirm")
 def verify_email_confirm(req: VerifyConfirmRequest) -> dict:
     store = get_citizen_store()

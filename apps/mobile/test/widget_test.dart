@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nivaran_mobile/api/api_client.dart';
+import 'package:nivaran_mobile/main.dart';
 import 'package:nivaran_mobile/state/intake_controller.dart';
 
 import 'fakes.dart';
@@ -33,8 +34,9 @@ void main() {
     );
     final controller = IntakeController(api: api, speech: FakeSpeech(), receipts: memoryStore());
     await pumpApp(tester, controller);
-    expect(find.text('Filing anonymously'), findsOneWidget);
-    controller.selectTab(2);
+    expect(find.byKey(const Key('citizen-access-card')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('citizen-sign-in')));
+    await tester.tap(find.byKey(const Key('citizen-sign-in')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'citizen@example.test');
     await tester.enterText(find.byType(TextField).at(1), 'Example123');
@@ -58,4 +60,20 @@ void main() {
     expect(find.byKey(const Key('mic-button')), findsOneWidget);
     expect(find.byKey(const Key('send-button')), findsOneWidget);
   });
+  testWidgets('navigation stays closed until requested on desktop', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    final controller = controllerFor(FakeApi());
+    await tester.pumpWidget(NivaranApp(controller: controller, useGoogleFonts: false));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-track')), findsNothing);
+    await tester.tap(find.byKey(const Key('open-navigation')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-track')), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-track')), findsNothing);
+  });
+
 }

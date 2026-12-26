@@ -140,3 +140,7 @@ WhatsApp adapter changes must not be required for Part 1 CI to pass.
 - Intake endpoints, token guards, and the LangGraph loop are not implemented yet.
 - Dev RDS is public and CIDR-scoped; there is no NAT Gateway or bastion.
 - EC2 remains optional and off. NAT stays out of the low-credit stack.
+
+## Municipal MCP integration
+
+The independent [municipal-grievance-mcp](municipal-grievance-mcp/README.md) service reuses the existing citizen REST APIs and account authentication. See its [workflow audit](municipal-grievance-mcp/WORKFLOW_AUDIT.md), [testing report](municipal-grievance-mcp/TESTING_REPORT.md), and separate ChatGPT/Gemini connection guides. Fresh-start deployments must set `SEED_INCLUDE_HISTORY=0`. Status email uses server-side Brevo configuration and verified citizen email addresses.

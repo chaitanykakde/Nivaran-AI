@@ -14,3 +14,9 @@ infra/terraform/**/*.tfstate
 infra/terraform/**/*.tfstate.*
 apps/mobile/build/
 *.log
+
+# Integration runtime secrets may exist in nested service directories.
+**/.env
+**/.env.*
+releases/
+municipal-grievance-mcp/.env

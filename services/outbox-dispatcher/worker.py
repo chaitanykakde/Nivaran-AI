@@ -16,6 +16,7 @@ for extra in (_ROOT / "packages" / "db", _ROOT / "services" / "workers"):
 
 from nivaran_db.conn import connect  # noqa: E402
 from outbox import Notification, SafeOutbox  # noqa: E402
+from citizen_email import dispatch_status_emails  # noqa: E402
 
 logger = logging.getLogger("nivaran.outbox")
 
@@ -181,6 +182,9 @@ def main() -> int:
         submissions = relay_grievance_submissions()
         relayed = relay_route_ready()
         n = dispatch_batch()
+        if os.environ.get('CITIZEN_EMAIL_ENABLED') == '1':
+            with connect() as conn:
+                n += dispatch_status_emails(conn)
         logger.info("relayed %s submissions, %s route events, %s notifications", submissions, relayed, n)
         if once:
             return 0

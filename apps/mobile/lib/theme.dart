@@ -44,14 +44,22 @@ class AppTheme {
     );
     final textTheme = useGoogleFonts
         ? GoogleFonts.interTextTheme(base.textTheme).copyWith(
-            displayLarge: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.displayLarge),
-            displayMedium: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.displayMedium),
-            headlineLarge: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.headlineLarge),
-            headlineMedium: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.headlineMedium),
-            headlineSmall: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.headlineSmall),
-            titleLarge: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.titleLarge),
-            titleMedium: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.titleMedium),
-            titleSmall: GoogleFonts.plusJakartaSans(textStyle: base.textTheme.titleSmall),
+            displayLarge: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.displayLarge),
+            displayMedium: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.displayMedium),
+            headlineLarge: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.headlineLarge),
+            headlineMedium: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.headlineMedium),
+            headlineSmall: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.headlineSmall),
+            titleLarge: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.titleLarge),
+            titleMedium: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.titleMedium),
+            titleSmall: GoogleFonts.plusJakartaSans(
+                textStyle: base.textTheme.titleSmall),
           )
         : base.textTheme;
     return base.copyWith(
@@ -59,6 +67,23 @@ class AppTheme {
         fontFamilyFallback: const ['Noto Sans Devanagari', 'Inter'],
         bodyColor: AppColors.ink,
         displayColor: AppColors.ink,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.canvas,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.canvas,

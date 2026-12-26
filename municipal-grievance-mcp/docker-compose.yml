@@ -1,0 +1,32 @@
+services:
+  mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - '8001:8001'
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    depends_on:
+      mcp-redis:
+        condition: service_healthy
+  mcp-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 64mb, --maxmemory-policy, noeviction]
+    volumes: [oauth-state:/data]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+volumes:
+  oauth-state:
+networks:
+  backend:
+    external: true
+    name: nivaran-ec2_default

@@ -238,6 +238,13 @@ class PostgresCitizenStore(CitizenStore):
     def mark_verified(self, citizen_id: str) -> None:
         with self._connect() as c:
             c.execute("UPDATE citizens SET is_verified=true, updated_at=now() WHERE citizen_id=%s", (citizen_id,))
+            # Release queued status updates immediately once address ownership is proven.
+            c.execute(
+                """UPDATE outbox_events SET next_attempt_at=NOW()
+                   WHERE event_type='CITIZEN_EMAIL' AND status='PENDING'
+                     AND aggregate_id IN (SELECT grievance_id FROM grievances WHERE citizen_id=%s)""",
+                (citizen_id,),
+            )
             c.commit()
 
     def add_token(self, citizen_id: str, purpose: str, raw_token: str, expires_at: datetime) -> None:

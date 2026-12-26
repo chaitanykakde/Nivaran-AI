@@ -45,7 +45,8 @@ class IntakeController extends ChangeNotifier {
   final Set<String> ownedCaseIds = {};
   bool _draftIsAccountLinked = false;
 
-  Future<void> signIn(String email, String password, {required bool create}) async {
+  Future<void> signIn(String email, String password,
+      {required bool create}) async {
     citizenEmail = await accountApi!.signIn(email, password, create: create);
     notifyListeners();
   }
@@ -80,14 +81,16 @@ class IntakeController extends ChangeNotifier {
   bool uploadingPhotos = false;
   String? uploadProgressText;
   bool dictating = false;
+
   /// Stop was pressed and the last words are still being converted.
   bool openingMic = false;
   bool finishingDictation = false;
   bool dictationReview = false;
-  bool sidebarCollapsed = false;
+  bool sidebarCollapsed = true;
   bool privacyRequested = false;
   double audioLevel = 0;
   Duration dictationElapsed = Duration.zero;
+
   /// Language heard in the current composer text; null when it was typed.
   String? detectedSpeechLang;
   String _beforeDictation = '';
@@ -98,7 +101,8 @@ class IntakeController extends ChangeNotifier {
   ConfirmCommitResponse? submitted;
   final List<ChatTurn> turns = [];
   List<SavedReceipt> recentReceipts = [];
-  Map<String, String> departments = Map<String, String>.from(AppConfig.departmentNames);
+  Map<String, String> departments =
+      Map<String, String>.from(AppConfig.departmentNames);
 
   /// 0 = complaint chat, 1 = tracking.
   int tab = 0;
@@ -113,13 +117,32 @@ class IntakeController extends ChangeNotifier {
   String t(String key) => Strings.of(languageCode, key);
 
   bool get canSend =>
-      composerText.trim().isNotEmpty && !busy && !openingMic && !dictating && !finishingDictation;
+      composerText.trim().isNotEmpty &&
+      !busy &&
+      !openingMic &&
+      !dictating &&
+      !finishingDictation;
   bool get showWelcome => turns.isEmpty && submitted == null && !dictating;
-  bool get showConfirmCard => session?.showConfirmCard == true && submitted == null;
+  bool get showConfirmCard =>
+      session?.showConfirmCard == true && submitted == null;
   bool get showPrivacyShield => session?.showPrivacyShield == true;
 
   Future<void> bootstrap() async {
     recentReceipts = await _receipts.load();
+    final fragment = Uri.splitQueryString(Uri.base.fragment);
+    final verification = fragment['verify_email'];
+    if (verification != null && accountApi != null) {
+      try {
+        await accountApi!.verifyEmail(verification);
+        statusBanner = t('emailVerified');
+      } on ApiException catch (error) {
+        errorBanner = error.message;
+      }
+    }
+    final grievance = Uri.base.queryParameters['grievance_id'];
+    if (grievance != null && RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(grievance)) {
+      openTracking(grievance);
+    }
     try {
       final live = await _api.getDepartments();
       if (live.isNotEmpty) departments = live;
@@ -184,7 +207,9 @@ class IntakeController extends ChangeNotifier {
       notifyListeners();
     } on SpeechCaptureException catch (e) {
       openingMic = false;
-      micBanner = e.code == SpeechCaptureError.denied ? t('micDenied') : t('speechFailed');
+      micBanner = e.code == SpeechCaptureError.denied
+          ? t('micDenied')
+          : t('speechFailed');
       notifyListeners();
     } catch (_) {
       openingMic = false;
@@ -210,7 +235,9 @@ class IntakeController extends ChangeNotifier {
       dictationReview = composerText.trim().isNotEmpty;
     } on SpeechCaptureException catch (e) {
       if (composerText.trim().isEmpty) {
-        micBanner = e.code == SpeechCaptureError.denied ? t('micDenied') : t('speechFailed');
+        micBanner = e.code == SpeechCaptureError.denied
+            ? t('micDenied')
+            : t('speechFailed');
       } else {
         dictationReview = true;
       }
@@ -226,7 +253,8 @@ class IntakeController extends ChangeNotifier {
   }
 
   /// Dictation is added after anything already typed.
-  String _withDictation(String spoken) => '$_beforeDictation ${spoken.trim()}'.trim();
+  String _withDictation(String spoken) =>
+      '$_beforeDictation ${spoken.trim()}'.trim();
 
   Future<void> cancelDictation() async {
     openingMic = false;
@@ -328,7 +356,8 @@ class IntakeController extends ChangeNotifier {
         accuracyMeters: position.accuracyMeters,
       );
       turns.add(ChatTurn(
-        text: '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
+        text:
+            '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
         fromUser: true,
       ));
       _applySession(resp);
@@ -364,7 +393,8 @@ class IntakeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> attachPhoto({bool camera = false}) => attachPhotos(camera: camera);
+  Future<void> attachPhoto({bool camera = false}) =>
+      attachPhotos(camera: camera);
 
   Future<void> attachPhotos({bool camera = false}) async {
     if (busy || draftId == null || streamToken == null) return;
@@ -521,11 +551,14 @@ class IntakeController extends ChangeNotifier {
   }
 
   Future<void> confirmDraft() async {
-    if (busy || draftId == null || streamToken == null || submitted != null) return;
+    if (busy || draftId == null || streamToken == null || submitted != null) {
+      return;
+    }
     busy = true;
     notifyListeners();
     try {
-      final result = await _api.confirm(draftId: draftId!, streamToken: streamToken!);
+      final result =
+          await _api.confirm(draftId: draftId!, streamToken: streamToken!);
       submitted = result;
       if (_draftIsAccountLinked) {
         ownedCaseIds.add(result.grievanceId);
@@ -616,13 +649,16 @@ class IntakeController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> sendTrackFeedback(String decision, {String? overrideReceiptToken}) async {
+  Future<void> sendTrackFeedback(String decision,
+      {String? overrideReceiptToken}) async {
     final status = trackResult;
     if (status == null) return;
-    final token = (overrideReceiptToken != null && overrideReceiptToken.trim().isNotEmpty)
-        ? overrideReceiptToken.trim()
-        : receiptTokenFor(status.grievanceId);
-    if ((token == null || token.isEmpty) && !ownedCaseIds.contains(status.grievanceId)) {
+    final token =
+        (overrideReceiptToken != null && overrideReceiptToken.trim().isNotEmpty)
+            ? overrideReceiptToken.trim()
+            : receiptTokenFor(status.grievanceId);
+    if ((token == null || token.isEmpty) &&
+        !ownedCaseIds.contains(status.grievanceId)) {
       trackError = t('receiptRequired');
       notifyListeners();
       return;

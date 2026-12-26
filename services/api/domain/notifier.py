@@ -14,6 +14,11 @@ persisted.
 
 from __future__ import annotations
 
+import os
+import logging
+import sys
+from pathlib import Path
+from urllib.parse import urlencode
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -76,6 +81,8 @@ class AuditNotifier(Notifier):
             if k in _SECRET_KEYS:
                 raw_secret = v
                 redacted[k] = "[REDACTED]"
+            elif k in {"email", "phone", "address"}:
+                redacted[k] = "[REDACTED]"
             else:
                 redacted[k] = v
         delivery_id = str(uuid.uuid4())
@@ -103,6 +110,31 @@ class AuditNotifier(Notifier):
             return self._pending_secret.get((template, recipient_ref))
 
 
+class BrevoAuthNotifier(AuditNotifier):
+    """Deliver one-time verification emails; raw secrets never enter persistent records."""
+    def send(self, template: str, *, recipient_ref: str, context: dict | None = None):
+        delivery_id = super().send(template, recipient_ref=recipient_ref, context=context)
+        if template != 'EMAIL_VERIFY':
+            return delivery_id
+        from .citizen_store import get_citizen_store
+        account = get_citizen_store().get_by_id(recipient_ref)
+        secret = self.pop_secret(template, recipient_ref)
+        if account is None or not secret:
+            return delivery_id
+        worker_dir = str(Path(__file__).resolve().parents[2] / 'workers')
+        if worker_dir not in sys.path:
+            sys.path.insert(0, worker_dir)
+        from citizen_email import citizen_site, send_email, EmailDeliveryError
+        try:
+            link = citizen_site() + '/#' + urlencode({'verify_email': secret})
+            send_email(recipient=account.email, subject='Verify your Nivaran AI email',
+                       text='Confirm your email to receive grievance status updates. Open this link: ' + link +
+                            '\n\nIf you did not create an account, ignore this email.', event_id=delivery_id)
+        except (EmailDeliveryError, ValueError):
+            logging.getLogger('nivaran.email').warning('Verification email failed; use resend verification')
+        return delivery_id
+
+
 _notifier: Notifier | None = None
 _lock = threading.Lock()
 
@@ -112,7 +144,7 @@ def get_notifier() -> Notifier:
     if _notifier is None:
         with _lock:
             if _notifier is None:
-                _notifier = AuditNotifier()
+                _notifier = BrevoAuthNotifier() if os.getenv("CITIZEN_EMAIL_ENABLED") == "1" else AuditNotifier()
     return _notifier
 
 

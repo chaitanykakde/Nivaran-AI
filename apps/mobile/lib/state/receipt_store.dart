@@ -23,11 +23,15 @@ class MemoryReceiptStore implements ReceiptStore {
 }
 
 class PrefsReceiptStore implements ReceiptStore {
-  static const _key = 'nivaran.receipts.v1';
+  // Data epoch changes only for an explicit operational reset, not each release.
+  static const _epoch = String.fromEnvironment('NIVARAN_DATA_EPOCH',
+      defaultValue: 'fresh-2026-12-26');
+  static const _key = 'nivaran.receipts.$_epoch';
 
   @override
   Future<List<SavedReceipt>> load() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('nivaran.receipts.v1');
     final raw = prefs.getString(_key);
     if (raw == null || raw.isEmpty) return [];
     try {
