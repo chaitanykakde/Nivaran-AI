@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { LogIn, Loader2, AlertCircle } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../i18n'
-import { DEMO_OFFICER, LOCAL_DEMO } from '../lib/config'
+import { DEMO_PASSWORD } from '../lib/config'
 import { useReference } from '../lib/reference'
 
 /** Hand mark reused from the console chrome. */
@@ -14,11 +14,10 @@ export default function Login() {
   const { login, loginError } = useAuth()
   const { t } = useI18n()
   const { departments } = useReference()
-  const [account, setAccount] = useState(LOCAL_DEMO ? DEMO_OFFICER.username : '')
+  const [account, setAccount] = useState(DEMO_PASSWORD ? 'superadmin' : '')
   const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
+  const [password, setPassword] = useState(DEMO_PASSWORD)
   const custom = account === 'custom'
-  const demo = LOCAL_DEMO && !custom
   const loginName = custom ? username.trim() : account
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -28,7 +27,7 @@ export default function Login() {
     setSubmitting(true)
     setError(null)
     try {
-      await login(loginName, demo ? DEMO_OFFICER.password : password)
+      await login(loginName, password)
     } catch (err) {
       setError(err instanceof Error ? err.message : t.auth.failed)
     } finally {
@@ -60,11 +59,12 @@ export default function Login() {
             <select id="login-account" className="input w-full" value={account} required
               onChange={(event) => {
                 setAccount(event.target.value)
-                setPassword('')
+                setPassword(event.target.value === 'custom' ? '' : DEMO_PASSWORD)
                 setError(null)
               }}>
               <option value="" disabled>Select an account</option>
               <option value="superadmin">Super Admin</option>
+              {DEMO_PASSWORD && <option value="superadmin_readonly">Super Admin (view only)</option>}
               <option value="resolver">Resolving Officer</option>
               <optgroup label="Department officers">
                 {departments.map(({ department_id, department_name }) => (
@@ -83,16 +83,17 @@ export default function Login() {
                 autoComplete="username" className="input w-full" required />
             </div>
           )}
-          {demo ? (
-            <p className="text-xs text-zinc-500">Local demo accounts use synthetic grievance data.</p>
-          ) : (
-            <div>
+          <div>
               <label htmlFor="login-password" className="mb-1 block text-xs font-medium text-zinc-500">{t.auth.password}</label>
               <input id="login-password" type="password" value={password}
                 onChange={(e) => setPassword(e.target.value)} autoComplete="current-password"
                 className="input w-full" required />
-            </div>
-          )}
+              {DEMO_PASSWORD && !custom && (
+                <p className="mt-2 text-xs text-zinc-500">
+                  Test login filled in: {account} / {DEMO_PASSWORD}
+                </p>
+              )}
+          </div>
 
           {shownError && (
             <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">

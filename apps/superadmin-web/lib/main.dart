@@ -30,7 +30,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final pass = TextEditingController();
+  final pass = TextEditingController(text: const String.fromEnvironment('NIVARAN_DEMO_OFFICER_PASSWORD'));
   String? error;
 
   Future<void> _login() async {

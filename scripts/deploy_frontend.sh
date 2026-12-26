@@ -16,6 +16,16 @@ TF_DIR="$ROOT/infra/terraform/envs/frontend"
 APP="${1:-all}"
 export AWS_PROFILE="${AWS_PROFILE:-nivaran-dev}"
 
+# Testing only: login screens come prefilled with the demo accounts created by
+# DEMO_ACCOUNTS_ENABLED=1 in the seed. These passwords are public in the page.
+# Deploy with DEMO_LOGINS=0 before real use.
+DEMO_EMAIL="" DEMO_PASSWORD="" DEMO_OFFICER_PASSWORD=""
+if [ "${DEMO_LOGINS:-1}" = "1" ]; then
+  DEMO_EMAIL="${DEMO_CITIZEN_EMAIL:-citizen@example.test}"
+  DEMO_PASSWORD="${DEMO_CITIZEN_PASSWORD:-NivaranTest123}"
+  DEMO_OFFICER_PASSWORD="${OFFICER_SEED_PASSWORD:-nivaran_officer_dev_only}"
+fi
+
 tf_out() { terraform -chdir="$TF_DIR" output -raw "$1"; }
 
 # Flutter keeps asset names fixed (the icon font is rebuilt with only the icons in
@@ -68,7 +78,9 @@ deploy_web() {
     cd "$ROOT/apps/mobile"
     flutter pub get
     flutter build web --release --base-href / \
-      --dart-define="NIVARAN_API_BASE=${api_base}"
+      --dart-define="NIVARAN_API_BASE=${api_base}" \
+      --dart-define="NIVARAN_DEMO_EMAIL=${DEMO_EMAIL}" \
+      --dart-define="NIVARAN_DEMO_PASSWORD=${DEMO_PASSWORD}"
   )
   rm -rf "$ROOT/apps/mobile/build/web/rel"
   version_assets "$ROOT/apps/mobile/build/web"
@@ -88,7 +100,7 @@ deploy_admin() {
   dist="$(tf_out admin_distribution_id)"
   echo "==> Building admin"
   npm --prefix "$ROOT/apps/admin" ci
-  npm --prefix "$ROOT/apps/admin" run build
+  VITE_DEMO_OFFICER_PASS="$DEMO_OFFICER_PASSWORD" npm --prefix "$ROOT/apps/admin" run build
   echo "==> Syncing apps/admin/dist -> s3://$bucket"
   aws s3 sync "$ROOT/apps/admin/dist/" "s3://$bucket/" --delete \
     --exclude "index.html" \

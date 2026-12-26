@@ -34,6 +34,12 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
       _email.text = 'citizen@example.test';
       _password.text = 'NivaranTest123';
     }
+    // Testing only: set by the build, empty when demo logins are off.
+    const demoEmail = String.fromEnvironment('NIVARAN_DEMO_EMAIL');
+    if (demoEmail.isNotEmpty) {
+      _email.text = demoEmail;
+      _password.text = const String.fromEnvironment('NIVARAN_DEMO_PASSWORD');
+    }
     _cases = controller.isSignedIn ? _loadCases() : Future.value([]);
   }
 
@@ -76,6 +82,8 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
       _refreshCases();
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = controller.t('networkError'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

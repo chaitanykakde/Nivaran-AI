@@ -11,4 +11,8 @@ export const DEMO_OFFICER = {
   password: LOCAL_DEMO ? 'nivaran_officer_dev_only' : '',
 }
 
+/** Testing only: fills the password for the chosen account. Empty turns it off. */
+export const DEMO_PASSWORD: string =
+  (import.meta.env.VITE_DEMO_OFFICER_PASS as string | undefined) ?? DEMO_OFFICER.password
+
 export const AUTO_LOGIN = LOCAL_DEMO && import.meta.env.VITE_AUTO_LOGIN === 'true'

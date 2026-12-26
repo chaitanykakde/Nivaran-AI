@@ -71,7 +71,7 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final user = TextEditingController(text: 'officer.d002');
-  final pass = TextEditingController();
+  final pass = TextEditingController(text: const String.fromEnvironment('NIVARAN_DEMO_OFFICER_PASSWORD'));
   String? error;
   bool busy = false;
 
