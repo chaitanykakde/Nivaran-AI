@@ -68,7 +68,7 @@ def process_batch(limit: int = 10) -> int:
                 "scrubbed_summary": g[3], "resolution_text": g[4], "content_hash": g[5],
                 "embedding_version": g[6], "sensitive": g[7], "identity_hiding": g[8],
             }
-            if record["status"] != "RESOLVED":
+            if record["status"] not in ("RESOLVED", "CLOSED"):
                 conn.execute(
                     "UPDATE outbox_events SET status='SENT', sent_at=NOW() WHERE event_id=%s",
                     (event_id,),

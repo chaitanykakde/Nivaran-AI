@@ -49,6 +49,8 @@ export function statusTone(status: GrievanceStatus | string): Tone {
     case 'RESOLVED':
     case 'CLOSED':
       return 'green'
+    case 'RESOLVED_PENDING_ACK':
+    case 'WAITING_ON_DEPT':
     case 'IN_REVIEW':
     case 'REOPENED':
       return 'amber'
@@ -83,7 +85,7 @@ export function StatusBadge({ status }: { status: GrievanceStatus | string }) {
     status,
   )
   const tone = statusTone(status)
-  const label = known ? statusLabel(status as GrievanceStatus) : prettify(status)
+  const label = status === 'RESOLVED_PENDING_ACK' ? 'Awaiting citizen confirmation' : known ? statusLabel(status as GrievanceStatus) : prettify(status)
   return (
     <span className={clsx('chip', TONE_CHIP[tone])}>
       <span className={clsx('h-1.5 w-1.5 rounded-full', TONE_DOT[tone])} />

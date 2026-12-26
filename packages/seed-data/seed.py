@@ -214,6 +214,8 @@ def seed_database(csv_dir: Path, dsn: str, apply_ddl: bool = False) -> dict[str,
                     {**row.__dict__, "department_id": dept_id},
                 )
 
+            playbook_sql = Path(__file__).resolve().parent / "sql" / "86-resolution_playbook.sql"
+            cur.execute(playbook_sql.read_text(encoding="utf-8"))
             _upsert_historical_grievances(cur, history, departments)
             _seed_officer_accounts(cur)
 

@@ -20,6 +20,7 @@ from nivaran_contracts import (
 
 from deps import get_repo, get_service
 from guards.auth import extract_stream_token, require_stream_token
+from domain.draft_service import DraftServiceError
 from domain.citizen_auth import optional_citizen
 from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
 
@@ -57,16 +58,10 @@ def start_session(req: StartSessionRequest, request: Request):
     blocked = _guard_junk(request, req.text)
     if blocked is not None:
         return blocked
-    resp = get_service().start_session(req)
-    # If a valid citizen JWT is present, stamp the draft so the grievance is
-    # linked to that citizen at confirm. Anonymous sessions leave citizen_id None.
     principal = optional_citizen(request)
-    if principal is not None and resp.draft_id:
-        draft = get_repo().get_draft(resp.draft_id)
-        if draft is not None and getattr(draft, "citizen_id", None) is None:
-            draft.citizen_id = principal.citizen_id
-            get_repo().save_draft(draft)
-    return resp
+    if request.headers.get("authorization") and principal is None:
+        raise DraftServiceError("Sign in again or continue anonymously", 401)
+    return get_service().start_session(req, citizen_id=principal.citizen_id if principal else None)
 
 
 def _authorized_draft(request: Request, draft_id: str, stream_token: str | None):

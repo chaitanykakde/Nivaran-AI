@@ -20,6 +20,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from main import app
+from deps import get_repo
+from nivaran_contracts import GrievanceStatus
 from domain.citizen_store import reset_citizen_store_for_tests
 from domain.notifier import get_notifier, reset_notifier_for_tests
 from domain.citizen_auth import CitizenRateLimiter, reset_rate_limiter_for_tests
@@ -293,6 +295,10 @@ def test_anonymous_grievance_not_in_citizen_list_but_trackable():
 
 def test_feedback_via_receipt_token_still_works():
     grv, receipt = _submit_grievance(mid="rcpt")
+    repo = get_repo()
+    grievance = repo.get_grievance(grv)
+    grievance.status = GrievanceStatus.RESOLVED_PENDING_ACK
+    repo.save_grievance(grievance)
     r = client.post(f"/api/grievances/{grv}/feedback",
                     json={"decision": "CONFIRM", "receipt_token": receipt})
     assert r.status_code == 200, r.text
@@ -309,6 +315,10 @@ def test_owner_citizen_can_feedback_without_receipt_token():
     _signup()
     token = _login().json()["token"]
     grv, _ = _submit_grievance(headers=_auth(token), mid="owner")
+    repo = get_repo()
+    grievance = repo.get_grievance(grv)
+    grievance.status = GrievanceStatus.RESOLVED_PENDING_ACK
+    repo.save_grievance(grievance)
     r = client.post(f"/api/grievances/{grv}/feedback",
                     json={"decision": "CONFIRM"}, headers=_auth(token))
     assert r.status_code == 200, r.text

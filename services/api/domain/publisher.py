@@ -9,7 +9,24 @@ from __future__ import annotations
 import os
 from abc import ABC, abstractmethod
 
-from nivaran_contracts import GrievanceSubmittedEvent
+from nivaran_contracts import GrievanceSubmittedEvent, GrievanceSubmittedPayload
+
+from .records import GrievanceRecord
+
+
+def submission_event(grievance: GrievanceRecord) -> GrievanceSubmittedEvent:
+    return GrievanceSubmittedEvent(
+        payload=GrievanceSubmittedPayload(
+            grievance_id=grievance.grievance_id,
+            draft_id=grievance.draft_id,
+            category_id=grievance.category_id,
+            department_id=grievance.responsible_department_id,
+            broad_location_taluka=grievance.broad_location_taluka,
+            priority=grievance.priority,
+            sensitive=grievance.sensitive,
+            identity_hiding=grievance.identity_hiding,
+        )
+    )
 
 
 class Publisher(ABC):

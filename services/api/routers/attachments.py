@@ -7,6 +7,7 @@ from fastapi.responses import Response
 
 from deps import get_repo
 from domain.attachment_store import get_attachment_store
+from domain.citizen_auth import optional_citizen
 from guards.auth import extract_stream_token, require_stream_token
 from guards.officer_auth import require_officer
 
@@ -19,22 +20,22 @@ def _authorize_grievance_attachment(
     request: Request,
     token: str | None,
     *,
-    kind: str = "citizen",
     receipt_token: str | None = None,
 ) -> None:
     grievance = repo.get_grievance(grievance_id)
     if grievance is None:
-        return
+        raise HTTPException(status_code=404, detail="grievance not found")
     protected = getattr(grievance, "sensitive", False) or getattr(grievance, "identity_hiding", False)
-    # Completion photos are part of the public status page. Citizen photos can show
-    # homes and people, so they always need an officer login or the case receipt.
-    if kind == "resolution_proof" and not protected:
-        return
     if receipt_token and repo.verify_receipt(grievance_id, receipt_token):
+        return
+    citizen = optional_citizen(request)
+    if citizen is not None and grievance.citizen_id == citizen.citizen_id:
         return
     auth_header = request.headers.get("authorization")
     if not auth_header and token:
         auth_header = f"Bearer {token}"
+    if not auth_header:
+        raise HTTPException(status_code=401, detail="A case receipt or sign-in is required")
     principal = require_officer(auth_header)
     if principal.is_super_admin:
         return
@@ -68,7 +69,6 @@ def _serve(
             record.grievance_id,
             request,
             token,
-            kind=getattr(record, "kind", "citizen") or "citizen",
             receipt_token=receipt_token,
         )
     try:

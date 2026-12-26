@@ -54,7 +54,7 @@ def test_corrupt_images_are_rejected(data, mime):
         strip_image_metadata(data, mime)
 
 
-def test_citizen_photo_needs_a_login_or_receipt_but_public_proof_does_not(monkeypatch):
+def test_grievance_photos_require_a_login_or_receipt(monkeypatch):
     monkeypatch.setenv("OFFICER_JWT_SECRET", "test-secret")
     from types import SimpleNamespace
 
@@ -70,4 +70,3 @@ def test_citizen_photo_needs_a_login_or_receipt_but_public_proof_does_not(monkey
             authorize(repo, "GRV-1", request, None, receipt_token=bad)
         assert exc.value.status_code == 401
     authorize(repo, "GRV-1", request, None, receipt_token="good")
-    authorize(repo, "GRV-1", request, None, kind="resolution_proof")

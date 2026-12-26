@@ -8,14 +8,20 @@ already, and enforce catalog privacy locks.
 from __future__ import annotations
 
 import json
+import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from nivaran_catalog.sentiment import normalize_sentiment
 
-from domain.goal_llm import AgentLLMError, GoalLLM, ScriptedGoalLLM
-from domain.intake_tools import TOOL_SCHEMAS, IntakeToolbox, is_emergency_draft
+from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify_all, compound_from_hits, extract_exact_place
+from domain.goal_llm import AgentLLMError, GoalLLM, LiveGoalLLM
+from domain.intent import detect_intent, wants_file_anyway
+from domain.intake_tools import TOOL_SCHEMAS, IntakeToolbox, is_emergency_draft, spot_appears_in_report
 from domain.records import DraftRecord
+
+logger = logging.getLogger(__name__)
 
 MAX_TOOL_STEPS = 8
 INTENTS = {
@@ -69,7 +75,7 @@ def _location_prompt(lang: str | None) -> str:
         )
     return (
         "Are you at the spot right now? You can tap Share Current Location below, "
-        "or just type the area or a nearby landmark (like a chowk, bus stand, school, or hospital)."
+        "or tell me the exact address or the name of the nearby hospital, chowk, or other landmark."
     )
 
 
@@ -121,7 +127,7 @@ def _system_prompt() -> str:
         "1) primary_category_id from search_category_catalog (plus secondary_category_ids only if genuinely compound).\n"
         "2) taluka_id via resolve_taluka (T001-T016). Never default to Nanded/T015 unless the citizen named Nanded or GPS resolved it.\n"
         "3) ANY ONE concrete spot: address OR nearby_landmark OR GPS latitude/longitude. "
-        "A single named place like 'Nanded bus stand', 'Shivaji Chowk', or 'Civil Hospital' is COMPLETE — NEVER ask again for street/ward/colony. "
+        "Write the place exactly as stated by the citizen, without translating or completing it. Never store guesses or unnamed landmarks. Ask for the actual name. A single named place like 'Nanded bus stand', 'Shivaji Chowk', or 'Civil Hospital' is COMPLETE — NEVER ask again for street/ward/colony. "
         "NEVER write a bare taluka/district name like 'Nanded' into address or nearby_landmark.\n"
         "TOOL DISCIPLINE (CRITICAL — ONE STEP PER TURN):\n"
         "- NEVER call request_current_location before primary_category_id is known.\n"
@@ -151,7 +157,7 @@ def _system_prompt() -> str:
 class GoalIntakeAgent:
     def __init__(self, repo, llm: GoalLLM | None = None, toolbox: IntakeToolbox | None = None) -> None:
         self.repo = repo
-        self.llm = llm or ScriptedGoalLLM()
+        self.llm = llm
         self.toolbox = toolbox or IntakeToolbox(repo)
 
     def _new_toolbox(self) -> IntakeToolbox:
@@ -161,12 +167,62 @@ class GoalIntakeAgent:
     def run_turn(self, draft: DraftRecord, scrubbed_turn: str) -> AgentTurn:
         # Local toolbox: FastAPI threadpool can run turns concurrently.
         toolbox = self._new_toolbox()
+        if self.llm is None:
+            return self._rule_turn(draft, scrubbed_turn, toolbox)
         try:
             return self._llm_loop(draft, scrubbed_turn, toolbox)
         except AgentLLMError:
-            return self._fallback(draft, toolbox, reason="LLM_UNAVAILABLE")
+            draft.fallback_reason = "LLM_UNAVAILABLE"
+            return self._rule_turn(draft, scrubbed_turn, toolbox)
         except Exception:
-            return self._fallback(draft, toolbox, reason="LLM_UNAVAILABLE")
+            logger.exception("Intake model loop failed for draft %s", draft.draft_id)
+            draft.fallback_reason = "LLM_UNAVAILABLE"
+            return self._rule_turn(draft, scrubbed_turn, toolbox)
+
+    def _rule_turn(self, draft: DraftRecord, text: str, toolbox: IntakeToolbox) -> AgentTurn:
+        def finish(intent, message="", slot=None):
+            return self._finalize(draft, intent, message, slot, None, toolbox)
+
+        intent = detect_intent(text)
+        if intent == "RESOLUTION_FEEDBACK":
+            return finish(intent, "Open your case in Track to confirm that the issue was fixed.")
+        if intent == "STATUS_INQUIRY":
+            ticket = toolbox.call("lookup_citizen_ticket", {"query": text}, draft)
+            gid, status = ticket.get("grievance_id"), ticket.get("status")
+            if gid and status:
+                return finish(intent, f"{gid} is {status.replace('_', ' ').lower()}. Open Track for details.")
+            return finish(intent, "Open Track and enter your grievance ID to check its status.")
+
+        location = toolbox.call("resolve_taluka", {"query": text}, draft)
+        if location.get("status") == "OUT_OF_DISTRICT":
+            return finish("OUT_OF_JURISDICTION")
+        if re.search(r"\b(?:wi-?fi|broadband|internet provider|sim card|online order|private bank)\b", text, re.I):
+            return finish("OUT_OF_SCOPE", "This service handles civic issues in Nanded district. Contact your provider for this issue.")
+
+        patch: dict[str, Any] = {}
+        if not draft.category_id:
+            query = draft.scrubbed_text or text
+            toolbox.call("search_category_catalog", {"query": query}, draft)
+            hits = [hit for hit in classify_all(query) if hit.category_id not in LOW_CONFIDENCE_CATEGORIES]
+            if not hits:
+                return finish("UNCLEAR_OR_NON_CIVIC", "What civic issue would you like to report in Nanded district?")
+            _, secondary, _ = compound_from_hits(hits)
+            patch.update(primary_category_id=hits[0].category_id, secondary_category_ids=secondary,
+                         clean_summary=text, intake_confidence="MEDIUM")
+        if location.get("taluka_id"):
+            patch["taluka_id"] = location["taluka_id"]
+        name = location.get("canonical_name") or draft.broad_location_taluka
+        spot = extract_exact_place(text, name)
+        if spot and not draft.images_skipped:
+            patch["nearby_landmark"] = spot
+        if not name and wants_file_anyway(text):
+            patch.update(needs_location_triage=True, location_confidence="LOW")
+        if patch:
+            toolbox.call("update_draft", {"patch": patch}, draft)
+        if not (draft.taluka_id or draft.broad_location_taluka or draft.needs_location_triage):
+            if draft.nearby_landmark or draft.address:
+                return finish("NEW_GRIEVANCE", "Which Nanded taluka is this in? If you’re unsure, say so.", "taluka_id")
+        return finish("NEW_GRIEVANCE")
 
     def _llm_loop(self, draft: DraftRecord, scrubbed_turn: str, toolbox: IntakeToolbox) -> AgentTurn:
         invalid = 0
@@ -201,6 +257,15 @@ class GoalIntakeAgent:
                 for call in calls[:MAX_TOOL_STEPS]:
                     name = call.get("name")
                     args = call.get("arguments") or {}
+                    if name == "update_draft" and isinstance(self.llm, LiveGoalLLM):
+                        original = args.get("patch") if isinstance(args.get("patch"), dict) else args
+                        patch = dict(original)
+                        for field in ("address", "nearby_landmark", "locality", "broad_location_locality"):
+                            value = patch.get(field)
+                            if value and not spot_appears_in_report(str(value), draft.scrubbed_text):
+                                # Omit unsupported writes, retaining previously grounded values.
+                                patch.pop(field)
+                        args = {"patch": patch}
                     toolbox.call(name, args, draft)
                 continue
             last_message = str(payload.get("citizen_message") or "").strip()
@@ -242,28 +307,6 @@ class GoalIntakeAgent:
             "tool_results": toolbox.log[-8:],
         }
         return _system_prompt() + "\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
-
-    def _fallback(self, draft: DraftRecord, toolbox: IntakeToolbox, *, reason: str) -> AgentTurn:
-        draft.fallback_reason = reason
-        draft.ext_metadata["fallback_reason"] = reason
-        draft.intake_confidence = "LOW"
-        lang = draft.detected_language or "en"
-        messages = {
-            "hi": "अभी सिस्टम व्यस्त है। कृपया समस्या, तालुका, पता और नज़दीकी जगह फिर से लिखें।",
-            "mr": "सध्या प्रणाली व्यस्त आहे. कृपया समस्या, तालुका, पत्ता आणि जवळची खूण पुन्हा लिहा.",
-        }
-        msg = messages.get(
-            lang,
-            "The intake service is briefly unavailable. Please send the issue, taluka, and a nearby spot or landmark again.",
-        )
-        return AgentTurn(
-            citizen_message=msg,
-            intent=draft.intent or "NEW_GRIEVANCE",
-            tool_log=list(toolbox.log),
-            fallback_reason=reason,
-            ready_for_confirm=False,
-            missing_fields=["primary_category_id", "taluka_id", "location_spot"],
-        )
 
     def _last_card(self, toolbox: IntakeToolbox) -> dict[str, Any] | None:
         for entry in reversed(toolbox.log):
@@ -325,7 +368,7 @@ class GoalIntakeAgent:
         if card is None and draft.category_id:
             card = toolbox.call("prepare_confirmation_card", {"draft_id": draft.draft_id}, draft)
 
-        missing = list((card or {}).get("missing_fields") or toolbox.missing_confirmation_fields(draft))
+        missing = toolbox.missing_confirmation_fields(draft)
         ready = bool(card and card.get("status") == "READY" and not missing)
         if is_emergency_draft(draft) and card and card.get("status") == "READY":
             ready = True
@@ -334,25 +377,19 @@ class GoalIntakeAgent:
 
         # Case 1: Still missing a concrete spot (and we know the civic issue).
         if "location_spot" in missing:
-            ui_actions: list[dict[str, Any]] = []
-            already_prompted = bool(draft.location_prompted or draft.ext_metadata.get("location_prompted"))
-            if not already_prompted:
-                loc_action = next((a for a in logged_actions if a.get("type") == "REQUEST_LOCATION"), None)
-                if loc_action is None:
-                    loc = toolbox.call("request_current_location", {"reason": "need a concrete spot"}, draft)
-                    loc_action = loc.get("ui_action") if isinstance(loc, dict) else None
-                if loc_action:
-                    ui_actions.append(loc_action)
-                    draft.location_prompted = True
-                    draft.ext_metadata["location_prompted"] = True
-            msg = citizen_message or _location_prompt(draft.detected_language)
+            loc_action = next((a for a in logged_actions if a.get("type") == "REQUEST_LOCATION"), None)
+            if loc_action is None:
+                loc = toolbox.call("request_current_location", {"reason": "need a named landmark or GPS pin"}, draft)
+                loc_action = loc.get("ui_action")
+            ui_actions = [loc_action] if loc_action else []
+            msg = _location_prompt(draft.detected_language)
             return AgentTurn(
                 msg,
                 draft.intent,
                 list(toolbox.log),
                 draft.fallback_reason,
                 False,
-                asked_slot or "location_spot",
+                "location_spot",
                 reasoning,
                 missing,
                 ui_actions,

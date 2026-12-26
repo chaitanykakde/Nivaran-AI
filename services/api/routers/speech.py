@@ -40,7 +40,7 @@ async def speech_to_text(request: Request):
     """Transcribe a raw audio body. The recording is discarded after this call."""
     try:
         audio = await request.body()
-        result = transcribe(audio, request.headers.get("content-type"))
+        result = transcribe(audio, request.headers.get("content-type"), request.query_params.get("language_hint"))
         return result
     except SpeechError as exc:
         return _error(exc)
@@ -62,9 +62,10 @@ async def speech_to_text_live(ws: WebSocket):
         await ws.close(code=1011)
         return
 
+    language_hint = ws.query_params.get("language_hint")
     try:
         async with websockets.connect(
-            live_listen_url(),
+            live_listen_url(language_hint),
             additional_headers={"Authorization": f"Token {api_key()}"},
             max_size=2_000_000,
             ping_interval=20,
@@ -84,9 +85,9 @@ async def speech_to_text_live(ws: WebSocket):
                             continue
                         text = message.get("text")
                         if text:
-                            await dg.send(text)
                             if "CloseStream" in text:
                                 break
+                            await dg.send(text)
                 except WebSocketDisconnect:
                     pass
                 finally:
@@ -97,7 +98,7 @@ async def speech_to_text_live(ws: WebSocket):
 
             async def deepgram_to_client() -> None:
                 async for raw in dg:
-                    event = parse_live_event(raw)
+                    event = parse_live_event(raw, language_hint)
                     if event is None:
                         continue
                     await ws.send_json(event)
@@ -109,7 +110,8 @@ async def speech_to_text_live(ws: WebSocket):
             await client_task
             try:
                 await asyncio.wait_for(dg_task, timeout=4)
-            except (asyncio.TimeoutError, Exception):
+                await ws.send_json({"type": "complete"})
+            except Exception:
                 dg_task.cancel()
     except Exception:
         try:

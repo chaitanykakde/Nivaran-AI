@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -28,6 +29,15 @@ class Api {
       body: jsonEncode(body ?? <String, dynamic>{}),
     );
     return _decode(res);
+  }
+
+  Future<void> uploadResolutionPhoto(String grievanceId, Uint8List bytes, String filename) async {
+    final request = http.MultipartRequest(
+      'POST', Uri.parse('$apiBase/api/officer/grievances/$grievanceId/resolution-proof'),
+    );
+    request.headers['Authorization'] = 'Bearer $token';
+    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    _decode(await http.Response.fromStream(await request.send()));
   }
 
   Map<String, dynamic> _decode(http.Response res) {

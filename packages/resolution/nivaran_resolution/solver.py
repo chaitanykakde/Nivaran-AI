@@ -271,7 +271,13 @@ class ResolutionSolver:
         return delivery
 
     def request_citizen_confirmation(self, grievance_id: str) -> str | None:
-        self._store.update_grievance(grievance_id, status="RESOLVED_PENDING_ACK")
+        grievance = self._store.get_grievance(grievance_id)
+        if grievance is None or grievance.get("status") == "CLOSED":
+            return None
+        self._store.update_grievance(
+            grievance_id, status="RESOLVED_PENDING_ACK",
+            resolved_at=grievance.get("resolved_at") or _now(),
+        )
         return self.notify_citizen(
             grievance_id, notify.CONFIRMATION_REQUEST, task_state=TASK_DONE
         )
@@ -301,6 +307,8 @@ class ResolutionSolver:
             )
             if locked:
                 raise PermissionError("AI cannot close a locked/sensitive grievance")
+            if grievance.get("citizen_feedback") != FEEDBACK_SATISFIED:
+                raise PermissionError("AI cannot close a case without citizen confirmation")
         text = resolution_text or grievance.get("resolution_text")
         self._store.update_grievance(
             grievance_id,
@@ -440,12 +448,14 @@ class ResolutionSolver:
     def on_task_done(self, grievance_id: str, task_id: str) -> str | None:
         """Officer marked the department task DONE -> ask the citizen to confirm."""
         task = self._store.get_task(task_id)
-        if task is None:
+        if task is None or task.grievance_id != grievance_id:
             raise KeyError(task_id)
         if task.status != TASK_DONE:
             raise ValueError("task is not DONE")
-        self.notify_citizen(grievance_id, notify.TASK_UPDATE, task_state=TASK_DONE)
         grievance = self._store.get_grievance(grievance_id) or {}
+        if grievance.get("status") in ("CLOSED", "RESOLVED_PENDING_ACK"):
+            return None
+        self.notify_citizen(grievance_id, notify.TASK_UPDATE, task_state=TASK_DONE)
         entry = self.get_resolution_playbook(grievance.get("category_id"))
         # Locked / human-only: a human closes; do not auto-request citizen close.
         if entry is None or not entry.ai_closeable or grievance.get("sensitive") or grievance.get("identity_hiding"):
@@ -461,6 +471,12 @@ class ResolutionSolver:
         NOT_SATISFIED/DISPUTE -> reopen on dispute, human path.
         """
         feedback = (feedback or "").upper()
+        grievance = self._store.get_grievance(grievance_id) or {}
+        if grievance.get("status") != "RESOLVED_PENDING_ACK":
+            raise ValueError("Case is not awaiting citizen confirmation")
+        feedback = {"CONFIRM": FEEDBACK_SATISFIED, "DISPUTE": FEEDBACK_NOT_SATISFIED}.get(feedback, feedback)
+        if feedback not in (FEEDBACK_SATISFIED, FEEDBACK_PARTIALLY, FEEDBACK_NOT_SATISFIED):
+            raise ValueError("Unknown citizen feedback")
         self._store.update_grievance(grievance_id, citizen_feedback=feedback)
         if feedback in (FEEDBACK_NOT_SATISFIED, "DISPUTE", "NOT_SATISFIED"):
             return self.reopen_on_dispute(grievance_id)

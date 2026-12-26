@@ -120,7 +120,7 @@ def sweep_sla(*, now: datetime | None = None, limit: int = 200) -> list[str]:
             WHERE sla_due_at IS NOT NULL
               AND sla_due_at < %s
               AND sla_breached = FALSE
-              AND status NOT IN ('RESOLVED', 'CLOSED', 'DISPUTED')
+              AND status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK', 'DISPUTED')
             ORDER BY sla_due_at ASC
             LIMIT %s
             """,

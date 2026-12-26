@@ -100,7 +100,7 @@ def test_incident_close_skips_unproven_and_never_rewrites_closed_members(use_con
     assert r.status_code == 200
     assert r.json()["closed"] == ["GRV-OPEN"]
     assert set(r.json()["skipped"]) == {"GRV-NEEDS-PROOF", "GRV-SENSITIVE"}
-    updates = conn.matching("UPDATE grievances SET status = 'RESOLVED'")
+    updates = conn.matching("UPDATE grievances SET status = 'RESOLVED_PENDING_ACK'")
     assert [p[1] for _, p in updates] == ["GRV-OPEN"]
     assert [p[2] for _, p in conn.matching("officer.incident_close")] == ["GRV-OPEN"]
     assert [p[1] for _, p in conn.matching("UPDATE department_tasks SET status = 'done'")] == ["GRV-OPEN"]
@@ -118,9 +118,9 @@ def test_resolve_finishes_open_work_orders_and_refreshes_incident(use_conn):
     assert conn.matching("UPDATE incidents i")
 
 
-def test_resolve_requires_photo_after_two_disputes_and_rejects_closed(use_conn):
+def test_resolve_requires_photo_after_first_dispute_and_rejects_closed(use_conn):
     use_conn([
-        ("SELECT * FROM grievances", [_member("GRV-1", disputes=2)]),
+        ("SELECT * FROM grievances", [_member("GRV-1", disputes=1)]),
         ("COALESCE(kind, 'citizen') = 'resolution_proof'", [{"n": 0}]),
     ])
     body = {"resolution_text": "Fixed"}

@@ -351,7 +351,7 @@ def test_sensitive_attachment_requires_scoped_officer_token(tmp_path, monkeypatc
     assert ok.content == _PNG
 
 
-def test_two_disputes_unlock_proof_photo_and_citizen_sees_resolution_photo(tmp_path, monkeypatch):
+def test_first_dispute_requires_proof_and_proof_prevents_repeat_reopening(tmp_path, monkeypatch):
     import uuid
     from datetime import datetime, timedelta, timezone
     from fastapi.testclient import TestClient
@@ -382,28 +382,18 @@ def test_two_disputes_unlock_proof_photo_and_citizen_sees_resolution_photo(tmp_p
     repo.add_receipt(gid, receipt, datetime.now(timezone.utc) + timedelta(days=7))
     client = TestClient(app)
 
-    # 1st dispute -> dispute_count == 1 -> proof_photo_required stays False
+    # One dispute flags the case for inspection and completion proof.
     d1 = client.post(f"/api/grievances/{gid}/feedback", json={"decision": "DISPUTE", "receipt_token": receipt})
     assert d1.status_code == 200 and d1.json()["status"] == "DISPUTED"
     st1 = client.get(f"/api/grievances/{gid}").json()
     assert st1["dispute_count"] == 1
-    assert st1["proof_photo_required"] is False
+    assert st1["proof_photo_required"] is True
 
     # Officer reopens (must NOT double-increment dispute_count!) and resolves again
     svc = deps.get_service()
     svc.officer_reopen(gid)
     g = repo.get_grievance(gid)
     assert g.dispute_count == 1
-    g.status = GrievanceStatus.RESOLVED
-    repo.save_grievance(g)
-
-    # 2nd dispute -> dispute_count == 2 -> proof_photo_required becomes True!
-    d2 = client.post(f"/api/grievances/{gid}/feedback", json={"decision": "DISPUTE", "receipt_token": receipt})
-    assert d2.status_code == 200 and d2.json()["status"] == "DISPUTED"
-    st2 = client.get(f"/api/grievances/{gid}").json()
-    assert st2["dispute_count"] == 2
-    assert st2["proof_photo_required"] is True
-
     # Attach department completion proof photo and confirm citizen status exposes it
     store = LocalAttachmentStore(tmp_path)
     key = store.save(f"resolution-proof/{gid}", _PNG, "image/png")
@@ -428,8 +418,18 @@ def test_two_disputes_unlock_proof_photo_and_citizen_sees_resolution_photo(tmp_p
     st3 = client.get(f"/api/grievances/{gid}").json()
     assert len(st3["resolution_photos"]) == 1
     assert st3["resolution_photos"][0]["caption"] == "New pipe fitted and tested"
-    img = client.get(st3["resolution_photos"][0]["preview_url"])
+    preview = st3["resolution_photos"][0]["preview_url"]
+    assert client.get(preview).status_code in (401, 403)
+    img = client.get(preview, params={"receipt_token": receipt})
     assert img.status_code == 200 and img.content == _PNG
+
+    repeat_dispute = client.post(
+        f"/api/grievances/{gid}/feedback",
+        json={"decision": "DISPUTE", "receipt_token": receipt},
+    )
+    assert repeat_dispute.status_code == 409
+    assert repo.get_grievance(gid).status == GrievanceStatus.RESOLVED_PENDING_ACK
+    assert repo.get_grievance(gid).dispute_count == 1
 
     # Citizen confirms RESOLVED_PENDING_ACK -> transitions cleanly to CLOSED!
     ok = client.post(f"/api/grievances/{gid}/feedback", json={"decision": "CONFIRM", "receipt_token": receipt})

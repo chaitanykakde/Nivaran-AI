@@ -173,26 +173,27 @@ export default function CaseDetail() {
   const status = humanStatus(g, tasks)
   const priority = g.priority ?? categoryPriority(g.category_id)
   const isReadOnly = viewOnly || g.is_historical // past records are view-only
-  const terminal = g.status === 'RESOLVED' || g.status === 'CLOSED'
+  const terminal = ['RESOLVED', 'RESOLVED_PENDING_ACK', 'CLOSED'].includes(g.status)
   const protectedCase = g.sensitive || g.identity_hiding
-  const activeTask = tasks.find((x) => x.status === 'in_progress' || x.status === 'pending')
+  const activeTask = tasks.find((x) => x.status !== 'done')
+  const proofMissing = (g.dispute_count ?? 0) > 0 && (g.resolution_photos?.length ?? 0) === 0
   const reasonCode = (g.reason_code ?? '').toUpperCase()
 
   // -- Which operations are valid for the current state ----------------------
   const can = {
-    resolve: !isReadOnly && !terminal && !g.locked && !protectedCase,
-    humanClose: !isReadOnly && !terminal && protectedCase && !g.locked,
+    resolve: !isReadOnly && !terminal && g.status !== 'DISPUTED' && !g.locked && !protectedCase,
+    humanClose: !isReadOnly && !terminal && g.status !== 'DISPUTED' && protectedCase,
     assign: !isReadOnly && !terminal,
     reopen: !isReadOnly && g.status === 'DISPUTED',
-    dispatch: !isReadOnly && !terminal && !activeTask,
-    markDone: !isReadOnly && !!activeTask,
+    dispatch: !isReadOnly && !terminal && g.status !== 'DISPUTED' && !activeTask,
+    markDone: !isReadOnly && !terminal && g.status !== 'DISPUTED' && !!activeTask,
     reroute: !isReadOnly && !terminal,
     priority: !isReadOnly && !terminal,
     escalate: !isReadOnly && !terminal && reasonCode !== 'ESCALATED',
     evidence: !isReadOnly && !terminal,
     protected: !isReadOnly && protectedCase && !terminal && g.status !== 'IN_REVIEW',
   }
-  const anyMoreTool = can.dispatch || can.reroute || can.priority || can.escalate || can.evidence || can.protected
+  const anyMoreTool = can.dispatch || can.priority || can.escalate || can.evidence || can.protected
 
   // -- Action runner: wraps an api call with busy + toast + refetch ----------
   const run = async (
@@ -316,20 +317,13 @@ export default function CaseDetail() {
               </span>
             )}
             {(g.dispute_count ?? 0) > 0 && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                  (g.dispute_count ?? 0) >= 2
-                    ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
-                    : 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
-                }`}
-              >
-                Disputed {g.dispute_count}×{(g.dispute_count ?? 0) >= 2 ? ' · Proof required' : ''}
+              <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                {(g.resolution_photos?.length ?? 0) > 0 ? 'Completion proof uploaded' : terminal ? 'Dispute recorded' : 'Completion photo required'}
               </span>
             )}
             {g.sensitive && <SensitiveBadge />}
             {g.identity_hiding && <IdentityHiddenBadge />}
             <PriorityBadge priority={priority} />
-            <HumanStatusBadge s={status} />
           </div>
         }
       />
@@ -348,10 +342,135 @@ export default function CaseDetail() {
         </div>
       </div>
 
-      <TriageCard g={g} onEdit={isSuperAdmin && !isReadOnly ? () => setModal({ k: 'edit' }) : undefined} />
+      {!isReadOnly && !terminal && (g.proof_photo_required || (g.dispute_count ?? 0) >= 1) && session && (
+        <ResolutionProofUploader
+          grievanceId={g.grievance_id}
+          disputeCount={g.dispute_count ?? 1}
+          existingCount={g.resolution_photos?.length ?? 0}
+          token={session.token}
+          onUploaded={() => {
+            showToast('Completion photo uploaded')
+            logActivity({
+              action: 'officer.upload_resolution_proof',
+              target: g.grievance_id,
+              detail: 'Uploaded completion photo',
+              officer: session.username,
+            })
+            refetch()
+            refetchTasks()
+          }}
+          onError={(msg) => showToast(msg, 'error')}
+        />
+      )}
 
-      {/* Detailed processing logs — every audit event, in full (hackathon eval) */}
-      <ProcessingLogs audit={g.audit} />
+      {/* Operations */}
+      <div className="card p-5">
+        <h3 className="mb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          {t.ops.nextStep}
+        </h3>
+        {isReadOnly ? (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{g.is_historical ? 'This is a past record, so it can only be viewed.' : t.live.readOnlyNote}</span>
+          </div>
+        ) : (
+          <>
+            {g.locked && (
+              <div className="mb-3 mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{t.live.lockedHint}</span>
+              </div>
+            )}
+
+            {proofMissing && !terminal && (
+              <p className="mb-3 text-sm text-amber-800 dark:text-amber-300">
+                Upload the inspection photo before completing the work order or submitting a resolution.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {can.reopen && (
+                <PrimaryBtn icon={RotateCcw} label="Start dispute review" onClick={doReopen} />
+              )}
+              {can.markDone && activeTask && (
+                <PrimaryBtn
+                  icon={CheckCircle2}
+                  label={
+                    taskActionLabel(activeTask.action_type).toLowerCase().includes('inspection')
+                      ? t.ops.markInspectionDone
+                      : t.ops.markTaskDone
+                  }
+                  onClick={() => setModal({ k: 'markDone', task: activeTask })}
+                  disabled={proofMissing}
+                />
+              )}
+              {can.resolve && !activeTask && (
+                <PrimaryBtn
+                  icon={CheckCircle2}
+                  label="Send for citizen confirmation"
+                  onClick={() => setModal({ k: 'resolve' })}
+                  disabled={proofMissing}
+                />
+              )}
+              {can.humanClose && (
+                <PrimaryBtn
+                  icon={ShieldCheck}
+                  label="Send for citizen confirmation"
+                  onClick={() => setModal({ k: 'humanClose' })}
+                  disabled={proofMissing}
+                />
+              )}
+              {can.assign && (
+                <GhostBtn icon={UserPlus} label={t.actions.assign} onClick={() => setModal({ k: 'assign' })} />
+              )}
+              {can.reroute && (
+                <GhostBtn
+                  icon={CornerUpRight}
+                  label="Forward to department"
+                  onClick={() => setModal({ k: 'reroute' })}
+                />
+              )}
+              {!can.reopen && !can.markDone && !can.resolve && !can.humanClose && !can.assign && (
+                <p className="text-sm text-zinc-500">{t.ops.noActions}</p>
+              )}
+            </div>
+
+            {/* More tools */}
+            {anyMoreTool && (
+              <MoreTools>
+                {can.dispatch && (
+                  <GhostBtn icon={Truck} label={t.ops.dispatch} onClick={() => setModal({ k: 'dispatch' })} />
+                )}
+                {can.priority && (
+                  <GhostBtn icon={Flag} label={t.ops.priority} onClick={() => setModal({ k: 'priority' })} />
+                )}
+                {can.escalate && (
+                  <GhostBtn
+                    icon={ArrowUpCircle}
+                    label={t.ops.escalate}
+                    onClick={() => setModal({ k: 'escalate' })}
+                  />
+                )}
+                {can.evidence && (
+                  <GhostBtn
+                    icon={Paperclip}
+                    label={t.ops.requestEvidence}
+                    onClick={() => setModal({ k: 'evidence' })}
+                  />
+                )}
+                {can.protected && (
+                  <GhostBtn
+                    icon={ShieldCheck}
+                    label={t.ops.protectedReview}
+                    onClick={() => setModal({ k: 'protected' })}
+                  />
+                )}
+              </MoreTools>
+            )}
+          </>
+        )}
+      </div>
+
+      <TriageCard g={g} onEdit={isSuperAdmin && !isReadOnly ? () => setModal({ k: 'edit' }) : undefined} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Left column */}
@@ -436,7 +555,7 @@ export default function CaseDetail() {
                         <button
                           className="btn-primary mt-3"
                           onClick={() => setModal({ k: 'markDone', task })}
-                          disabled={busy}
+                          disabled={busy || proofMissing || terminal || g.status === 'DISPUTED'}
                         >
                           <CheckCircle2 className="h-4 w-4" />
                           {taskActionLabel(task.action_type).toLowerCase().includes('inspection')
@@ -451,137 +570,7 @@ export default function CaseDetail() {
             )}
           </Section>
 
-          {/* Conditional Resolution Proof Photo Upload — ONLY unlocked when citizen marks "No" >= 2 times */}
-          {!isReadOnly && (g.proof_photo_required || (g.dispute_count ?? 0) >= 2) && session && (
-            <ResolutionProofUploader
-              grievanceId={g.grievance_id}
-              disputeCount={g.dispute_count ?? 2}
-              existingCount={g.resolution_photos?.length ?? 0}
-              token={session.token}
-              onUploaded={() => {
-                showToast('Completion proof photo uploaded to S3')
-                logActivity({
-                  action: 'officer.upload_resolution_proof',
-                  target: g.grievance_id,
-                  detail: 'Uploaded completion proof photo to S3',
-                  officer: session.username,
-                })
-                refetch()
-                refetchTasks()
-              }}
-              onError={(msg) => showToast(msg, 'error')}
-            />
-          )}
-
-          {/* Operations */}
-          <div className="card p-5">
-            <h3 className="mb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {t.detail.actionsTitle}
-            </h3>
-            {isReadOnly ? (
-              <div className="mt-3 flex items-start gap-2 rounded-lg border border-brand-200 bg-brand-50 p-3 text-xs text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300">
-                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{g.is_historical ? 'This is a past record, so it can only be viewed.' : t.live.readOnlyNote}</span>
-              </div>
-            ) : (
-              <>
-                {g.locked && (
-                  <div className="mb-3 mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-                    <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{t.live.lockedHint}</span>
-                  </div>
-                )}
-
-                {/* Next step — the one or two most relevant actions */}
-                <div className="mb-1 mt-3 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-                  {t.ops.nextStep}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {can.reopen && (
-                    <PrimaryBtn icon={RotateCcw} label={t.actions.reopen} onClick={doReopen} />
-                  )}
-                  {can.markDone && activeTask && (
-                    <PrimaryBtn
-                      icon={CheckCircle2}
-                      label={
-                        taskActionLabel(activeTask.action_type).toLowerCase().includes('inspection')
-                          ? t.ops.markInspectionDone
-                          : t.ops.markTaskDone
-                      }
-                      onClick={() => setModal({ k: 'markDone', task: activeTask })}
-                    />
-                  )}
-                  {can.resolve && (
-                    <PrimaryBtn
-                      icon={CheckCircle2}
-                      label={t.actions.resolve}
-                      onClick={() => setModal({ k: 'resolve' })}
-                    />
-                  )}
-                  {can.humanClose && (
-                    <PrimaryBtn
-                      icon={ShieldCheck}
-                      label={t.ops.closeCase}
-                      onClick={() => setModal({ k: 'humanClose' })}
-                    />
-                  )}
-                  {can.assign && (
-                    <GhostBtn icon={UserPlus} label={t.actions.assign} onClick={() => setModal({ k: 'assign' })} />
-                  )}
-                  {can.reroute && (
-                    <GhostBtn
-                      icon={CornerUpRight}
-                      label="Forward to department"
-                      onClick={() => setModal({ k: 'reroute' })}
-                    />
-                  )}
-                  {!can.reopen && !can.markDone && !can.resolve && !can.humanClose && !can.assign && (
-                    <p className="text-sm text-zinc-500">{t.ops.noActions}</p>
-                  )}
-                </div>
-
-                {/* More tools */}
-                {anyMoreTool && (
-                  <MoreTools>
-                    {can.dispatch && (
-                      <GhostBtn icon={Truck} label={t.ops.dispatch} onClick={() => setModal({ k: 'dispatch' })} />
-                    )}
-                    {can.reroute && (
-                      <GhostBtn
-                        icon={CornerUpRight}
-                        label={t.ops.reroute}
-                        onClick={() => setModal({ k: 'reroute' })}
-                      />
-                    )}
-                    {can.priority && (
-                      <GhostBtn icon={Flag} label={t.ops.priority} onClick={() => setModal({ k: 'priority' })} />
-                    )}
-                    {can.escalate && (
-                      <GhostBtn
-                        icon={ArrowUpCircle}
-                        label={t.ops.escalate}
-                        onClick={() => setModal({ k: 'escalate' })}
-                      />
-                    )}
-                    {can.evidence && (
-                      <GhostBtn
-                        icon={Paperclip}
-                        label={t.ops.requestEvidence}
-                        onClick={() => setModal({ k: 'evidence' })}
-                      />
-                    )}
-                    {can.protected && (
-                      <GhostBtn
-                        icon={ShieldCheck}
-                        label={t.ops.protectedReview}
-                        onClick={() => setModal({ k: 'protected' })}
-                      />
-                    )}
-                  </MoreTools>
-                )}
-              </>
-            )}
-          </div>
+          <ProcessingLogs audit={g.audit} />
 
           {/* Audit */}
           <Section title={t.detail.auditTrail}>
@@ -759,10 +748,10 @@ export default function CaseDetail() {
           label={t.actions.resolutionNote}
           placeholder={t.actions.resolutionPlaceholder}
           minLength={3}
-          confirmLabel={t.actions.resolve}
+          confirmLabel="Send for confirmation"
           onConfirm={async (note) => {
             await resolveGrievance(g.grievance_id, note, session.token)
-            showToast(`#${g.grievance_id} marked RESOLVED`)
+            showToast(`#${g.grievance_id} sent for citizen confirmation`)
             logActivity({ action: 'officer.resolve', target: g.grievance_id, detail: note, officer: session.username })
             refetch()
             refetchTasks()
@@ -781,7 +770,7 @@ export default function CaseDetail() {
           confirmLabel={t.ops.closeCase}
           onConfirm={async (note) => {
             await humanClose(g.grievance_id, note, session.token)
-            showToast(`#${g.grievance_id} closed`)
+            showToast(`#${g.grievance_id} sent for citizen confirmation`)
             logActivity({ action: 'officer.resolve', target: g.grievance_id, detail: note, officer: session.username })
             refetch()
             refetchTasks()
@@ -1133,7 +1122,7 @@ function ResolutionProofUploader({
         </span>
       </div>
       <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400">
-        The citizen marked this grievance unresolved {disputeCount} times. Upload a real completion photo (stored in S3) so the citizen can verify the completed work before closure.
+        Upload a completion photo so the citizen can review the inspection before confirming the resolution.
       </p>
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <input
@@ -1159,7 +1148,7 @@ function ResolutionProofUploader({
           onClick={handleUpload}
         >
           {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-          {uploading ? 'Uploading to S3…' : 'Upload proof photo to S3'}
+          {uploading ? 'Uploading…' : 'Upload completion photo'}
         </button>
         {file && (
           <span className="text-xs text-zinc-500">

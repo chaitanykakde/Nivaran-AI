@@ -45,10 +45,10 @@ class AssignRequest(BaseModel):
 
 # ---- Resolution-layer request bodies ------------------------------------------
 class DispatchRequest(BaseModel):
-    action_type: str | None = None  # defaults to the playbook action for the category
+    action_type: str | None = Field(default=None, pattern="^(inspection|repair|verification|referral|review)$")
     department_id: str | None = None
     notes: str | None = None
-    due_days: int | None = None
+    due_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class TaskStatusRequest(BaseModel):
@@ -183,7 +183,7 @@ def _refresh_incident(conn, incident_id: Any) -> None:
             resolved_at = CASE WHEN m.open_count = 0 THEN COALESCE(i.resolved_at, NOW()) ELSE NULL END,
             updated_at = NOW()
         FROM (
-            SELECT COUNT(*) FILTER (WHERE status NOT IN ('RESOLVED', 'CLOSED')) AS open_count
+            SELECT COUNT(*) FILTER (WHERE status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')) AS open_count
             FROM grievances WHERE incident_id = %s
         ) m
         WHERE i.incident_id = %s
@@ -217,7 +217,7 @@ def incident_queue(principal: OfficerPrincipal = Depends(require_officer)) -> di
         FROM incidents i
         JOIN grievances g ON g.incident_id = i.incident_id
         WHERE {where}
-          AND g.status NOT IN ('RESOLVED', 'CLOSED')
+          AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
           AND g.sensitive = FALSE
           AND g.identity_hiding = FALSE
           AND i.is_private_isolated = FALSE
@@ -275,7 +275,7 @@ def direct_queue(
                (SELECT COUNT(*) FROM grievance_attachments a WHERE a.grievance_id = g.grievance_id) AS attachment_count
         FROM grievances g
         WHERE {where}
-          AND g.status NOT IN ('RESOLVED', 'CLOSED')
+          AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
           AND (
                 g.identity_hiding = TRUE
              OR g.sensitive = TRUE
@@ -442,7 +442,7 @@ def resolve_one(
     require_officer_write(principal)
     with _connect() as conn:
         row = conn.execute(
-            "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE",
+            "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE FOR UPDATE",
             (grievance_id,),
         ).fetchone()
         if not row:
@@ -450,13 +450,13 @@ def resolve_one(
         _scope_grievance(principal, dict(row))
         if row["status"] in ("DISPUTED", "REOPENED"):
             raise HTTPException(status_code=409, detail="reopen the disputed ticket before resolving it")
-        if row["status"] == "CLOSED":
+        if row["status"] in ("CLOSED", "RESOLVED_PENDING_ACK"):
             raise HTTPException(status_code=409, detail="grievance is already closed")
         _enforce_proof_if_required(conn, dict(row))
         conn.execute(
             """
             UPDATE grievances
-            SET status = 'RESOLVED', resolution_text = %s, resolution_actor = 'HUMAN_OFFICER',
+            SET status = 'RESOLVED_PENDING_ACK', resolution_text = %s, resolution_actor = 'HUMAN_OFFICER',
                 ai_auto_closed = FALSE, resolved_at = NOW(), updated_at = NOW()
             WHERE grievance_id = %s
             """,
@@ -474,6 +474,8 @@ def resolve_one(
                 '{"reason":"officer_resolved"}',
             ),
         )
+        solver, _ = _resolution_solver(conn)
+        solver.request_citizen_confirmation(grievance_id)
         finished = _finish_open_tasks(conn, grievance_id, principal.username)
         _refresh_incident(conn, row["incident_id"])
         conn.execute(
@@ -484,7 +486,7 @@ def resolve_one(
             (principal.username, principal.user_id, grievance_id, json.dumps({"tasks_completed": finished})),
         )
         conn.commit()
-    return {"grievance_id": grievance_id, "status": "RESOLVED"}
+    return {"grievance_id": grievance_id, "status": "RESOLVED_PENDING_ACK"}
 
 
 @router.post("/incidents/{incident_code}/close")
@@ -504,6 +506,7 @@ def close_incident(
             FROM grievances g
             JOIN incidents i ON i.incident_id = g.incident_id
             WHERE i.incident_code = %s AND g.is_historical = FALSE
+            ORDER BY g.grievance_id FOR UPDATE OF g
             """,
             (incident_code,),
         ).fetchall()
@@ -521,22 +524,24 @@ def close_incident(
             if row["status"] in ("DISPUTED", "REOPENED") or row["sensitive"] or row["identity_hiding"]:
                 skipped.append(row["grievance_id"])
                 continue
-            if row["status"] in ("RESOLVED", "CLOSED"):
+            if row["status"] in ("RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"):
                 continue  # never overwrite an earlier resolution
             if req.grievance_ids and row["grievance_id"] not in req.grievance_ids:
                 continue
-            if int(row["dispute_count"] or 0) >= 2 and _resolution_proof_count(conn, row["grievance_id"]) == 0:
+            if int(row["dispute_count"] or 0) >= 1 and _resolution_proof_count(conn, row["grievance_id"]) == 0:
                 skipped.append(row["grievance_id"])  # completion photo still owed to the citizen
                 continue
             conn.execute(
                 """
                 UPDATE grievances
-                SET status = 'RESOLVED', resolution_text = %s, resolution_actor = 'HUMAN_OFFICER',
+                SET status = 'RESOLVED_PENDING_ACK', resolution_text = %s, resolution_actor = 'HUMAN_OFFICER',
                     ai_auto_closed = FALSE, resolved_at = NOW(), updated_at = NOW()
                 WHERE grievance_id = %s
                 """,
                 (req.resolution_text, row["grievance_id"]),
             )
+            solver, _ = _resolution_solver(conn)
+            solver.request_citizen_confirmation(row["grievance_id"])
             closed.append(row["grievance_id"])
             finished = _finish_open_tasks(conn, row["grievance_id"], principal.username)
             conn.execute(
@@ -697,11 +702,11 @@ def _resolution_proof_count(conn, grievance_id: str) -> int:
 
 def _enforce_proof_if_required(conn, record: dict) -> None:
     dispute_count = int(record.get("dispute_count") or 0)
-    if dispute_count >= 2 and _resolution_proof_count(conn, record["grievance_id"]) == 0:
+    if dispute_count >= 1 and _resolution_proof_count(conn, record["grievance_id"]) == 0:
         raise HTTPException(
             status_code=409,
             detail=(
-                "Resolution proof photo is required after 2 citizen disputes — "
+                "Resolution proof photo is required after a citizen dispute — "
                 "upload a completion photo first"
             ),
         )
@@ -899,7 +904,7 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
         "attachments": attachments,
         "resolution_photos": resolution_photos,
         "dispute_count": int(record.get("dispute_count") or 0),
-        "proof_photo_required": int(record.get("dispute_count") or 0) >= 2,
+        "proof_photo_required": int(record.get("dispute_count") or 0) >= 1,
         "solver_path": record.get("solver_path"),
         "human_review": bool(record.get("human_review")),
         "intent": (record.get("ext_metadata") or {}).get("intent") if isinstance(record.get("ext_metadata"), dict) else None,
@@ -1012,7 +1017,10 @@ def _load_scoped_grievance(
     conn, principal: OfficerPrincipal, grievance_id: str, *, allow_historical: bool = False
 ) -> dict:
     """Load a case the officer may see. Historical records are view-only."""
-    row = conn.execute("SELECT * FROM grievances WHERE grievance_id = %s", (grievance_id,)).fetchone()
+    sql = "SELECT * FROM grievances WHERE grievance_id = %s"
+    if not allow_historical:
+        sql += " FOR UPDATE"
+    row = conn.execute(sql, (grievance_id,)).fetchone()
     if not row or (row.get("is_historical") and not allow_historical):
         raise HTTPException(status_code=404, detail="grievance not found")
     record = dict(row)
@@ -1054,12 +1062,21 @@ def dispatch_field_team(
 
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
+        if record["status"] in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK", "DISPUTED"):
+            raise HTTPException(status_code=409, detail="This case cannot accept a new work order in its current state")
+        if conn.execute(
+            "SELECT 1 FROM department_tasks WHERE grievance_id = %s AND status <> 'done' LIMIT 1",
+            (grievance_id,),
+        ).fetchone():
+            raise HTTPException(status_code=409, detail="The case already has an active department work order")
         solver, store = _resolution_solver(conn)
         entry = solver.get_resolution_playbook(record.get("category_id"))
         action_type = req.action_type or (entry.action_type if entry else "inspection")
         department_id = req.department_id or record.get("responsible_department_id") or (
             entry.department_id if entry else "D020"
         )
+        if req.department_id and req.department_id != record.get("responsible_department_id"):
+            raise HTTPException(status_code=409, detail="Forward the case to that department before dispatching work")
         due_days = req.due_days or (entry.default_sla_days if entry else 5)
         due_at = datetime.now(timezone.utc) + timedelta(days=max(1, int(due_days)))
         task = solver.create_department_task(
@@ -1069,6 +1086,14 @@ def dispatch_field_team(
             due_at=due_at,
             notes=req.notes,
         )
+        store.update_grievance(
+            grievance_id, status="WAITING_ON_DEPT", responsible_department_id=department_id,
+            sla_due_at=due_at, solver_path="HUMAN", routing_lane="HUMAN_QUEUE", human_review=True,
+        )
+        store.dispatch_department_outbox(grievance_id, department_id, {
+            "grievance_id": grievance_id, "department_id": department_id,
+            "task_id": task.task_id, "action_type": action_type, "due_at": due_at.isoformat(),
+        })
         store.write_audit_log(
             "officer.dispatch_field_team",
             grievance_id=grievance_id,
@@ -1096,6 +1121,8 @@ def set_task_status(
         if task is None:
             raise HTTPException(status_code=404, detail="task not found")
         record = _load_scoped_grievance(conn, principal, task.grievance_id)
+        if record["status"] in ("CLOSED", "RESOLVED_PENDING_ACK"):
+            raise HTTPException(status_code=409, detail="Case is closed or awaiting citizen confirmation")
         if req.status == "done":
             _enforce_proof_if_required(conn, record)
         try:
@@ -1117,8 +1144,12 @@ def set_task_status(
             metadata={"task_id": task_id, "status": req.status},
         )
         notified = None
-        if req.status == "done":
+        if req.status == "done" and not conn.execute(
+            "SELECT 1 FROM department_tasks WHERE grievance_id = %s AND status <> 'done' LIMIT 1",
+            (task.grievance_id,),
+        ).fetchone():
             notified = solver.on_task_done(task.grievance_id, task_id)
+            _refresh_incident(conn, record.get("incident_id"))
         conn.commit()
     return {"task_id": task_id, "grievance_id": task.grievance_id, "status": req.status,
             "confirmation_notified": notified}
@@ -1133,7 +1164,7 @@ def reroute_department(
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
         prev_dept = record.get("responsible_department_id")
-        if record["status"] in ("RESOLVED", "CLOSED"):
+        if record["status"] in ("RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"):
             raise HTTPException(status_code=409, detail="a resolved grievance cannot be forwarded")
         if req.department_id == prev_dept:
             raise HTTPException(status_code=409, detail="grievance is already with this department")
@@ -1331,8 +1362,7 @@ async def upload_resolution_proof(
 ) -> dict:
     """Upload department completion proof photo to S3.
 
-    Strictly unlocked only after the citizen has disputed the grievance at least
-    twice (``dispute_count >= 2``).
+    Strictly unlocked only after the citizen has disputed the grievance once.
     """
     require_officer_write(principal)
     from domain.attachment_store import MAX_BYTES, get_attachment_store, sniff_image_mime, strip_image_metadata
@@ -1351,10 +1381,12 @@ async def upload_resolution_proof(
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
         dispute_count = int(record.get("dispute_count") or 0)
-        if dispute_count < 2:
+        if record["status"] in ("CLOSED", "RESOLVED_PENDING_ACK", "RESOLVED"):
+            raise HTTPException(status_code=409, detail="Upload proof before submitting the new resolution")
+        if dispute_count < 1:
             raise HTTPException(
                 status_code=409,
-                detail="Resolution proof photo upload unlocks only after the citizen disputes the grievance 2 times",
+                detail="Resolution proof photo upload unlocks only after the citizen disputes the grievance",
             )
         storage_key = get_attachment_store().save(f"resolution-proof/{grievance_id}", data, mime_type)
         att_id = str(uuid.uuid4())
@@ -1414,17 +1446,19 @@ def human_close(
         record = _load_scoped_grievance(conn, principal, grievance_id)
         _enforce_proof_if_required(conn, record)
         solver, _ = _resolution_solver(conn)
-        result = solver.close_ticket(
-            grievance_id,
-            actor="HUMAN_OFFICER",
-            ai_auto_closed=False,
-            resolution_text=req.resolution_text,
+        if record["status"] in ("CLOSED", "RESOLVED_PENDING_ACK"):
+            raise HTTPException(status_code=409, detail="Case is closed or awaiting citizen confirmation")
+        conn.execute(
+            """UPDATE grievances SET resolution_text = %s, resolution_actor = 'HUMAN_OFFICER',
+               resolved_at = NOW(), updated_at = NOW() WHERE grievance_id = %s""",
+            (req.resolution_text, grievance_id),
         )
+        solver.request_citizen_confirmation(grievance_id)
         _finish_open_tasks(conn, grievance_id, principal.username)
         _refresh_incident(conn, record.get("incident_id"))
         conn.commit()
-    return {"grievance_id": grievance_id, "status": result.get("status"),
-            "resolution_actor": result.get("resolution_actor")}
+    return {"grievance_id": grievance_id, "status": "RESOLVED_PENDING_ACK",
+            "resolution_actor": "HUMAN_OFFICER"}
 
 
 # ============================ Audit export + live updates ======================

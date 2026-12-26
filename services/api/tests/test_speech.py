@@ -150,3 +150,23 @@ def test_resolve_language_prefers_marathi_markers():
     assert deepgram_speech.resolve_language("पाणी गळत आहे", ["hi"]) == "mr"
     assert deepgram_speech.resolve_language("पानी लीक हो रहा है", ["mr"]) == "hi"
     assert deepgram_speech.resolve_language("Street light is off", ["en"]) == "en"
+
+
+def test_stream_and_recording_use_same_deepgram_language_hint(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setattr(deepgram_speech, "api_key", lambda: "test-key")
+    query = parse_qs(urlparse(deepgram_speech.live_listen_url("mr")).query)
+    assert query["language"] == ["multi"]
+    assert query["language_hint"] == ["mr"]
+
+    def fake_post(url, **kwargs):
+        assert ("language_hint", "mr") in kwargs["params"]
+        return _FakeResp(payload={"results": {"channels": [{
+            "alternatives": [{"transcript": "शिवाजी चौक"}]
+        }]}})
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    response = client.post("/api/speech/stt?language_hint=mr", content=b"test-wav")
+    assert response.status_code == 200
+    assert response.json()["language"] == "mr"

@@ -169,15 +169,27 @@ class _CaseView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _summary(),
-        if (result.canFeedback) ...[const SizedBox(height: 12), _feedback()],
+        if ((result.resolutionText ?? '').trim().isNotEmpty || result.resolutionPhotos.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: receiptController,
+            builder: (context, value, child) {
+              final token = controller.receiptTokenFor(result.grievanceId) ?? value.text.trim();
+              final canViewPhotos = token.isNotEmpty || controller.ownedCaseIds.contains(result.grievanceId);
+              return _outcome(context, showPhotos: canViewPhotos);
+            },
+          ),
+        ],
+        if (result.canFeedback || result.resolutionPhotos.isNotEmpty &&
+            controller.receiptTokenFor(result.grievanceId) == null &&
+            !controller.ownedCaseIds.contains(result.grievanceId)) ...[
+          const SizedBox(height: 12),
+          _feedback(),
+        ],
         const SizedBox(height: 12),
         _timeline(),
         const SizedBox(height: 12),
         _why(),
-        if ((result.resolutionText ?? '').trim().isNotEmpty || result.resolutionPhotos.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          _outcome(context),
-        ],
         const SizedBox(height: 12),
         _details(),
       ],
@@ -396,7 +408,7 @@ class _CaseView extends StatelessWidget {
           row(t('area'), result.broadLocationTaluka),
           row(t('incident'), result.incidentCode == null ? null : '#${result.incidentCode}'),
           row(t('disputes'), result.disputeCount > 0 ? '${result.disputeCount}' : null),
-          if (result.proofPhotoRequired && result.currentStage != 'closed')
+          if (result.proofPhotoRequired && result.resolutionPhotos.isEmpty && result.currentStage != 'closed')
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(t('proofRequired'), style: const TextStyle(color: AppColors.rose)),
@@ -409,6 +421,7 @@ class _CaseView extends StatelessWidget {
 
   Widget _feedback() {
     final hasSavedReceipt = controller.receiptTokenFor(result.grievanceId) != null;
+    final owned = controller.ownedCaseIds.contains(result.grievanceId);
     void send(String decision) =>
         controller.sendTrackFeedback(decision, overrideReceiptToken: receiptController.text);
     return _card(
@@ -416,8 +429,8 @@ class _CaseView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _title(t('isItFixed')),
-          if (!hasSavedReceipt) ...[
+          _title(t(result.canFeedback ? (result.status == 'CLOSED' ? 'reopenCase' : 'isItFixed') : 'proofAccess')),
+          if (!hasSavedReceipt && !owned) ...[
             TextField(
               key: const Key('track-receipt-token'),
               controller: receiptController,
@@ -429,9 +442,9 @@ class _CaseView extends StatelessWidget {
             ),
             const SizedBox(height: 10),
           ],
-          Row(
+          if (result.canFeedback) Row(
             children: [
-              Expanded(
+              if (result.status != 'CLOSED') Expanded(
                 child: FilledButton(
                   key: const Key('confirm-resolution'),
                   style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
@@ -439,8 +452,8 @@ class _CaseView extends StatelessWidget {
                   child: Text(t('confirmResolution')),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
+              if (result.status != 'CLOSED' && result.canDispute) const SizedBox(width: 8),
+              if (result.canDispute) Expanded(
                 child: OutlinedButton(
                   key: const Key('dispute-resolution'),
                   style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
@@ -459,18 +472,18 @@ class _CaseView extends StatelessWidget {
     final base = AppConfig.apiBaseUrl.replaceAll(RegExp(r'/$'), '');
     final raw = photo.previewUrl.startsWith('http') ? photo.previewUrl : '$base${photo.previewUrl}';
     final token = controller.receiptTokenFor(result.grievanceId) ?? receiptController.text.trim();
-    if (token.isEmpty) return raw;
+    if (token.isEmpty || controller.ownedCaseIds.contains(result.grievanceId)) return raw;
     return '$raw${raw.contains('?') ? '&' : '?'}receipt_token=${Uri.encodeQueryComponent(token)}';
   }
 
-  Widget _outcome(BuildContext context) {
+  Widget _outcome(BuildContext context, {required bool showPhotos}) {
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _title(t('actionTaken')),
           if ((result.resolutionText ?? '').trim().isNotEmpty) Text(result.resolutionText!),
-          if (result.resolutionPhotos.isNotEmpty) ...[
+          if (showPhotos && result.resolutionPhotos.isNotEmpty) ...[
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -486,7 +499,7 @@ class _CaseView extends StatelessWidget {
                           children: [
                             Flexible(
                               child: InteractiveViewer(
-                                child: Image.network(_photoUrl(photo), fit: BoxFit.contain),
+                                child: Image.network(_photoUrl(photo), headers: controller.accountApi?.citizenHeaders, fit: BoxFit.contain),
                               ),
                             ),
                             if ((photo.caption ?? '').isNotEmpty)
@@ -499,6 +512,7 @@ class _CaseView extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                       child: Image.network(
                         _photoUrl(photo),
+                        headers: controller.accountApi?.citizenHeaders,
                         width: 120,
                         height: 90,
                         fit: BoxFit.cover,

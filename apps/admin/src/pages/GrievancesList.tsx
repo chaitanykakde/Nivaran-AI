@@ -50,7 +50,7 @@ export default function GrievancesList() {
       all: all.length,
       human: all.filter((g) => g.routing_lane === 'HUMAN_QUEUE').length,
       ai: all.filter((g) => g.routing_lane === 'AI_LANE').length,
-      proof: all.filter((g) => (g.dispute_count ?? 0) >= 2).length,
+      proof: all.filter((g) => (g.dispute_count ?? 0) >= 1).length,
     }
   }, [data])
 
@@ -60,7 +60,7 @@ export default function GrievancesList() {
     return all.filter((g) => {
       if (lane === 'HUMAN_QUEUE' && g.routing_lane !== 'HUMAN_QUEUE') return false
       if (lane === 'AI_LANE' && g.routing_lane !== 'AI_LANE') return false
-      if (lane === 'PROOF_REQUIRED' && (g.dispute_count ?? 0) < 2) return false
+      if (lane === 'PROOF_REQUIRED' && (g.dispute_count ?? 0) < 1) return false
       if (status && g.status !== status) return false
       if (category && g.category_id !== category) return false
       if (taluka && g.taluka_id !== taluka) return false
@@ -120,7 +120,7 @@ export default function GrievancesList() {
             { id: '', label: `All (${laneCounts.all})` },
             { id: 'HUMAN_QUEUE', label: `Human Queue (${laneCounts.human})` },
             { id: 'AI_LANE', label: `AI Agent Lane (${laneCounts.ai})` },
-            { id: 'PROOF_REQUIRED', label: `2× Disputed · Proof Req. (${laneCounts.proof})` },
+            { id: 'PROOF_REQUIRED', label: `2× Disputed · Inspection. (${laneCounts.proof})` },
           ] as const
         ).map((tab) => (
           <button
@@ -179,7 +179,7 @@ export default function GrievancesList() {
                 onChange={(v) => setParam('status', v)}
                 options={[
                   { value: '', label: t.common.all },
-                  ...STATUS_VALUES.map((s) => ({ value: s, label: statusLabel(s as GrievanceStatus) })),
+                  ...STATUS_VALUES.map((s) => ({ value: s, label: s === 'RESOLVED_PENDING_ACK' ? 'Awaiting citizen confirmation' : statusLabel(s as GrievanceStatus) })),
                 ]}
               />
               <FilterSelect
@@ -300,12 +300,12 @@ function Row({
             <span
               className={clsx(
                 'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                (g.dispute_count ?? 0) >= 2
+                (g.dispute_count ?? 0) >= 1
                   ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300'
                   : 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300',
               )}
             >
-              Disputed {g.dispute_count}×{(g.dispute_count ?? 0) >= 2 ? ' · Proof Req' : ''}
+              Disputed {g.dispute_count}×{(g.dispute_count ?? 0) >= 1 ? ' · Inspection' : ''}
             </span>
           )}
           {g.sensitive && <SensitiveBadge />}

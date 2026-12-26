@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'api.dart';
 import 'theme.dart';
@@ -15,6 +16,7 @@ class CasePage extends StatefulWidget {
 class _CasePageState extends State<CasePage> {
   Map<String, dynamic>? data;
   String? error;
+  bool saving = false;
   final resolution = TextEditingController();
 
   Api get api => Api(widget.token);
@@ -28,28 +30,54 @@ class _CasePageState extends State<CasePage> {
   Future<void> _load() async {
     try {
       final body = await api.get('/api/officer/grievances/${widget.grievanceId}');
+      if (!mounted) return;
       setState(() {
         data = body;
         error = null;
       });
     } catch (exc) {
-      setState(() => error = exc.toString());
-    }
-  }
-
-  Future<void> _act(String path, [Map<String, dynamic>? body]) async {
-    try {
-      await api.post(path, body);
-      await _load();
-    } catch (exc) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(exc.toString())));
+      if (mounted) setState(() => error = exc.toString());
     }
   }
 
   @override
+  void dispose() {
+    resolution.dispose();
+    super.dispose();
+  }
+
+  Future<void> _act(Future<void> Function() action) async {
+    setState(() => saving = true);
+    try {
+      await action();
+      await _load();
+    } catch (exc) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(exc.toString())));
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> _uploadPhoto() => _act(() async {
+    final photo = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (photo == null) return;
+    if (await photo.length() > 5 * 1024 * 1024) {
+      throw const FormatException('Choose a photo smaller than 5 MB.');
+    }
+    await api.uploadResolutionPhoto(widget.grievanceId, await photo.readAsBytes(), photo.name);
+  });
+
+  @override
   Widget build(BuildContext context) {
     final d = data;
+    final status = d?['status'] as String?;
+    final awaiting = status == 'RESOLVED_PENDING_ACK' || status == 'RESOLVED';
+    final editable = d?['is_historical'] != true && !awaiting && status != 'CLOSED' && !saving;
+    final proofCount = (d?['resolution_photos'] as List?)?.length ?? 0;
+    final needsProof = d?['proof_photo_required'] == true && proofCount == 0;
+    final protected = d?['sensitive'] == true || d?['identity_hiding'] == true;
+    final casePath = '/api/officer/grievances/${widget.grievanceId}';
     return Scaffold(
       appBar: consoleAppBar(
         title: '#${widget.grievanceId}',
@@ -73,7 +101,7 @@ class _CasePageState extends State<CasePage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Wrap(spacing: 6, runSpacing: 6, children: [
-                              StatusChip('${d['status']}', tone: toneForStatus('${d['status']}')),
+                              StatusChip(awaiting ? 'Awaiting citizen confirmation' : pretty(status), tone: toneForStatus('${d['status']}')),
                               if (d['incident_code'] != null)
                                 StatusChip('#${d['incident_code']}', tone: ChipTone.info, icon: Icons.layers_outlined),
                               StatusChip('${d['category_id']}', tone: ChipTone.info),
@@ -239,32 +267,49 @@ class _CasePageState extends State<CasePage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const SectionTitle('Officer actions'),
-                            TextField(
-                              controller: resolution,
-                              maxLines: 3,
-                              decoration: const InputDecoration(labelText: 'Resolution text'),
-                            ),
-                            const SizedBox(height: 12),
+                            const SectionTitle('Next action'),
+                            if (awaiting)
+                              const Text('The citizen can review the resolution and confirm it.'),
+                            if (status == 'CLOSED')
+                              const Text('This case is closed.'),
+                            if (proofCount > 0) Text('$proofCount completion photo(s) uploaded'),
+                            if (editable && needsProof)
+                              OutlinedButton.icon(
+                                onPressed: _uploadPhoto,
+                                icon: const Icon(Icons.add_a_photo_outlined),
+                                label: const Text('Upload completion photo'),
+                              ),
+                            if (editable && status != 'DISPUTED') ...[
+                              TextField(
+                                controller: resolution,
+                                onChanged: (_) => setState(() {}),
+                                maxLines: 3,
+                                decoration: const InputDecoration(labelText: 'What did the department fix?'),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                             Wrap(spacing: 8, runSpacing: 8, children: [
-                              FilledButton(
-                                onPressed: () => _act('/api/officer/grievances/${widget.grievanceId}/assign'),
-                                child: const Text('Assign to me'),
-                              ),
-                              FilledButton(
-                                onPressed: d['locked'] == true
-                                    ? null
-                                    : () => _act('/api/officer/grievances/${widget.grievanceId}/resolve', {
-                                          'resolution_text': resolution.text.trim().isEmpty ? 'Resolved by officer' : resolution.text.trim(),
-                                        }),
-                                child: const Text('Resolve'),
-                              ),
-                              OutlinedButton(
-                                onPressed: d['status'] == 'DISPUTED'
-                                    ? () => _act('/api/officer/grievances/${widget.grievanceId}/reopen')
-                                    : null,
-                                child: const Text('Reopen DISPUTED'),
-                              ),
+                              if (editable)
+                                OutlinedButton(
+                                  onPressed: () => _act(() async { await api.post('$casePath/assign'); }),
+                                  child: const Text('Assign to me'),
+                                ),
+                              if (editable && status != 'DISPUTED')
+                                FilledButton(
+                                  onPressed: needsProof || resolution.text.trim().length < 3
+                                      ? null
+                                      : () => _act(() async {
+                                            await api.post('$casePath/${protected ? 'close' : 'resolve'}', {
+                                              'resolution_text': resolution.text.trim(),
+                                            });
+                                          }),
+                                  child: const Text('Send for citizen confirmation'),
+                                ),
+                              if (editable && status == 'DISPUTED')
+                                FilledButton(
+                                  onPressed: () => _act(() async { await api.post('$casePath/reopen'); }),
+                                  child: const Text('Start dispute review'),
+                                ),
                             ]),
                           ],
                         ),

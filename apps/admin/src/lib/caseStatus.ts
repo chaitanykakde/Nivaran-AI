@@ -81,9 +81,9 @@ export function humanStatus(g: StatusInput, tasks?: DepartmentTaskLike[]): Human
   if (status === 'DISPUTED')
     return {
       key: 'disputed',
-      label: 'Disputed — needs review',
+      label: 'Disputed — inspection required',
       tone: 'red',
-      hint: 'The citizen disputed the outcome. Reopen to re-investigate.',
+      hint: 'The department must inspect the issue and upload proof before submitting a new resolution.',
     }
   if (status === 'REOPENED')
     return {

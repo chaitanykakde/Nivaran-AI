@@ -65,6 +65,43 @@ def relay_route_ready(limit: int = 20) -> int:
     return relayed
 
 
+def relay_grievance_submissions(limit: int = 20) -> int:
+    """Send committed intake events. A broker failure leaves the event retryable."""
+    queue_url = os.environ.get("NIVARAN_SQS_URL") or os.environ.get("SQS_GRIEVANCE_SUBMITTED_URL")
+    if not queue_url:
+        return 0
+    import boto3
+
+    client = boto3.client("sqs", region_name=os.environ.get("AWS_REGION", "ap-south-1"))
+    sent = 0
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT event_id, payload FROM outbox_events
+               WHERE event_type = 'grievance.submitted' AND status = 'PENDING'
+                 AND next_attempt_at <= NOW()
+               ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED""",
+            (limit,),
+        ).fetchall()
+        for event_id, payload in rows:
+            body = payload if isinstance(payload, str) else json.dumps(payload)
+            try:
+                client.send_message(QueueUrl=queue_url, MessageBody=body)
+            except Exception:
+                logger.exception("Submission relay failed for event %s", event_id)
+                conn.execute(
+                    """UPDATE outbox_events SET retry_count = retry_count + 1,
+                       next_attempt_at = NOW() + INTERVAL '30 seconds' WHERE event_id = %s""",
+                    (event_id,),
+                )
+                continue
+            conn.execute(
+                "UPDATE outbox_events SET status = 'SENT', sent_at = NOW() WHERE event_id = %s",
+                (event_id,),
+            )
+            sent += 1
+    return sent
+
+
 def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
     outbox = outbox or SafeOutbox()
     sent = 0
@@ -141,9 +178,10 @@ def main() -> int:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     once = os.environ.get("OUTBOX_ONCE", "0") == "1"
     while True:
+        submissions = relay_grievance_submissions()
         relayed = relay_route_ready()
         n = dispatch_batch()
-        logger.info("relayed %s routed %s", relayed, n)
+        logger.info("relayed %s submissions, %s route events, %s notifications", submissions, relayed, n)
         if once:
             return 0
         time.sleep(float(os.environ.get("OUTBOX_POLL_SECONDS", "2")))

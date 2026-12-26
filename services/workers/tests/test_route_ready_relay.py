@@ -89,3 +89,42 @@ def test_route_ready_relay_noop_without_queue(monkeypatch):
     worker = _load_worker()
     monkeypatch.delenv("SQS_ROUTE_READY_URL", raising=False)
     assert worker.relay_route_ready() == 0
+
+
+def test_submission_relay_retries_without_losing_the_committed_event(monkeypatch):
+    worker = _load_worker()
+    event = {"event_id": "submission-event", "payload": {"grievance_id": "GRV-2026-000001"}}
+    row = {"due": True, "sent": False, "retries": 0}
+
+    class SubmissionConnection(_Conn):
+        def execute(self, sql, params=None):
+            text = " ".join(sql.split())
+            if "SELECT event_id, payload FROM outbox_events" in text:
+                return _Result([("outbox-id", event)] if row["due"] and not row["sent"] else [])
+            if "SET retry_count = retry_count + 1" in text:
+                row["retries"] += 1
+                row["due"] = False
+            elif "SET status = 'SENT'" in text:
+                row["sent"] = True
+            else:
+                raise AssertionError(text)
+            return _Result([])
+
+    class FlakySqs(_Sqs):
+        def send_message(self, **kwargs):
+            if not row["retries"]:
+                raise ConnectionError("temporarily unavailable")
+            return super().send_message(**kwargs)
+
+    sqs = FlakySqs()
+    monkeypatch.setenv("NIVARAN_SQS_URL", "https://sqs.example/submissions")
+    monkeypatch.setattr(worker, "connect", lambda: SubmissionConnection([]))
+    monkeypatch.setitem(sys.modules, "boto3", type("Boto", (), {"client": staticmethod(lambda *a, **k: sqs)}))
+
+    assert worker.relay_grievance_submissions() == 0
+    assert row["retries"] == 1 and not row["sent"]
+    row["due"] = True
+    assert worker.relay_grievance_submissions() == 1
+    assert worker.relay_grievance_submissions() == 0
+    assert len(sqs.sent) == 1
+    assert row["sent"]

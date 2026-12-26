@@ -25,6 +25,8 @@ export type PrivacyMode = 'ANONYMOUS' | 'MASKED_RELAY' | 'IDENTIFIED'
 export const STATUS_VALUES: GrievanceStatus[] = [
   'SUBMITTED',
   'IN_REVIEW',
+  'WAITING_ON_DEPT',
+  'RESOLVED_PENDING_ACK',
   'RESOLVED',
   'DISPUTED',
   'REOPENED',

@@ -108,7 +108,7 @@ def build_progress(case: Any, tasks: list[dict], audit: list[dict]) -> dict:
     if disputed_at:
         tasks = [
             t for t in tasks
-            if t.get("status") in _OPEN_TASK or (t.get("created_at") and t["created_at"] > disputed_at)
+            if t.get("status") in _OPEN_TASK or (t.get("created_at") and t["created_at"] >= disputed_at)
         ]
     inspections = [t for t in tasks if "inspect" in (t.get("action_type") or "")]
     works = [t for t in tasks if t not in inspections]
@@ -184,6 +184,6 @@ def build_progress(case: Any, tasks: list[dict], audit: list[dict]) -> dict:
         "stages": stages,
         "expected_by": None if finished else current["due_at"] or _get(case, "sla_due_at"),
         "last_update_at": max((t for t in [
-            submitted_at, resolved_at, *(s["at"] for s in stages)
+            submitted_at, resolved_at, _get(case, "updated_at"), *(s["at"] for s in stages)
         ] if t), default=None),
     }

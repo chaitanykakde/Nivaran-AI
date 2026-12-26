@@ -9,13 +9,22 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from threading import Lock
 
-from nivaran_contracts import hash_token, verify_token
+from nivaran_contracts import DraftStatus, GrievanceStatus, GrievanceSubmittedEvent, hash_token, verify_token
 
+from .publisher import submission_event
 from .records import AttachmentRecord, AuditRecord, DraftRecord, GrievanceRecord, ReceiptRecord
 
 
 class Repository(ABC):
+    submission_outbox = False
+
+    @abstractmethod
+    def commit_submission(
+        self, draft: DraftRecord, grievance: GrievanceRecord, raw_receipt: str, expires_at: datetime
+    ) -> GrievanceSubmittedEvent | None: ...
+
     # drafts
     @abstractmethod
     def create_draft(self, draft: DraftRecord) -> DraftRecord: ...
@@ -33,6 +42,10 @@ class Repository(ABC):
     def create_grievance(self, grievance: GrievanceRecord) -> GrievanceRecord: ...
     @abstractmethod
     def get_grievance(self, grievance_id: str) -> GrievanceRecord | None: ...
+    @abstractmethod
+    def has_resolution_proof(self, grievance_id: str) -> bool: ...
+    @abstractmethod
+    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus) -> bool: ...
     @abstractmethod
     def save_grievance(self, grievance: GrievanceRecord) -> GrievanceRecord: ...
 
@@ -77,6 +90,7 @@ class InMemoryRepository(Repository):
         self._grievances: dict[str, GrievanceRecord] = {}
         self._receipts: list[ReceiptRecord] = []
         self._audits: list[AuditRecord] = []
+        self._submission_lock = Lock()
         self._seq: dict[int, int] = {}  # year -> last number
         self._attachments: dict[str, AttachmentRecord] = {}
 
@@ -98,6 +112,23 @@ class InMemoryRepository(Repository):
         draft_id = self._by_idem.get(idempotency_key)
         return self._drafts.get(draft_id) if draft_id else None
 
+    def commit_submission(
+        self, draft: DraftRecord, grievance: GrievanceRecord, raw_receipt: str, expires_at: datetime
+    ) -> GrievanceSubmittedEvent | None:
+        with self._submission_lock:
+            current = self.get_draft(draft.draft_id)
+            if current is None or current.status != DraftStatus.AWAITING_CONFIRM:
+                return None
+            grievance.grievance_id = self.next_grievance_id(grievance.submitted_at.year)
+            event = submission_event(grievance)
+            self.create_grievance(grievance)
+            self.link_attachments_to_grievance(draft.draft_id, grievance.grievance_id)
+            self.add_receipt(grievance.grievance_id, raw_receipt, expires_at)
+            draft.status = DraftStatus.SUBMITTED
+            draft.stream_token_hash = None
+            self.save_draft(draft)
+            return event
+
     # grievances
     def next_grievance_id(self, year: int) -> str:
         self._seq[year] = self._seq.get(year, 0) + 1
@@ -115,15 +146,35 @@ class InMemoryRepository(Repository):
         self._grievances[grievance.grievance_id] = grievance
         return grievance
 
+    def has_resolution_proof(self, grievance_id: str) -> bool:
+        return any(a.kind == "resolution_proof" for a in self.list_attachments_for_grievance(grievance_id))
+
+    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus) -> bool:
+        grievance.status = status
+        if status == GrievanceStatus.DISPUTED:
+            grievance.dispute_count += 1
+            grievance.routing_lane = "HUMAN_QUEUE"
+            grievance.routing_reason_code = "DISPUTE_REOPEN"
+            grievance.solver_path = "HUMAN"
+        self.save_grievance(grievance)
+        self.add_audit(AuditRecord(
+            actor="CITIZEN",
+            action="grievance.feedback.dispute" if status == GrievanceStatus.DISPUTED else "grievance.feedback.confirm",
+            draft_id=None, grievance_id=grievance.grievance_id, scrubbed_input=None,
+            model_meta={}, created_at=grievance.updated_at,
+        ))
+        return True
+
     # citizen ownership (registered-citizen self-service)
     def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
         return [g for g in self._grievances.values() if getattr(g, "citizen_id", None) == citizen_id]
 
-    def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> None:
+    def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> bool:
         g = self._grievances.get(grievance_id)
-        if g is not None:
-            g.citizen_id = citizen_id
-            g.updated_at = datetime.now(timezone.utc)
+        if g is None or g.citizen_id not in (None, citizen_id):
+            return False
+        g.citizen_id = citizen_id
+        return True
 
     # receipts  (store ONLY the SHA-256 hash, never the raw token)
     def add_receipt(self, grievance_id: str, raw_token: str, expires_at: datetime) -> ReceiptRecord:

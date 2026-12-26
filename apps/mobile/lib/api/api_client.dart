@@ -81,9 +81,9 @@ abstract class NivaranApi {
     String? note,
   });
   Future<Map<String, String>> getDepartments();
-  Future<SpeechTranscript> transcribe(Uint8List audio, {String contentType = 'audio/wav'});
+  Future<SpeechTranscript> transcribe(Uint8List audio, {String contentType = 'audio/wav', String? languageHint});
   Future<Uint8List> synthesize(String text, String language);
-  Uri liveSpeechUri();
+  Uri liveSpeechUri({String? languageHint});
   void close();
 }
 
@@ -94,6 +94,32 @@ class ApiClient implements NivaranApi {
 
   final http.Client _http;
   final String _baseUrl;
+  String? citizenToken;
+  bool anonymousReport = false;
+
+  Map<String, String> get citizenHeaders => {
+    if (citizenToken case final token?) 'Authorization': 'Bearer $token',
+  };
+
+  Future<String> signIn(String email, String password, {required bool create}) async {
+    final credentials = {'email': email, 'password': password};
+    if (create) await _postJson('/api/citizen/signup', credentials);
+    final response = await _postJson('/api/citizen/login', credentials);
+    citizenToken = response['token'] as String;
+    anonymousReport = false;
+    return response['email'] as String;
+  }
+
+  Future<List<Map<String, dynamic>>> myCases() async {
+    final response = await _getJson('/api/citizen/grievances', authenticated: true);
+    return (response['grievances'] as List).cast<Map<String, dynamic>>();
+  }
+
+  Future<void> claimCase(String grievanceId, String receiptToken) async {
+    await _postJson('/api/citizen/grievances/${normalizeGrievanceId(grievanceId)}/claim',
+      {'receipt_token': receiptToken}, authenticated: true);
+  }
+
   final Uuid _uuid = const Uuid();
 
   @override
@@ -118,7 +144,7 @@ class ApiClient implements NivaranApi {
       'transcript_source': AppConfig.transcriptSource,
       'language_code': languageCode,
       'privacy_requested': privacyRequested,
-    });
+    }, authenticated: !anonymousReport);
     return DraftSessionResponse.fromJson(json);
   }
 
@@ -272,9 +298,9 @@ class ApiClient implements NivaranApi {
   }) async {
     await _postJson('/api/grievances/${normalizeGrievanceId(grievanceId)}/feedback', {
       'decision': decision,
-      'receipt_token': receiptToken,
+      if (receiptToken.isNotEmpty) 'receipt_token': receiptToken,
       if (note != null && note.isNotEmpty) 'note': note,
-    });
+    }, authenticated: true);
   }
 
   @override
@@ -298,11 +324,12 @@ class ApiClient implements NivaranApi {
   Future<SpeechTranscript> transcribe(
     Uint8List audio, {
     String contentType = 'audio/wav',
+    String? languageHint,
   }) async {
     try {
       final response = await _http
           .post(
-            _uri('/api/speech/stt'),
+            _uri('/api/speech/stt', {if (languageHint != null) 'language_hint': languageHint}),
             headers: {
               'Accept': 'application/json',
               'Content-Type': contentType,
@@ -351,10 +378,12 @@ class ApiClient implements NivaranApi {
   }
 
   @override
-  Uri liveSpeechUri() {
+  Uri liveSpeechUri({String? languageHint}) {
     final base = Uri.parse(_baseUrl);
     final scheme = base.scheme == 'https' ? 'wss' : 'ws';
-    return base.replace(scheme: scheme, path: '${base.path}/api/speech/stt/live');
+    return base.replace(scheme: scheme, path: '${base.path}/api/speech/stt/live',
+      queryParameters: {...base.queryParameters, if (languageHint != null) 'language_hint': languageHint},
+    );
   }
 
   Uri _uri(String path, [Map<String, String>? query]) {
@@ -369,14 +398,16 @@ class ApiClient implements NivaranApi {
     String path,
     Map<String, dynamic> body, {
     Map<String, String>? query,
+    bool authenticated = false,
   }) async {
     try {
       final response = await _http
           .post(
             _uri(path, query),
-            headers: const {
+            headers: {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
+              if (authenticated) ...citizenHeaders,
             },
             body: jsonEncode(body),
           )
@@ -391,10 +422,13 @@ class ApiClient implements NivaranApi {
     }
   }
 
-  Future<Map<String, dynamic>> _getJson(String path) async {
+  Future<Map<String, dynamic>> _getJson(String path, {bool authenticated = false}) async {
     try {
       final response = await _http
-          .get(_uri(path), headers: const {'Accept': 'application/json'})
+          .get(_uri(path), headers: {
+            'Accept': 'application/json',
+            if (authenticated) ...citizenHeaders,
+          })
           .timeout(AppConfig.requestTimeout);
       return _decode(response);
     } on TimeoutException {

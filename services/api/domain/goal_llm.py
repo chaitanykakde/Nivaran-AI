@@ -82,10 +82,10 @@ class ScriptedGoalLLM(GoalLLM):
         return {"tool_calls": [], "citizen_message": "Please share a little more detail.", "intent": "UNCLEAR_OR_NON_CIVIC"}
 
 
-def build_goal_llm() -> GoalLLM:
+def build_goal_llm() -> GoalLLM | None:
     provider = (os.environ.get("LLM_PROVIDER") or "mock").lower()
-    if provider in {"mock", "offline", ""}:
-        return ScriptedGoalLLM()
+    if provider in {"mock", "offline", "rules", ""}:
+        return None
     return LiveGoalLLM()
 
 

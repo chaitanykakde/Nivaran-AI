@@ -109,15 +109,17 @@ def _keyterms() -> list[str]:
     return sorted(TALUKA_NAMES)
 
 
-def _listen_params() -> list[tuple[str, str]]:
+def _listen_params(language_hint: str | None = None) -> list[tuple[str, str]]:
     # ``multi`` follows the speaker between Marathi, Hindi and English.
     params = [("model", "nova-3"), ("language", "multi"), ("smart_format", "true")]
-    return params + [("keyterm", term) for term in _keyterms()]
+    hint = (language_hint or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    hints = (hint,) if hint in ("en", "hi", "mr") else ("en", "hi", "mr")
+    return params + [("language_hint", code) for code in hints] + [("keyterm", term) for term in _keyterms()]
 
 
-def live_listen_url() -> str:
+def live_listen_url(language_hint: str | None = None) -> str:
     """Deepgram streaming URL. PCM stays in memory and is never stored."""
-    params = _listen_params() + [
+    params = _listen_params(language_hint) + [
         ("interim_results", "true"),
         ("endpointing", "450"),
         ("encoding", "linear16"),
@@ -127,7 +129,7 @@ def live_listen_url() -> str:
     return f"{LIVE_LISTEN_URL}?{urlencode(params)}"
 
 
-def parse_live_event(raw: str | bytes | dict[str, Any]) -> dict[str, Any] | None:
+def parse_live_event(raw: str | bytes | dict[str, Any], language_hint: str | None = None) -> dict[str, Any] | None:
     """Map a Deepgram live payload to a small client event. Audio is never included."""
     if isinstance(raw, (bytes, bytearray)):
         raw = raw.decode("utf-8", errors="replace")
@@ -155,7 +157,7 @@ def parse_live_event(raw: str | bytes | dict[str, Any]) -> dict[str, Any] | None
         return None
     transcript = (alt.get("transcript") or "").strip()
     langs = alt.get("languages") or []
-    language = resolve_language(transcript, langs) if transcript else None
+    language = resolve_language(transcript, langs, language_hint) if transcript else None
     return {
         "type": "transcript",
         "transcript": transcript,
@@ -165,7 +167,7 @@ def parse_live_event(raw: str | bytes | dict[str, Any]) -> dict[str, Any] | None
     }
 
 
-def transcribe(audio: bytes, content_type: str | None = None) -> dict[str, Any]:
+def transcribe(audio: bytes, content_type: str | None = None, language_hint: str | None = None) -> dict[str, Any]:
     if not audio:
         raise SpeechError("No audio was received.", 400)
     if len(audio) > MAX_AUDIO_BYTES:
@@ -177,7 +179,7 @@ def transcribe(audio: bytes, content_type: str | None = None) -> dict[str, Any]:
     try:
         resp = httpx.post(
             LISTEN_URL,
-            params=_listen_params(),
+            params=_listen_params(language_hint),
             content=audio,
             headers={**_headers(), "Content-Type": mime},
             timeout=STT_TIMEOUT,
@@ -202,7 +204,7 @@ def transcribe(audio: bytes, content_type: str | None = None) -> dict[str, Any]:
     langs = alt.get("languages") or []
     if not langs and channel.get("detected_language"):
         langs = [channel["detected_language"]]
-    language = resolve_language(transcript, langs)
+    language = resolve_language(transcript, langs, language_hint)
     confidence = alt.get("confidence")
     return {
         "transcript": transcript,

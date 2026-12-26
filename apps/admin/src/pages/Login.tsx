@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { LogIn, ShieldCheck, Loader2, AlertCircle } from 'lucide-react'
+import { LogIn, Loader2, AlertCircle } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../i18n'
-import { DEMO_OFFICER } from '../lib/config'
+import { DEMO_OFFICER, LOCAL_DEMO } from '../lib/config'
+import { useReference } from '../lib/reference'
 
 /** Hand mark reused from the console chrome. */
 function HandMark({ className }: { className?: string }) {
@@ -19,8 +20,13 @@ function HandMark({ className }: { className?: string }) {
 export default function Login() {
   const { login, loginError } = useAuth()
   const { t } = useI18n()
-  const [username, setUsername] = useState(DEMO_OFFICER.username)
-  const [password, setPassword] = useState(DEMO_OFFICER.password)
+  const { departments } = useReference()
+  const [account, setAccount] = useState(LOCAL_DEMO ? DEMO_OFFICER.username : '')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const custom = account === 'custom'
+  const demo = LOCAL_DEMO && !custom
+  const loginName = custom ? username.trim() : account
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -29,7 +35,7 @@ export default function Login() {
     setSubmitting(true)
     setError(null)
     try {
-      await login(username.trim(), password)
+      await login(loginName, demo ? DEMO_OFFICER.password : password)
     } catch (err) {
       setError(err instanceof Error ? err.message : t.auth.failed)
     } finally {
@@ -59,27 +65,42 @@ export default function Login() {
 
         <form onSubmit={submit} className="card space-y-4 p-6">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-500">{t.auth.username}</label>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              className="input w-full"
-              placeholder="officer.d002"
-              required
-            />
+            <label htmlFor="login-account" className="mb-1 block text-xs font-medium text-zinc-500">Role or department</label>
+            <select id="login-account" className="input w-full" value={account} required
+              onChange={(event) => {
+                setAccount(event.target.value)
+                setPassword('')
+                setError(null)
+              }}>
+              <option value="" disabled>Select an account</option>
+              <option value="superadmin">Super Admin</option>
+              <optgroup label="Department officers">
+                {departments.map(({ department_id, department_name }) => (
+                  <option key={department_id} value={`officer.${department_id.toLowerCase()}`}>
+                    {department_name} · {department_id}
+                  </option>
+                ))}
+              </optgroup>
+              <option value="custom">Other officer account</option>
+            </select>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-500">{t.auth.password}</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              className="input w-full"
-              required
-            />
-          </div>
+          {custom && (
+            <div>
+              <label htmlFor="login-username" className="mb-1 block text-xs font-medium text-zinc-500">{t.auth.username}</label>
+              <input id="login-username" value={username} onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username" className="input w-full" required />
+            </div>
+          )}
+          {demo ? (
+            <p className="text-xs text-zinc-500">Local demo accounts use synthetic grievance data.</p>
+          ) : (
+            <div>
+              <label htmlFor="login-password" className="mb-1 block text-xs font-medium text-zinc-500">{t.auth.password}</label>
+              <input id="login-password" type="password" value={password}
+                onChange={(e) => setPassword(e.target.value)} autoComplete="current-password"
+                className="input w-full" required />
+            </div>
+          )}
 
           {shownError && (
             <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
@@ -93,37 +114,6 @@ export default function Login() {
             {submitting ? t.auth.signingIn : t.auth.signIn}
           </button>
 
-          <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-zinc-400">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {t.auth.demoHint}
-          </p>
-
-          <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
-            <div className="mb-2 text-center text-[11px] font-medium text-zinc-400">
-              Quick role switch (RBAC)
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {[
-                { label: 'Water · D002', user: 'officer.d002' },
-                { label: 'Electrical · D005', user: 'officer.d005' },
-                { label: 'Women Cell · D017', user: 'officer.d017' },
-                { label: 'Super Admin', user: 'superadmin' },
-              ].map((role) => (
-                <button
-                  key={role.user}
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => {
-                    setUsername(role.user)
-                    setPassword(DEMO_OFFICER.password)
-                  }}
-                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-[11px] font-medium text-zinc-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/10"
-                >
-                  {role.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </form>
       </div>
     </div>

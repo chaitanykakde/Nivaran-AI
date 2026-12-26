@@ -390,7 +390,10 @@ class GrievanceStatus {
     );
   }
 
+  bool get canDispute => disputeCount == 0 || resolutionPhotos.isEmpty;
+
   bool get canFeedback =>
+      (status == 'CLOSED' && canDispute) ||
       status == 'RESOLVED' ||
       status == 'RESOLVED_PENDING_ACK' ||
       status == 'PARTIALLY_RESOLVED';

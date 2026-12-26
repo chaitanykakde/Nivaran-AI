@@ -12,7 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from main import app
-from deps import get_publisher
+from deps import get_publisher, get_repo
+from nivaran_contracts import GrievanceStatus
 
 client = TestClient(app)
 
@@ -73,14 +74,21 @@ def test_full_happy_path_flow():
     assert st["grievance_id"] == grv and st["status"] == "SUBMITTED"
     assert "session_user_ref" not in st
 
-    # 6) feedback: guest without receipt -> 403; with receipt -> 200
+    # 6) feedback requires both authorization and a completed department action.
     r = client.post(f"/api/grievances/{grv}/feedback", json={"decision": "CONFIRM"})
     assert r.status_code == 403
     r = client.post(f"/api/grievances/{grv}/feedback", json={
         "decision": "CONFIRM", "receipt_token": commit["receipt_token"],
     })
-    assert r.status_code == 200, r.text
-    assert r.json()["accepted"] is True
+    assert r.status_code == 409, r.text
+    repo = get_repo()
+    grievance = repo.get_grievance(grv)
+    grievance.status = GrievanceStatus.RESOLVED_PENDING_ACK
+    repo.save_grievance(grievance)
+    r = client.post(f"/api/grievances/{grv}/feedback", json={
+        "decision": "CONFIRM", "receipt_token": commit["receipt_token"],
+    })
+    assert r.json()["status"] == "CLOSED"
 
 
 def test_reply_requires_stream_token():
@@ -168,7 +176,7 @@ def test_taluka_named_in_a_reply_is_autofilled():
     assert "broad_location_locality" in body["missing_required_fields"]
     body = client.post(
         f"/api/intake/session/{draft_id}/reply?stream_token={token}",
-        json={"message_id": "taluka-reply-place", "text": "near the bus stand, Degloor taluka, Nanded district"},
+        json={"message_id": "taluka-reply-place", "text": "near the central bus stand, Degloor taluka, Nanded district"},
     ).json()
     assert body["status"] == "AWAITING_CONFIRM"
     assert body["draft_card"]["broad_location_locality"]

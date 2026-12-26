@@ -18,6 +18,7 @@ from psycopg.types.json import Json
 from nivaran_contracts import (
     DraftStatus,
     GrievanceStatus,
+    GrievanceSubmittedEvent,
     PrivacyMode,
     Urgency,
     hash_token,
@@ -26,6 +27,7 @@ from nivaran_contracts import (
 
 from .records import AttachmentRecord, AuditRecord, DraftRecord, GrievanceRecord, ReceiptRecord
 from .repository import Repository
+from .publisher import submission_event
 
 
 def _s(v):
@@ -33,6 +35,8 @@ def _s(v):
 
 
 class PostgresRepository(Repository):
+    submission_outbox = True
+
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn.replace("postgresql+psycopg://", "postgresql://")
 
@@ -69,6 +73,7 @@ class PostgresRepository(Repository):
                  Json({
                      **(draft.ext_metadata or {}),
                      "taluka_prompted": draft.taluka_prompted,
+                     "citizen_id": draft.citizen_id,
                      "clarification_attempts": draft.clarification_attempts,
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
@@ -123,6 +128,7 @@ class PostgresRepository(Repository):
             is_compound=bool(r.get("is_compound")),
             secondary_category_ids=list(r.get("secondary_category_ids") or []),
             joint_work_order=bool(r.get("joint_work_order")),
+            citizen_id=meta.get("citizen_id"),
             ext_metadata=meta,
         )
 
@@ -143,7 +149,7 @@ class PostgresRepository(Repository):
                    language_code=%s, detected_language=%s, intake_confidence=%s, location_confidence=%s,
                    needs_location_triage=%s, clarification_attempts=%s, intent=%s, is_compound=%s,
                    secondary_category_ids=%s, joint_work_order=%s, ext_metadata=%s,
-                   updated_at=now() WHERE draft_id=%s""",
+                   updated_at=now() WHERE draft_id=%s AND status <> 'SUBMITTED'""",
                 (_s(draft.status), draft.stream_token_hash, draft.loop_round, draft.category_id,
                  draft.responsible_department_id, draft.broad_location_taluka, draft.broad_location_locality,
                  draft.address, draft.nearby_landmark, draft.latitude, draft.longitude, draft.location_source,
@@ -155,6 +161,7 @@ class PostgresRepository(Repository):
                  Json({
                      **(draft.ext_metadata or {}),
                      "taluka_prompted": draft.taluka_prompted,
+                     "citizen_id": draft.citizen_id,
                      "clarification_attempts": draft.clarification_attempts,
                      "detected_language": draft.detected_language,
                      "taluka_id": draft.taluka_id,
@@ -182,34 +189,80 @@ class PostgresRepository(Repository):
 
     def next_grievance_id(self, year: int) -> str:
         with self._conn() as c:
-            r = c.execute(
-                "SELECT grievance_id FROM grievances WHERE grievance_id LIKE %s ORDER BY grievance_id DESC LIMIT 1",
-                (f"GRV-{year}-%",),
-            ).fetchone()
-        n = (int(r["grievance_id"].split("-")[-1]) + 1) if r else 1
-        return f"GRV-{year}-{n:06d}"
+            return self._next_grievance_id(c, year)
+
+    def _next_grievance_id(self, c, year: int) -> str:
+        row = c.execute(
+            "SELECT grievance_id FROM grievances WHERE grievance_id LIKE %s ORDER BY grievance_id DESC LIMIT 1",
+            (f"GRV-{year}-%",),
+        ).fetchone()
+        number = int(row["grievance_id"].split("-")[-1]) + 1 if row else 1
+        return f"GRV-{year}-{number:06d}"
 
     def create_grievance(self, g: GrievanceRecord) -> GrievanceRecord:
         with self._conn() as c:
-            c.execute(
-                """INSERT INTO grievances
-                   (grievance_id, draft_id, category_id, responsible_department_id, broad_location_taluka,
-                    broad_location_locality, address, nearby_landmark, latitude, longitude, location_source,
-                    taluka_id, priority, privacy_mode, anon_relay_token, sensitive,
-                    identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url,
-                    submitted_at, updated_at, language_code, detected_language, intake_confidence,
-                    location_confidence, needs_location_triage, is_compound, secondary_category_ids,
-                    joint_work_order, ext_metadata)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (g.grievance_id, g.draft_id, g.category_id, g.responsible_department_id, g.broad_location_taluka,
-                 g.broad_location_locality, g.address, g.nearby_landmark, g.latitude, g.longitude, g.location_source,
-                 g.taluka_id, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
-                 g.identity_hiding, g.scrubbed_summary, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
-                 g.submitted_at, g.updated_at, g.detected_language, g.detected_language, g.intake_confidence,
-                 g.location_confidence, g.needs_location_triage, g.is_compound, g.secondary_category_ids,
-                 g.joint_work_order, Json(g.ext_metadata or {})),
-            )
+            self._insert_grievance(c, g)
         return g
+
+    def _insert_grievance(self, c, g: GrievanceRecord) -> None:
+        c.execute(
+            """INSERT INTO grievances
+               (grievance_id, draft_id, category_id, responsible_department_id, broad_location_taluka,
+                broad_location_locality, address, nearby_landmark, latitude, longitude, location_source,
+                taluka_id, priority, privacy_mode, anon_relay_token, sensitive,
+                identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url,
+                submitted_at, updated_at, language_code, detected_language, intake_confidence,
+                location_confidence, needs_location_triage, is_compound, secondary_category_ids,
+                joint_work_order, citizen_id, ext_metadata)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (g.grievance_id, g.draft_id, g.category_id, g.responsible_department_id, g.broad_location_taluka,
+             g.broad_location_locality, g.address, g.nearby_landmark, g.latitude, g.longitude, g.location_source,
+             g.taluka_id, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
+             g.identity_hiding, g.scrubbed_summary, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
+             g.submitted_at, g.updated_at, g.detected_language, g.detected_language, g.intake_confidence,
+             g.location_confidence, g.needs_location_triage, g.is_compound, g.secondary_category_ids,
+             g.joint_work_order, g.citizen_id, Json(g.ext_metadata or {})),
+        )
+
+    def commit_submission(
+        self, draft: DraftRecord, grievance: GrievanceRecord, raw_receipt: str, expires_at: datetime
+    ) -> GrievanceSubmittedEvent | None:
+        year = grievance.submitted_at.year
+        with self._conn() as c, c.transaction():
+            updated = c.execute(
+                """
+                UPDATE intake_drafts SET status = 'SUBMITTED', stream_token_hash = NULL, updated_at = NOW()
+                WHERE draft_id = %s AND status = 'AWAITING_CONFIRM' AND stream_token_hash = %s
+                """,
+                (draft.draft_id, draft.stream_token_hash),
+            )
+            if updated.rowcount != 1:
+                return None
+            # Serialize allocation by year so different drafts cannot receive the same tracking ID.
+            c.execute("SELECT pg_advisory_xact_lock(43010, %s)", (year,))
+            grievance.grievance_id = self._next_grievance_id(c, year)
+            gid = grievance.grievance_id
+            event = submission_event(grievance)
+            self._insert_grievance(c, grievance)
+            c.execute(
+                "UPDATE grievance_attachments SET grievance_id = %s WHERE draft_id = %s",
+                (gid, draft.draft_id),
+            )
+            c.execute(
+                "INSERT INTO receipt_tokens (grievance_id, token_hash, expires_at) VALUES (%s, %s, %s)",
+                (gid, hash_token(raw_receipt), expires_at),
+            )
+            c.execute(
+                """INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+                   VALUES (%s, %s, 'GRIEVANCE', %s, %s)""",
+                (f"submitted:{gid}", event.event_type, gid, Json(event.model_dump(mode="json"))),
+            )
+            c.execute(
+                """INSERT INTO audit_logs (action, draft_id, grievance_id, scrubbed_input)
+                   VALUES ('grievance.committed', %s, %s, %s)""",
+                (draft.draft_id, gid, draft.scrubbed_summary),
+            )
+        return event
 
     def get_grievance(self, grievance_id: str) -> GrievanceRecord | None:
         with self._conn() as c:
@@ -222,9 +275,26 @@ class PostgresRepository(Repository):
                 """,
                 (grievance_id,),
             ).fetchone()
-        if not r:
-            return None
+        return self._row_to_grievance(r) if r else None
+
+    def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM grievances WHERE citizen_id = %s", (citizen_id,)).fetchall()
+        return [self._row_to_grievance(row) for row in rows]
+
+    def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> bool:
+        with self._conn() as c:
+            result = c.execute(
+                """UPDATE grievances SET citizen_id = %s
+                   WHERE grievance_id = %s AND (citizen_id IS NULL OR citizen_id = %s)""",
+                (citizen_id, grievance_id, citizen_id),
+            )
+        return result.rowcount == 1
+
+    def _row_to_grievance(self, r: dict) -> GrievanceRecord:
         return GrievanceRecord(
+            citizen_id=str(r["citizen_id"]) if r.get("citizen_id") else None,
+            category_label=None,
             grievance_id=r["grievance_id"], draft_id=str(r["draft_id"]) if r["draft_id"] else None,
             category_id=r["category_id"], responsible_department_id=r["responsible_department_id"],
             broad_location_taluka=r["broad_location_taluka"], broad_location_locality=r["broad_location_locality"],
@@ -274,6 +344,82 @@ class PostgresRepository(Repository):
             c.execute("UPDATE grievances SET status=%s, updated_at=now() WHERE grievance_id=%s",
                       (_s(g.status), g.grievance_id))
         return g
+
+    def has_resolution_proof(self, grievance_id: str) -> bool:
+        return any(a.kind == "resolution_proof" for a in self.list_attachments_for_grievance(grievance_id))
+
+    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus) -> bool:
+        gid = grievance.grievance_id
+        dispute = status == GrievanceStatus.DISPUTED
+        with self._conn() as c, c.transaction():
+            row = c.execute(
+                """
+                UPDATE grievances
+                SET status = %s, citizen_feedback = %s, updated_at = NOW(),
+                    dispute_count = dispute_count + %s,
+                    routing_lane = CASE WHEN %s THEN 'HUMAN_QUEUE' ELSE routing_lane END,
+                    routing_reason_code = CASE WHEN %s THEN 'DISPUTE_REOPEN' ELSE routing_reason_code END,
+                    solver_path = CASE WHEN %s THEN 'HUMAN' ELSE solver_path END,
+                    human_review = human_review OR %s,
+                    is_historical = is_historical AND NOT %s,
+                    resolved_at = CASE WHEN %s THEN NULL ELSE resolved_at END
+                WHERE grievance_id = %s AND status = %s AND dispute_count = %s
+                RETURNING responsible_department_id, dispute_count, incident_id
+                """,
+                (_s(status), "NOT_SATISFIED" if dispute else "SATISFIED", int(dispute),
+                 dispute, dispute, dispute, dispute, dispute, dispute,
+                 gid, _s(grievance.status), grievance.dispute_count),
+            ).fetchone()
+            if row is None:
+                return False
+            c.execute(
+                """INSERT INTO audit_logs (actor, actor_type, action, grievance_id)
+                   VALUES ('CITIZEN', 'SYSTEM_WORKER', %s, %s)""",
+                ("grievance.feedback.dispute" if dispute else "grievance.feedback.confirm", gid),
+            )
+            if dispute and row["incident_id"]:
+                c.execute(
+                    """UPDATE incidents SET status = 'PARTIALLY_RESOLVED', resolved_at = NULL,
+                       updated_at = NOW() WHERE incident_id = %s""",
+                    (row["incident_id"],),
+                )
+            if dispute and row["responsible_department_id"]:
+                department_id = row["responsible_department_id"]
+                task = c.execute(
+                    """
+                    INSERT INTO department_tasks (grievance_id, department_id, action_type, notes, due_at)
+                    SELECT %s, %s, 'inspection', 'Inspect the reported issue and upload a completion photo.',
+                           NOW() + make_interval(days => c.sla_days)
+                    FROM grievances g JOIN category_master c USING (category_id)
+                    WHERE g.grievance_id = %s
+                    RETURNING task_id, due_at
+                    """,
+                    (gid, department_id, gid),
+                ).fetchone()
+                c.execute(
+                    """UPDATE grievances SET department_task_id = %s, sla_due_at = %s,
+                       sla_breached = FALSE WHERE grievance_id = %s""",
+                    (task["task_id"], task["due_at"], gid),
+                )
+                c.execute(
+                    """
+                    INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+                    VALUES (%s, 'DEPT_DISPATCH', 'GRIEVANCE', %s, %s)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    """,
+                    (f"dispute:{gid}:{row['dispute_count']}", gid, Json({
+                        "grievance_id": gid, "department_id": department_id,
+                        "task_id": str(task["task_id"]), "reason_code": "DISPUTE_REOPEN",
+                    })),
+                )
+            if not dispute:
+                c.execute(
+                    """INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
+                       VALUES (%s, 'REEMBED_RESOLVED', 'GRIEVANCE', %s, %s)
+                       ON CONFLICT (idempotency_key) DO NOTHING""",
+                    (f"confirmed:{gid}:{row['dispute_count']}", gid, Json({"reason": "citizen_confirmed"})),
+                )
+        return True
 
     def add_receipt(self, grievance_id: str, raw_token: str, expires_at: datetime) -> ReceiptRecord:
         th = hash_token(raw_token)

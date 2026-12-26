@@ -29,6 +29,7 @@ abstract class SpeechCapture {
   Future<void> start({
     required void Function(String partial, String? language) onPartial,
     required void Function(double level) onLevel,
+    String? languageHint,
   });
   Future<SpeechCaptureResult> stop();
   Future<void> cancel();

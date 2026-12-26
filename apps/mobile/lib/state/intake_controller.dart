@@ -38,7 +38,38 @@ class IntakeController extends ChangeNotifier {
   final LocationCapture _location;
   final ImageCapture _images;
 
+  ApiClient? get accountApi => _api is ApiClient ? _api : null;
+  String? citizenEmail;
+  bool get isSignedIn => citizenEmail != null;
+  bool get isAnonymousReport => accountApi?.anonymousReport ?? true;
+  final Set<String> ownedCaseIds = {};
+  bool _draftIsAccountLinked = false;
+
+  Future<void> signIn(String email, String password, {required bool create}) async {
+    citizenEmail = await accountApi!.signIn(email, password, create: create);
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    if (busy || locating || uploadingPhotos || trackBusy) return;
+    if (_draftIsAccountLinked) await resetSession();
+    accountApi?.citizenToken = null;
+    citizenEmail = null;
+    ownedCaseIds.clear();
+    trackResult = null;
+    trackQuery = '';
+    trackError = null;
+    notifyListeners();
+  }
+
+  void setAnonymousReport(bool value) {
+    if (draftId != null || busy) return;
+    accountApi?.anonymousReport = value;
+    notifyListeners();
+  }
+
   String languageCode;
+  String? _speechLanguageHint;
   String composerText = '';
   String? micBanner;
   String? statusBanner;
@@ -98,6 +129,7 @@ class IntakeController extends ChangeNotifier {
 
   void setLanguage(String code) {
     languageCode = code;
+    _speechLanguageHint = code;
     notifyListeners();
   }
 
@@ -131,6 +163,7 @@ class IntakeController extends ChangeNotifier {
     notifyListeners();
     try {
       await _speech.start(
+        languageHint: _speechLanguageHint,
         onPartial: (partial, language) {
           composerText = _withDictation(partial);
           detectedSpeechLang = language ?? detectedSpeechLang;
@@ -232,11 +265,13 @@ class IntakeController extends ChangeNotifier {
     try {
       final DraftSessionResponse resp;
       if (draftId == null || streamToken == null) {
+        final accountLinked = isSignedIn && !isAnonymousReport;
         resp = await _api.startSession(
           text: trimmed,
           languageCode: detectedSpeechLang ?? languageCode,
           privacyRequested: privacyRequested,
         );
+        _draftIsAccountLinked = accountLinked;
         draftId = resp.draftId;
         streamToken = resp.streamToken ?? streamToken;
       } else {
@@ -492,17 +527,21 @@ class IntakeController extends ChangeNotifier {
     try {
       final result = await _api.confirm(draftId: draftId!, streamToken: streamToken!);
       submitted = result;
-      await _receipts.upsert(
-        SavedReceipt(
-          grievanceId: result.grievanceId,
-          receiptToken: result.receiptToken,
-          categoryLabel: session?.draftCard.categoryLabel,
-          status: result.status,
-          privacyMode: result.privacyMode ?? session?.effectivePrivacy,
-          anonRelayToken: session?.draftCard.anonRelayToken,
-        ),
-      );
-      recentReceipts = await _receipts.load();
+      if (_draftIsAccountLinked) {
+        ownedCaseIds.add(result.grievanceId);
+      } else {
+        await _receipts.upsert(
+          SavedReceipt(
+            grievanceId: result.grievanceId,
+            receiptToken: result.receiptToken,
+            categoryLabel: session?.draftCard.categoryLabel,
+            status: result.status,
+            privacyMode: result.privacyMode ?? session?.effectivePrivacy,
+            anonRelayToken: session?.draftCard.anonRelayToken,
+          ),
+        );
+        recentReceipts = await _receipts.load();
+      }
     } on ApiException catch (e) {
       errorBanner = e.message;
       retryable = true;
@@ -583,7 +622,7 @@ class IntakeController extends ChangeNotifier {
     final token = (overrideReceiptToken != null && overrideReceiptToken.trim().isNotEmpty)
         ? overrideReceiptToken.trim()
         : receiptTokenFor(status.grievanceId);
-    if (token == null || token.isEmpty) {
+    if ((token == null || token.isEmpty) && !ownedCaseIds.contains(status.grievanceId)) {
       trackError = t('receiptRequired');
       notifyListeners();
       return;
@@ -595,13 +634,11 @@ class IntakeController extends ChangeNotifier {
       await _api.sendFeedback(
         grievanceId: status.grievanceId,
         decision: decision,
-        receiptToken: token,
+        receiptToken: token ?? '',
       );
       trackResult = await _api.getGrievance(status.grievanceId);
     } on ApiException catch (e) {
-      trackError = e.isConflict
-          ? t('notReadyForFeedback')
-          : e.message;
+      trackError = e.message;
     } catch (_) {
       trackError = t('networkError');
     } finally {
@@ -614,6 +651,7 @@ class IntakeController extends ChangeNotifier {
     tab = 0;
     await _speech.cancel();
     draftId = null;
+    _draftIsAccountLinked = false;
     streamToken = null;
     session = null;
     submitted = null;

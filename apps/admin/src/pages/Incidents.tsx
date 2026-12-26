@@ -326,12 +326,12 @@ export default function Incidents() {
           onConfirm={async (note) => {
             const res = await closeIncident(closing.incident_code, note, session.token)
             showToast(
-              `#${closing.incident_code}: ${res.closed.length} closed, ${res.skipped.length} skipped`,
+              `#${closing.incident_code}: ${res.closed.length} awaiting confirmation, ${res.skipped.length} skipped`,
             )
             logActivity({
               action: 'incident.close',
               target: closing.incident_code,
-              detail: `Closed ${res.closed.length}, skipped ${res.skipped.length}`,
+              detail: `Sent ${res.closed.length} for confirmation, skipped ${res.skipped.length}`,
               officer: session.username,
             })
             refetch()

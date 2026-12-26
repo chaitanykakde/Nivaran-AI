@@ -89,7 +89,7 @@ def test_logged_in_query_flag_does_not_bypass_receipt():
 def test_service_guest_dispute_rejected_without_valid_receipt():
     svc = _new_service()
     # Drive a full commit to get a real grievance, then dispute with a wrong token.
-    start = svc.start_session(StartSessionRequest(channel="WEB", message_id="m1", text="water leak near the bus stand"))
+    start = svc.start_session(StartSessionRequest(channel="WEB", message_id="m1", text="water leak near the central bus stand"))
     draft = svc._repo.get_draft(start.draft_id)  # type: ignore
     svc.reply(draft, ReplyRequest(message_id="m2", text="Nanded"))
     commit = svc.confirm(draft)

@@ -36,7 +36,7 @@ def proof_required_deterministic(
     return bool(_PROOF_TEXT.search(complaint_text or ""))
 
 
-def _stub(*, complaint_text: str, precedent_count: int, auto_resolution_allowed: bool) -> DraftResult:
+def _stub(*, complaint_text: str, precedent_count: int, auto_resolution_allowed: bool, require_precedent: bool = True) -> DraftResult:
     text = (complaint_text or "").strip()
     if not auto_resolution_allowed:
         return DraftResult("HUMAN_QUEUE", "AUTO_RESOLUTION_DISALLOWED", "", 0.0)
@@ -47,7 +47,7 @@ def _stub(*, complaint_text: str, precedent_count: int, auto_resolution_allowed:
             "Field proof required before closure.",
             0.4,
         )
-    if len(text) < 24 or precedent_count == 0:
+    if len(text) < 24 or (require_precedent and precedent_count == 0):
         return DraftResult(
             "HUMAN_QUEUE",
             "LOW_CONFIDENCE",
@@ -105,14 +105,17 @@ def draft_once(
         attachment_invalid=attachment_invalid,
     ):
         return DraftResult("HUMAN_QUEUE", "PROOF_REQUIRED", "Field proof required before closure.", 0.4)
+    provider = os.environ.get("LLM_PROVIDER", "mock").strip().lower()
+    # Rule-based dispatch follows a category playbook. No precedent is needed
+    # to request department work; the department and citizen still confirm it.
     gated = _stub(
         complaint_text=complaint_text,
         precedent_count=precedent_count,
         auto_resolution_allowed=auto_resolution_allowed,
+        require_precedent=provider != "rules",
     )
     if gated.lane != "AI_LANE":
         return gated
-    provider = os.environ.get("LLM_PROVIDER", "mock").strip().lower()
     if provider not in {"deepseek", "gemini", "openai_compat"}:
         return gated
     return _llm_draft(complaint_text=complaint_text, precedent_count=precedent_count)

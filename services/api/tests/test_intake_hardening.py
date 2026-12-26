@@ -82,13 +82,13 @@ def _taluka_question_present(resp) -> bool:
 
 
 def test_taluka_asked_once_then_resolved_by_single_reply():
-    b = _start("Water pipe leaking badly near the market")
+    b = _start("Water pipe leaking badly near Mahatma Phule Market")
     assert b["status"] == "NEEDS_INFO"
     assert _taluka_question_present(b)                 # asked exactly once, now
     b2 = _reply(b, "Nanded")                       # dropdown-style one-word reply
     assert b2["draft_card"]["broad_location_taluka"] == "Nanded"
     assert not _taluka_question_present(b2)            # taluka never asked again
-    # "near the market" in the original complaint already names the exact place.
+    # "near Mahatma Phule Market" in the original complaint already names the exact place.
     assert b2["status"] == "AWAITING_CONFIRM"
     assert b2["draft_card"]["broad_location_locality"]
 

@@ -174,7 +174,7 @@ class FakeApi implements NivaranApi {
   Future<Map<String, String>> getDepartments() async => {'D002': 'Water Supply'};
 
   @override
-  Future<SpeechTranscript> transcribe(Uint8List audio, {String contentType = 'audio/wav'}) async {
+  Future<SpeechTranscript> transcribe(Uint8List audio, {String contentType = 'audio/wav', String? languageHint}) async {
     return const SpeechTranscript(transcript: 'typed from stt', language: 'mr');
   }
 
@@ -182,7 +182,7 @@ class FakeApi implements NivaranApi {
   Future<Uint8List> synthesize(String text, String language) async => Uint8List(0);
 
   @override
-  Uri liveSpeechUri() => Uri.parse('wss://example.test/api/speech/stt/live');
+  Uri liveSpeechUri({String? languageHint}) => Uri.parse('wss://example.test/api/speech/stt/live');
 }
 
 DraftSessionResponse session({
@@ -279,6 +279,7 @@ class FakeSpeech implements SpeechCapture {
   Future<void> start({
     required void Function(String partial, String? language) onPartial,
     required void Function(double level) onLevel,
+    String? languageHint,
   }) async {
     startCalls++;
     await opening?.future;

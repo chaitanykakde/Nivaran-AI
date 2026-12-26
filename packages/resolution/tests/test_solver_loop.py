@@ -68,6 +68,14 @@ def test_full_happy_path_officer_done_then_citizen_confirm_closes_as_ai():
     assert closed["citizen_feedback"] == "SATISFIED"
 
 
+def test_ai_cannot_close_without_citizen_confirmation():
+    solver, store, _ = _solver()
+    _seed(store, routing_lane=LANE_AI, status="RESOLVED_PENDING_ACK")
+    with pytest.raises(PermissionError, match="without citizen confirmation"):
+        solver.close_ticket("GRV-2026-000001", actor=ACTOR_AI_SYSTEM, ai_auto_closed=True)
+    assert store.get_grievance("GRV-2026-000001")["status"] == "RESOLVED_PENDING_ACK"
+
+
 def test_dispute_reopens_to_human_path():
     solver, store, notifier = _solver()
     _seed(store)

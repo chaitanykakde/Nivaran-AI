@@ -371,10 +371,10 @@ const extra: ExtraDict = {
     members: 'members',
     expand: 'Expand',
     collapse: 'Collapse',
-    closeIncident: 'Close incident',
-    closeIncidentTitle: 'Close incident',
+    closeIncident: 'Submit resolution',
+    closeIncidentTitle: 'Submit incident resolution',
     closeIncidentHint:
-      'Resolves all eligible member grievances. Disputed, sensitive and identity-hidden members are skipped.',
+      'Sends eligible cases to their citizens for confirmation. Protected cases and unresolved disputes require individual review.',
     lane: 'Lane',
     reasonCode: 'Reason',
     contextHealth: 'Context',

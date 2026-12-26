@@ -35,28 +35,23 @@ _taluka_resolver = None
 _intake_service = None
 _goal_agent = None
 if os.environ.get("NIVARAN_USE_AGENT") == "1":
-    try:
-        from domain.agent_bridge import (
-            build_agent_classifier,
-            build_intake_service,
-            build_taluka_resolver,
-        )
-        from domain.goal_agent import GoalIntakeAgent
-        from domain.goal_llm import build_goal_llm
-        from domain.intake_tools import IntakeToolbox
+    from domain.goal_agent import GoalIntakeAgent
+    from domain.goal_llm import build_goal_llm
+    from domain.intake_tools import IntakeToolbox
 
-        _classifier = build_agent_classifier()
-        _taluka_resolver = build_taluka_resolver()
-        _intake_service = build_intake_service()
-        _goal_agent = GoalIntakeAgent(_repo, llm=build_goal_llm(), toolbox=IntakeToolbox(_repo))
-    except Exception as exc:  # pragma: no cover - degrade gracefully to keywords
-        import sys
+    llm = build_goal_llm()
+    _goal_agent = GoalIntakeAgent(_repo, llm=llm, toolbox=IntakeToolbox(_repo))
+    if llm is not None:
+        try:
+            from domain.agent_bridge import build_agent_classifier, build_intake_service, build_taluka_resolver
 
-        print(f"[deps] intake agent disabled ({exc}); using keyword classifier", file=sys.stderr)
-        _classifier = None
-        _taluka_resolver = None
-        _intake_service = None
-        _goal_agent = None
+            _classifier = build_agent_classifier()
+            _taluka_resolver = build_taluka_resolver()
+            _intake_service = build_intake_service()
+        except Exception as exc:
+            import sys
+
+            print(f"[deps] legacy intake bridge unavailable ({exc}); goal agent remains enabled", file=sys.stderr)
 
 _service = DraftService(
     _repo,

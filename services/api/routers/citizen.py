@@ -214,30 +214,17 @@ def me(principal: CitizenPrincipal = Depends(require_citizen)) -> dict:
     }
 
 
-def _grievances_for(citizen_id: str) -> list:
-    """List the caller's grievances. Uses a repo method if present, else scans
-    the in-memory grievance map (offline default)."""
-    repo = get_repo()
-    lister = getattr(repo, "list_grievances_by_citizen", None)
-    if callable(lister):
-        try:
-            return list(lister(citizen_id))
-        except Exception:
-            return []
-    bucket = getattr(repo, "_grievances", {})
-    return [g for g in bucket.values() if getattr(g, "citizen_id", None) == citizen_id]
-
-
 @router.get("/grievances")
 def my_grievances(principal: CitizenPrincipal = Depends(require_citizen)) -> dict:
     items = []
-    for g in _grievances_for(principal.citizen_id):
+    for g in get_repo().list_grievances_by_citizen(principal.citizen_id):
         items.append(
             {
                 "grievance_id": g.grievance_id,
                 "status": getattr(g.status, "value", g.status),
                 "category_id": g.category_id,
                 "category_label": g.category_label,
+                "dispute_count": g.dispute_count,
                 "responsible_department_id": g.responsible_department_id,
                 "broad_location_taluka": g.broad_location_taluka,
                 "priority": getattr(g.priority, "value", g.priority),
@@ -267,15 +254,8 @@ def claim_grievance(
     if existing and existing != principal.citizen_id:
         raise DraftServiceError("Grievance already linked to another account", 409)
 
-    linker = getattr(repo, "link_grievance_citizen", None)
-    if callable(linker):
-        linker(grievance_id, principal.citizen_id)
-    else:  # offline/in-memory default
-        try:
-            g.citizen_id = principal.citizen_id  # type: ignore[attr-defined]
-            repo.save_grievance(g)
-        except Exception:
-            raise DraftServiceError("Could not link grievance", 500)
+    if not repo.link_grievance_citizen(grievance_id, principal.citizen_id):
+        raise DraftServiceError("Grievance already linked to another account", 409)
     return {"ok": True, "grievance_id": grievance_id, "citizen_id": principal.citizen_id}
 
 

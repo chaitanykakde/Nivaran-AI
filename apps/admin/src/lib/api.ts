@@ -312,7 +312,7 @@ export function humanClose(
   })
 }
 
-/** Upload department completion proof photo to S3 (unlocked only when dispute_count >= 2). */
+/** Upload department completion proof photo after a citizen dispute. */
 export async function uploadResolutionProof(
   id: string,
   file: File,

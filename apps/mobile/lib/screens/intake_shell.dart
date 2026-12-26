@@ -9,6 +9,7 @@ import '../widgets/brand.dart';
 import '../widgets/confirm_card.dart';
 import '../widgets/receipt_card.dart';
 import 'track_page.dart';
+import 'citizen_account_page.dart';
 
 class IntakeShell extends StatefulWidget {
   const IntakeShell({super.key});
@@ -76,13 +77,17 @@ class _IntakeShellState extends State<IntakeShell> {
             icon: const Icon(Icons.timeline),
             label: c.t('tabTrack'),
           ),
+          if (c.accountApi != null)
+            NavigationDestination(icon: const Icon(Icons.person_outline), label: c.t('myCases')),
         ],
       ),
       body: Row(
         children: [
           if (wide && !c.sidebarCollapsed) _Sidebar(controller: c),
           Expanded(
-            child: c.tab == 1
+            child: c.tab == 2
+                ? CitizenAccountPage(controller: c)
+                : c.tab == 1
                 ? TrackPage(controller: c, query: c.trackQuery)
                 : Column(
                     children: [
@@ -91,6 +96,24 @@ class _IntakeShellState extends State<IntakeShell> {
                         showMenu: wide,
                         onTrack: c.openTracking,
                       ),
+                      if (c.accountApi != null && c.draftId == null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: c.isSignedIn
+                              ? SwitchListTile(
+                                  title: Text(c.t('anonymousReport')),
+                                  value: c.isAnonymousReport,
+                                  onChanged: c.busy ? null : c.setAnonymousReport,
+                                  contentPadding: EdgeInsets.zero,
+                                )
+                              : Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Flexible(child: Text(c.t('filingAnonymously'))),
+                                    TextButton(onPressed: () => c.selectTab(2), child: Text(c.t('signIn'))),
+                                  ],
+                                ),
+                        ),
                       Expanded(
                         child: Align(
                           alignment: Alignment.topCenter,

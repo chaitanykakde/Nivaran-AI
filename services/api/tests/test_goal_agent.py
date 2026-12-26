@@ -111,6 +111,33 @@ def test_incomplete_turn_does_not_confirm_without_address():
     assert card["status"] == "INCOMPLETE"
 
 
+def test_model_cannot_confirm_an_unclear_or_invented_landmark(monkeypatch):
+    from domain.goal_llm import LiveGoalLLM
+
+    for candidate in (
+        "Hospital near the site (name unclear from citizen's message)",
+        "Lotus Hospital",
+    ):
+        script = iter([
+            _tools(("update_draft", {
+                "primary_category_id": "C003",
+                "taluka_id": "T015",
+                "nearby_landmark": candidate,
+                "needs_location_triage": True,
+            }), ("prepare_confirmation_card", {"draft_id": "x"})),
+            _say("Everything is ready. Confirm the complaint.", ready=True),
+        ])
+        monkeypatch.setattr(LiveGoalLLM, "complete", lambda self, prompt: next(script))
+        repo = InMemoryRepository()
+        svc = DraftService(repo, InMemoryPublisher(), intake_agent=GoalIntakeAgent(repo, llm=LiveGoalLLM()))
+        response = _start(svc, "The water pipe is leaking near a hospital in Nanded, but I don't know its name.")
+        assert response.status.value == "NEEDS_INFO"
+        assert response.draft_card.nearby_landmark is None
+        assert "location_spot" in response.missing_required_fields
+        assert {action["type"] for action in response.ui_actions} == {"REQUEST_LOCATION"}
+        assert "Confirm the complaint" not in response.citizen_message
+
+
 def test_list_asked_slot_does_not_break_response_contract():
     script = [
         _tools(
@@ -258,6 +285,22 @@ def test_circuit_breaker_falls_back_without_crash():
     assert resp.status.value == "NEEDS_INFO"
     draft = repo.get_draft(resp.draft_id)
     assert draft.fallback_reason == "LLM_UNAVAILABLE"
+    assert resp.draft_card.category_id == "C003"
+    assert {action["type"] for action in resp.ui_actions} == {"REQUEST_IMAGES"}
+    review = _reply(svc, repo, resp.draft_id, "skip photos")
+    assert review.status.value == "AWAITING_CONFIRM"
+
+
+def test_rule_agent_checks_scope_before_offering_location_tools(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "rules")
+    from domain.goal_llm import build_goal_llm
+
+    repo = InMemoryRepository()
+    svc = DraftService(repo, InMemoryPublisher(), intake_agent=GoalIntakeAgent(repo, llm=build_goal_llm()))
+    outside = _start(svc, "Water pipe burst near central bus stand, Pune")
+    assert outside.intent == "OUT_OF_JURISDICTION"
+    assert not outside.ui_actions
+
 
 
 def test_compound_sets_d020():

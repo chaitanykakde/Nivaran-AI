@@ -24,8 +24,6 @@ from nivaran_contracts import (
     FeedbackResponse,
     GrievanceStatus,
     GrievanceStatusResponse,
-    GrievanceSubmittedEvent,
-    GrievanceSubmittedPayload,
     PrivacyMode,
     ReplyRequest,
     StartSessionRequest,
@@ -203,7 +201,9 @@ class DraftService:
             draft.taluka_prompted = True
             draft.clarification_attempts["taluka"] = taluka_attempts + 1
 
-        if not draft.broad_location_locality:
+        from domain.intake_tools import has_concrete_spot
+
+        if not has_concrete_spot(draft):
             missing.append("broad_location_locality")
             questions.append(tr("exact_place", lang))
 
@@ -439,10 +439,12 @@ class DraftService:
             return True
         return cleaned.startswith("no photo") or cleaned.startswith("skip")
 
-    def start_session(self, req: StartSessionRequest) -> DraftSessionResponse:
+    def start_session(self, req: StartSessionRequest, *, citizen_id: str | None = None) -> DraftSessionResponse:
         idempotency_key = f"{req.channel.value}:{req.message_id}"
         existing = self._repo.get_draft_by_idempotency(idempotency_key)
         if existing is not None:
+            if existing.citizen_id != citizen_id:
+                raise DraftServiceError("Message ID already in use", 409)
             return self._to_response(existing, stream_token=None)
 
         now = self._now()
@@ -452,6 +454,7 @@ class DraftService:
             draft_id=str(uuid.uuid4()),
             channel=req.channel.value,
             idempotency_key=idempotency_key,
+            citizen_id=citizen_id,
             status=DraftStatus.DRAFT,
             stream_token_hash=hash_token(raw_token),
             created_at=now,
@@ -469,7 +472,7 @@ class DraftService:
             sensitive=draft.sensitive,
             identity_hiding=draft.identity_hiding,
             privacy_requested=req.privacy_requested,
-            is_authenticated=req.is_authenticated,
+            is_authenticated=citizen_id is not None,
         )
         draft.privacy_mode = privacy_mode
         draft.anon_relay_token = alias
@@ -515,7 +518,15 @@ class DraftService:
         if req.category_id is not None:
             draft.category_id = req.category_id.value
         if req.broad_location_locality is not None:
-            draft.broad_location_locality = req.broad_location_locality
+            from domain.intake_tools import is_usable_manual_spot
+
+            candidate = scrub(req.broad_location_locality).scrubbed_text
+            if not is_usable_manual_spot(candidate, draft.broad_location_taluka):
+                raise DraftServiceError("Enter an exact address or a named nearby landmark", 422)
+            draft.broad_location_locality = candidate
+            draft.address = candidate
+            draft.nearby_landmark = None
+            self._sync_location_meta(draft)
         if req.urgency is not None:
             draft.urgency = req.urgency
         if req.scrubbed_summary is not None:
@@ -837,9 +848,8 @@ class DraftService:
             raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
 
         now = self._now()
-        grievance_id = self._repo.next_grievance_id(now.year)
         grievance = GrievanceRecord(
-            grievance_id=grievance_id,
+            grievance_id="",
             draft_id=draft.draft_id,
             category_id=draft.category_id,
             responsible_department_id=draft.responsible_department_id or "D020",
@@ -897,37 +907,17 @@ class DraftService:
                 "location_source": draft.location_source,
             },
         )
-        self._repo.create_grievance(grievance)
-        linker = getattr(self._repo, "link_attachments_to_grievance", None)
-        if callable(linker):
-            linker(draft.draft_id, grievance_id)
-
         raw_receipt = generate_token()
-        self._repo.add_receipt(
-            grievance_id,
-            raw_receipt,
-            expires_at=now + timedelta(days=self._settings.receipt_ttl_days),
+        event = self._repo.commit_submission(
+            draft, grievance, raw_receipt, now + timedelta(days=self._settings.receipt_ttl_days)
         )
-
-        draft.status = DraftStatus.SUBMITTED
-        draft.stream_token_hash = None
-        self._repo.save_draft(draft)
-
-        self._audit("grievance.committed", draft_id=draft.draft_id, grievance_id=grievance_id,
-                    scrubbed_input=draft.scrubbed_summary)
-        event = GrievanceSubmittedEvent(
-            payload=GrievanceSubmittedPayload(
-                grievance_id=grievance_id,
-                draft_id=draft.draft_id,
-                category_id=grievance.category_id,
-                department_id=grievance.responsible_department_id,
-                broad_location_taluka=grievance.broad_location_taluka,
-                priority=grievance.priority,
-                sensitive=grievance.sensitive,
-                identity_hiding=grievance.identity_hiding,
-            )
-        )
-        self._publisher.publish(event)
+        if event is None:
+            raise DraftServiceError("Draft has already been submitted or changed", 409)
+        grievance_id = grievance.grievance_id
+        if not self._repo.submission_outbox:
+            self._audit("grievance.committed", draft_id=draft.draft_id, grievance_id=grievance_id,
+                        scrubbed_input=draft.scrubbed_summary)
+            self._publisher.publish(event)
 
         citizen_message = None
         if draft.needs_location_triage:
@@ -985,7 +975,7 @@ class DraftService:
             submitted_at=g.submitted_at,
             resolution_text=getattr(g, "resolution_text", None),
             dispute_count=dispute_count,
-            proof_photo_required=dispute_count >= 2,
+            proof_photo_required=dispute_count >= 1,
             routing_lane=getattr(g, "routing_lane", None),
             solver_path=getattr(g, "solver_path", None),
             incident_code=getattr(g, "incident_code", None),
@@ -1016,23 +1006,17 @@ class DraftService:
             if not req.receipt_token or not self._repo.verify_receipt(grievance_id, req.receipt_token):
                 raise DraftServiceError("Valid receipt_token required for feedback", 403)
 
-        if req.decision == FeedbackDecision.DISPUTE:
-            if g.status not in _DISPUTE_ALLOWED:
-                raise DraftServiceError(
-                    "Only resolved or partially resolved grievances can be disputed",
-                    409,
-                )
-            g.status = GrievanceStatus.DISPUTED
-            g.dispute_count = int(getattr(g, "dispute_count", 0) or 0) + 1
-            self._route_dispute(grievance_id, increment_dispute=True)
-        else:
-            if g.status in _DISPUTE_ALLOWED or g.status == GrievanceStatus.CLOSED:
-                g.status = GrievanceStatus.CLOSED
-            else:
-                g.status = g.status
-        self._repo.save_grievance(g)
-        self._audit(f"grievance.feedback.{req.decision.value.lower()}", grievance_id=grievance_id)
-        return FeedbackResponse(grievance_id=grievance_id, status=g.status, accepted=True)
+        dispute = req.decision == FeedbackDecision.DISPUTE
+        if not dispute and g.status == GrievanceStatus.CLOSED:
+            return FeedbackResponse(grievance_id=grievance_id, status=g.status)
+        if g.status not in _DISPUTE_ALLOWED and not (dispute and g.status == GrievanceStatus.CLOSED):
+            raise DraftServiceError("Only resolved cases can receive resolution feedback", 409)
+        if dispute and g.dispute_count and self._repo.has_resolution_proof(grievance_id):
+            raise DraftServiceError("The department has supplied photo proof. This case cannot be reopened again.", 409)
+        status = GrievanceStatus.DISPUTED if dispute else GrievanceStatus.CLOSED
+        if not self._repo.apply_feedback(g, status):
+            raise DraftServiceError("The case changed. Refresh and try again.", 409)
+        return FeedbackResponse(grievance_id=grievance_id, status=status, accepted=True)
 
     def officer_reopen(self, grievance_id: str):
         g = self._repo.get_grievance(grievance_id)
@@ -1042,57 +1026,7 @@ class DraftService:
             raise DraftServiceError("Only DISPUTED grievances can be reopened", 409)
         g.status = GrievanceStatus.IN_REVIEW
         self._repo.save_grievance(g)
-        self._route_dispute(grievance_id, increment_dispute=False)
         self._audit("grievance.reopened", grievance_id=grievance_id)
         return g
-
-    def _route_dispute(self, grievance_id: str, *, increment_dispute: bool = True) -> None:
-        import json
-        import os
-
-        dsn = os.environ.get("DATABASE_URL")
-        if not dsn or os.environ.get("NIVARAN_DB_PERSIST") != "1":
-            return
-        import psycopg
-
-        kwargs = {"autocommit": True, "connect_timeout": 5}
-        if os.environ.get("PGBOUNCER", "0") == "1":
-            kwargs["prepare_threshold"] = None
-        dispute_expr = "dispute_count = dispute_count + 1," if increment_dispute else ""
-        with psycopg.connect(dsn.replace("postgresql+psycopg://", "postgresql://"), **kwargs) as conn:
-            conn.execute(
-                f"""
-                UPDATE grievances
-                SET routing_lane = 'HUMAN_QUEUE',
-                    routing_reason_code = 'DISPUTE_REOPEN',
-                    solver_path = 'HUMAN',
-                    human_review = TRUE,
-                    citizen_feedback = 'NOT_SATISFIED',
-                    {dispute_expr}
-                    updated_at = NOW()
-                WHERE grievance_id = %s
-                """,
-                (grievance_id,),
-            )
-            conn.execute(
-                """
-                INSERT INTO outbox_events (idempotency_key, event_type, aggregate_type, aggregate_id, payload)
-                VALUES (%s, 'ROUTE_READY', 'GRIEVANCE', %s, %s::jsonb)
-                ON CONFLICT (idempotency_key) DO NOTHING
-                """,
-                (
-                    f"route:{grievance_id}:dispute:{int(__import__('time').time())}",
-                    grievance_id,
-                    json.dumps({"grievance_id": grievance_id, "reason_code": "DISPUTE_REOPEN"}),
-                ),
-            )
-            conn.execute(
-                """
-                INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
-                VALUES ('AI_SYSTEM', 'AI_SYSTEM', 'comp3-router', 'comp3.dispute_requeue', %s, 'DISPUTE_REOPEN', '{}'::jsonb)
-                """,
-                (grievance_id,),
-            )
-
 
 __all__ = ["DraftService", "DraftServiceError"]

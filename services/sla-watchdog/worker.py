@@ -26,7 +26,7 @@ def scan_once() -> int:
             SELECT grievance_id
             FROM grievances
             WHERE is_historical = FALSE
-              AND status NOT IN ('RESOLVED', 'CLOSED')
+              AND status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
               AND sla_due_at IS NOT NULL
               AND sla_due_at < NOW()
               AND sla_breached = FALSE

@@ -32,6 +32,8 @@ class LiveSpeechService implements SpeechCapture {
   final Map<String, int> _heard = {};
   int _sent = 0;
   bool _liveLost = false;
+  bool _liveCompleted = false;
+  String? _languageHint;
   bool _listening = false;
   int _attempt = 0;
   bool _live = false;
@@ -58,6 +60,7 @@ class LiveSpeechService implements SpeechCapture {
   Future<void> start({
     required void Function(String partial, String? language) onPartial,
     required void Function(double level) onLevel,
+    String? languageHint,
   }) async {
     if (_listening) return;
     final attempt = ++_attempt;
@@ -74,6 +77,8 @@ class LiveSpeechService implements SpeechCapture {
     _sent = 0;
     _live = false;
     _liveLost = false;
+    _liveCompleted = false;
+    _languageHint = languageHint;
     _liveDone = Completer<void>();
 
     // Record first and connect alongside: words spoken while the live link is
@@ -117,7 +122,7 @@ class LiveSpeechService implements SpeechCapture {
 
   Future<bool> _tryStartLive() async {
     try {
-      final channel = WebSocketChannel.connect(_api.liveSpeechUri());
+      final channel = WebSocketChannel.connect(_api.liveSpeechUri(languageHint: _languageHint));
       _socket = channel;
       final ready = Completer<bool>();
       _wsSub = channel.stream.listen(
@@ -132,6 +137,11 @@ class LiveSpeechService implements SpeechCapture {
           final type = msg['type'] as String?;
           if (type == 'ready' && !ready.isCompleted) {
             ready.complete(true);
+            return;
+          }
+          if (type == 'complete') {
+            _liveCompleted = true;
+            _finishLiveIfNeeded();
             return;
           }
           if (type == 'error') {
@@ -200,7 +210,7 @@ class LiveSpeechService implements SpeechCapture {
         _liveLost = true;
       }
     }
-    final complete = _live && !_liveLost;
+    final complete = _live && !_liveLost && _liveCompleted;
     await _closeSocket();
     if (complete && _finals.trim().isNotEmpty) {
       return SpeechCaptureResult(transcript: _finals.trim(), language: _language);
@@ -213,7 +223,7 @@ class LiveSpeechService implements SpeechCapture {
     if (pcm.isNotEmpty) {
       try {
         final wav = wrapPcm16Wav(Uint8List.fromList(pcm));
-        final sttResult = await _api.transcribe(wav);
+        final sttResult = await _api.transcribe(wav, languageHint: _languageHint);
         if (sttResult.transcript.isNotEmpty) {
           return SpeechCaptureResult(
             transcript: sttResult.transcript,

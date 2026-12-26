@@ -56,6 +56,48 @@ def is_bare_taluka(value: str | None, taluka: str | None = None) -> bool:
     return cleaned in names
 
 
+_UNCERTAIN_SPOT = re.compile(
+    r"\b(?:unclear|unknown|unnamed|unspecified|unconfirmed|unidentified|not sure|not provided|not mentioned|"
+    r"not specified|name not known|details pending|tbd|n/a|don't know)\b"
+    r"|(?:अस्पष्ट|अज्ञात|नाम पता नहीं|नाम नहीं बताया|नाव माहित नाही|नाव माहीत नाही)",
+    re.IGNORECASE,
+)
+_GENERIC_SPOT_WORDS = frozenset("""
+    a an the some near nearby around by outside opposite next to at in on locality area location site spot
+    hospital clinic school temple mosque church station road street lane building house market chowk junction
+    bus stand stop bridge ward village town city district taluka general government public main
+    के पास केजवळ जवळ नजदीक नज़दीक आसपास एक किसी कोई अस्पताल हॉस्पिटल दवाखाना रुग्णालय शाळा स्कूल
+    मंदिर चौक रोड सड़क रस्ता गल्ली बस स्टैंड स्थान जगह परिसर हॉस्पिटलजवळ
+""".split())
+
+
+def is_usable_manual_spot(value: str | None, taluka: str | None = None) -> bool:
+    if is_bare_taluka(value, taluka) or not value or _UNCERTAIN_SPOT.search(value):
+        return False
+    parts = [part.strip() for part in re.split(r"[,;]", value) if part.strip()]
+    if len(parts) > 1 and is_bare_taluka(parts[-1], taluka):
+        parts.pop()
+    words = re.sub(r"[,.;:()]+", " ", " ".join(parts)).casefold().split()
+    return any(word not in _GENERIC_SPOT_WORDS and any(ch.isalnum() for ch in word) for word in words)
+
+
+def spot_appears_in_report(value: str, report: str | None) -> bool:
+    def normalized(text: str) -> str:
+        # Devanagari combining marks must survive normalization.
+        return " ".join(re.sub(r"[,.;:!?()।\-]", " ", text.casefold()).split())
+
+    candidate = normalized(value)
+    words = normalized(report or "")
+    return bool(candidate and f" {candidate} " in f" {words} ")
+
+
+def has_verified_gps(draft: DraftRecord) -> bool:
+    from domain.location_geo import inside_nanded
+
+    return (draft.latitude is not None and draft.longitude is not None
+            and inside_nanded(draft.latitude, draft.longitude))
+
+
 def compose_locality(
     address: str | None,
     nearby_landmark: str | None,
@@ -64,7 +106,7 @@ def compose_locality(
     parts: list[str] = []
     for value in (address, nearby_landmark):
         text = (value or "").strip()
-        if not text:
+        if not is_usable_manual_spot(text, taluka):
             continue
         folded = text.casefold()
         if any(folded == p.casefold() or folded in p.casefold() or p.casefold() in folded for p in parts):
@@ -88,15 +130,10 @@ def compose_locality(
 
 
 def has_concrete_spot(draft: DraftRecord) -> bool:
-    taluka = draft.broad_location_taluka
-    if (draft.address or "").strip() and not is_bare_taluka(draft.address, taluka):
-        return True
-    if (draft.nearby_landmark or "").strip() and not is_bare_taluka(draft.nearby_landmark, taluka):
-        return True
-    locality = (draft.broad_location_locality or "").strip()
-    if locality and not is_bare_taluka(locality, taluka):
-        return True
-    return draft.latitude is not None and draft.longitude is not None
+    return has_verified_gps(draft) or any(
+        is_usable_manual_spot(value, draft.broad_location_taluka)
+        for value in (draft.address, draft.nearby_landmark, draft.broad_location_locality)
+    )
 
 
 def _persist_text(value: Any, *, limit: int = 160) -> str | None:
@@ -172,9 +209,6 @@ class IntakeToolbox:
             "category_id": record.category_id,
             "taluka": record.broad_location_taluka,
             "taluka_id": getattr(record, "taluka_id", None),
-            "address": getattr(record, "address", None),
-            "nearby_landmark": getattr(record, "nearby_landmark", None),
-            "locality": record.broad_location_locality,
         }
 
     def update_draft(self, draft: DraftRecord, patch: dict[str, Any]) -> dict[str, Any]:
@@ -264,16 +298,16 @@ class IntakeToolbox:
             draft.broad_location_locality = None
         if address_provided:
             candidate = _persist_text(patch.get("address"))
-            draft.address = None if is_bare_taluka(candidate, draft.broad_location_taluka) else candidate
+            draft.address = candidate if is_usable_manual_spot(candidate, draft.broad_location_taluka) else None
         if landmark_provided:
             candidate = _persist_text(patch.get("nearby_landmark"))
             draft.nearby_landmark = (
-                None if is_bare_taluka(candidate, draft.broad_location_taluka) else candidate
+                candidate if is_usable_manual_spot(candidate, draft.broad_location_taluka) else None
             )
         if locality_provided and not address_provided and not draft.address:
             # Persist a single location string the agent wrote; do not regex-split it.
             candidate = _persist_text(patch.get("locality") or patch.get("broad_location_locality"))
-            if candidate and not is_bare_taluka(candidate, draft.broad_location_taluka):
+            if is_usable_manual_spot(candidate, draft.broad_location_taluka):
                 draft.address = candidate
         if draft.address or draft.nearby_landmark:
             if draft.latitude is not None and draft.longitude is not None:
@@ -283,13 +317,8 @@ class IntakeToolbox:
         composed = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
         if composed:
             draft.broad_location_locality = composed
-        elif locality_provided:
-            candidate = _persist_text(
-                patch.get("locality") or patch.get("broad_location_locality")
-            )
-            draft.broad_location_locality = (
-                None if is_bare_taluka(candidate, draft.broad_location_taluka) else candidate
-            )
+        elif address_provided or landmark_provided or locality_provided:
+            draft.broad_location_locality = None
 
         if draft.sensitive or draft.identity_hiding or draft.category_id in SENSITIVE_CATEGORY_IDS:
             draft.privacy_mode = PrivacyMode.MASKED_RELAY
@@ -349,11 +378,7 @@ class IntakeToolbox:
                 missing.append("location_spot")
             return missing
         if not has_concrete_spot(draft):
-            if draft.location_prompted or draft.ext_metadata.get("location_prompted"):
-                draft.needs_location_triage = True
-                draft.location_confidence = draft.location_confidence or "LOW"
-            else:
-                missing.append("location_spot")
+            missing.append("location_spot")
         return missing
 
     def prepare_confirmation_card(self, draft: DraftRecord) -> dict[str, Any]:
@@ -403,7 +428,7 @@ class IntakeToolbox:
         composed = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
         if composed:
             draft.broad_location_locality = composed
-        elif draft.latitude is not None and draft.longitude is not None:
+        elif has_verified_gps(draft):
             pin = f"GPS pin ({draft.latitude:.5f}, {draft.longitude:.5f})"
             draft.broad_location_locality = compose_locality(pin, None, draft.broad_location_taluka)
 
@@ -491,8 +516,6 @@ class IntakeToolbox:
             }
         if has_concrete_spot(draft):
             return {"ok": True, "already_have_location": True, "ui_action": None}
-        if draft.location_prompted or draft.ext_metadata.get("location_prompted"):
-            return {"ok": True, "already_prompted": True, "ui_action": None}
         # Do NOT set draft.location_prompted mid-turn; GoalIntakeAgent persists it
         # in _finalize once this prompt is actually shown to the citizen.
         return {
