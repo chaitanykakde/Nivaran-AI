@@ -10,6 +10,7 @@ import '../widgets/confirm_card.dart';
 import '../widgets/receipt_card.dart';
 import 'track_page.dart';
 import 'citizen_account_page.dart';
+import 'citizen_landing_page.dart';
 
 class IntakeShell extends StatefulWidget {
   const IntakeShell({super.key});
@@ -23,6 +24,7 @@ class _IntakeShellState extends State<IntakeShell> {
   final _scroll = ScrollController();
   final _composerFocus = FocusNode();
   IntakeController? _controller;
+  bool _entered = false;
 
   @override
   void initState() {
@@ -57,6 +59,42 @@ class _IntakeShellState extends State<IntakeShell> {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<IntakeController>();
+    if (!_entered && c.accountApi != null && c.tab == 0 && !c.isSignedIn) {
+      return CitizenLandingPage(
+        controller: c,
+        onSignIn: () {
+          setState(() => _entered = true);
+          c.selectTab(2);
+        },
+        onAnonymous: () {
+          c.setAnonymousReport(true);
+          setState(() => _entered = true);
+        },
+        onTrack: () {
+          setState(() => _entered = true);
+          c.openTracking();
+        },
+      );
+    }
+    if (c.tab == 2 && !c.isSignedIn) {
+      return Scaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: () {
+            setState(() => _entered = false);
+            c.selectTab(0);
+          }),
+          title: Text(c.t('appTitle')),
+        ),
+        body: CitizenAccountPage(
+          controller: c,
+          onAnonymous: () {
+            c.setAnonymousReport(true);
+            setState(() => _entered = true);
+            c.selectTab(0);
+          },
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: AppColors.canvas,
       drawer: Drawer(
@@ -168,7 +206,7 @@ class _TopBar extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
       decoration: const BoxDecoration(
-        color: Color(0xF2F8FAFC),
+        color: AppColors.surface,
         border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: SafeArea(
@@ -370,10 +408,6 @@ class _Welcome extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
       children: [
-        if (controller.accountApi != null && !controller.isSignedIn) ...[
-          _AccessCard(controller: controller),
-          const SizedBox(height: 24),
-        ],
         const Center(child: BrandMark(size: 56)),
         const SizedBox(height: 16),
         Text(
@@ -389,7 +423,6 @@ class _Welcome extends StatelessWidget {
           style: const TextStyle(color: AppColors.muted, height: 1.4),
         ),
         const SizedBox(height: 24),
-
         if (controller.recentReceipts.isNotEmpty) ...[
           Text(controller.t('recent'),
               style: Theme.of(context).textTheme.titleMedium),
@@ -469,85 +502,6 @@ class _Welcome extends StatelessWidget {
           },
         ),
       ],
-    );
-  }
-}
-
-class _AccessCard extends StatefulWidget {
-  const _AccessCard({required this.controller});
-  final IntakeController controller;
-
-  @override
-  State<_AccessCard> createState() => _AccessCardState();
-}
-
-class _AccessCardState extends State<_AccessCard> {
-  bool _anonymous = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.controller;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return AnimatedContainer(
-      key: const Key('citizen-access-card'),
-      duration: Duration(milliseconds: reduceMotion ? 0 : 200),
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.indigoSoft, AppColors.surface],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.indigo.withValues(alpha: .16)),
-        boxShadow: [
-          BoxShadow(
-              color: AppColors.indigo.withValues(alpha: .05),
-              blurRadius: 24,
-              offset: const Offset(0, 8))
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(children: [
-            Icon(_anonymous ? Icons.shield_outlined : Icons.person_outline,
-                color: AppColors.indigo),
-            const SizedBox(width: 10),
-            Expanded(
-                child: Text(
-                    c.t(_anonymous ? 'filingAnonymously' : 'accessTitle'),
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w700))),
-          ]),
-          const SizedBox(height: 10),
-          Text(c.t(_anonymous ? 'anonymousAccessBody' : 'accessBody'),
-              style: const TextStyle(color: AppColors.muted, height: 1.5)),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            key: const Key('citizen-sign-in'),
-            onPressed: () => c.selectTab(2),
-            icon: const Icon(Icons.login_rounded),
-            label: Text(c.t('signIn')),
-            style:
-                FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          ),
-          if (!_anonymous) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              key: const Key('continue-anonymously'),
-              onPressed: () {
-                c.setAnonymousReport(true);
-                setState(() => _anonymous = true);
-              },
-              icon: const Icon(Icons.shield_outlined),
-              label: Text(c.t('continueAnonymously')),
-              style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48)),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

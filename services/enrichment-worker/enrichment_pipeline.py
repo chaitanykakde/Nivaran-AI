@@ -295,6 +295,7 @@ class EnrichmentPipeline:
                 incident_uuid,
                 decision.reason_code,
                 json.dumps({
+                    "model": EMBEDDING_VERSION if vector else None,
                     "context_health": context_health,
                     "link_type": link_type,
                     "cluster_decision": cluster_meta["cluster_decision"],
@@ -305,7 +306,8 @@ class EnrichmentPipeline:
         trace_url = record_span(
             str(record.get("draft_id") or gid),
             "enrichment.rag_and_cluster",
-            input={"scrubbed_text": scrubbed, "category_id": decision.category_id},
+            input={"category_id": decision.category_id},
+            as_type="retriever",
             output={
                 "precedent_ids": rag.precedent_ids,
                 "precedent_scores": rag.precedent_scores,

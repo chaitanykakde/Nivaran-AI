@@ -168,6 +168,10 @@ export function reopenGrievance(
   return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/reopen`, token)
 }
 
+export function reopenAiReview(id: string, reason: string, token: string): Promise<{ grievance_id: string; status: string }> {
+  return postJson(`/api/officer/grievances/${encodeURIComponent(id)}/reopen-ai-review`, token, { reason })
+}
+
 export function closeIncident(
   code: string,
   resolution_text: string,

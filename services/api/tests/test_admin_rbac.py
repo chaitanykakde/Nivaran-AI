@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from deps import get_repo
 from main import app
+from guards.officer_auth import OfficerPrincipal, issue_token
 from nivaran_contracts import GrievanceStatus
 
 client = TestClient(app)
@@ -44,6 +45,10 @@ def test_officer_token_enforced_and_reopen_flow(monkeypatch):
     assert disputed.status_code == 200
 
     hdr = {"Authorization": "Bearer secret-officer"}
+    assert client.get(f"/api/admin/grievances/{grv}", headers=hdr).status_code == 403
+    assert client.post(f"/api/admin/grievances/{grv}/reopen", headers=hdr).status_code == 403
+    resolver_token = issue_token(OfficerPrincipal("resolver-test", "resolver", "RESOLVING_OFFICER", None, None, False))
+    hdr = {"Authorization": f"Bearer {resolver_token}"}
     assert client.get(f"/api/admin/grievances/{grv}", headers=hdr).json()["status"] == "DISPUTED"
     reopened = client.post(f"/api/admin/grievances/{grv}/reopen", headers=hdr)
     assert reopened.status_code == 200

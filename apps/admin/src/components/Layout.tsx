@@ -25,24 +25,8 @@ import type { Lang } from '../i18n'
 import { useAuth } from '../lib/auth'
 
 /** Friendly "helping hand" mark — matches the citizen app's app mark. */
-function HandMark({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11" />
-      <path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11" />
-      <path d="M14 11.5V6a1.5 1.5 0 0 1 3 0v6" />
-      <path d="M17 8.5a1.5 1.5 0 0 1 3 0v4.5a7 7 0 0 1-7 7h-1.3a7 7 0 0 1-5.2-2.3L3 15.6a1.5 1.5 0 0 1 2.2-2l1.8 1.9" />
-    </svg>
-  )
+function NivaranMark({ className }: { className?: string }) {
+  return <img src="/nivaran-mark.png" alt="" className={className} />
 }
 
 function Brand() {
@@ -50,7 +34,7 @@ function Brand() {
   return (
     <div className="flex items-center gap-3 px-2 pt-1">
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm ring-1 ring-inset ring-white/15">
-        <HandMark className="h-5 w-5" />
+        <NivaranMark className="h-10 w-10" />
       </div>
       <div className="min-w-0 leading-tight">
         <div className="text-[13px] font-semibold leading-snug text-zinc-900 dark:text-zinc-100">
@@ -111,7 +95,7 @@ function UserCard() {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3 w-3" />
-            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : t.live.officer}
+            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Resolving Officer' : t.live.officer}
           </div>
         </div>
       </div>

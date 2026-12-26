@@ -29,13 +29,9 @@ jobs:
 
   flutter:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [mobile, officer-web]
     defaults:
       run:
-        working-directory: apps/${{ matrix.app }}
+        working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2

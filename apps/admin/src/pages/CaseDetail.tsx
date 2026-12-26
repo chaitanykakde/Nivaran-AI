@@ -41,6 +41,7 @@ import {
   getCaseDetail,
   getTasks,
   resolveGrievance,
+  reopenAiReview,
   assignGrievance,
   reopenGrievance,
   dispatchFieldTeam,
@@ -113,6 +114,7 @@ function MetaRow({ icon: Icon, label, value }: { icon: typeof MapPin; label: str
 type Modal =
   | { k: 'edit' }
   | { k: 'resolve' }
+  | { k: 'reopenAi' }
   | { k: 'humanClose' }
   | { k: 'assign' }
   | { k: 'dispatch' }
@@ -183,9 +185,9 @@ export default function CaseDetail() {
   const can = {
     resolve: !isReadOnly && !terminal && g.status !== 'DISPUTED' && !g.locked && !protectedCase,
     humanClose: !isReadOnly && !terminal && g.status !== 'DISPUTED' && protectedCase,
-    assign: !isReadOnly && !terminal,
+    assign: !isReadOnly && !terminal && !g.department_assignment_pending,
     reopen: !isReadOnly && g.status === 'DISPUTED',
-    dispatch: !isReadOnly && !terminal && g.status !== 'DISPUTED' && !activeTask,
+    dispatch: !isReadOnly && !terminal && !g.department_assignment_pending && g.status !== 'DISPUTED' && !activeTask,
     markDone: !isReadOnly && !terminal && g.status !== 'DISPUTED' && !!activeTask,
     reroute: !isReadOnly && !terminal,
     priority: !isReadOnly && !terminal,
@@ -223,7 +225,11 @@ export default function CaseDetail() {
     if (!session) return
     setBusy(true)
     try {
-      await rerouteDepartment(g.grievance_id, deptId, reason, session.token)
+      if (g.department_assignment_pending) {
+        await dispatchFieldTeam(g.grievance_id, session.token, { department_id: deptId, notes: reason })
+      } else {
+        await rerouteDepartment(g.grievance_id, deptId, reason, session.token)
+      }
       showToast(`#${g.grievance_id} forwarded to ${deptName(deptId)}`)
       logActivity({
         action: 'officer.reroute_department',
@@ -231,7 +237,7 @@ export default function CaseDetail() {
         target: g.grievance_id,
         officer: session.username,
       })
-      if (isSuperAdmin) {
+      if (isSuperAdmin || session.role === 'RESOLVING_OFFICER') {
         setModal(null)
         setBusy(false)
         refetch()
@@ -388,6 +394,10 @@ export default function CaseDetail() {
               </p>
             )}
             <div className="flex flex-wrap gap-2">
+              {!isReadOnly && terminal && (g.solver_path === 'AI' || g.resolution_actor === 'AI_SYSTEM')
+                && (isSuperAdmin || session?.role === 'RESOLVING_OFFICER') && (
+                <PrimaryBtn icon={RotateCcw} label="Reopen for AI review" onClick={() => setModal({ k: 'reopenAi' })} />
+              )}
               {can.reopen && (
                 <PrimaryBtn icon={RotateCcw} label="Start dispute review" onClick={doReopen} />
               )}
@@ -425,7 +435,7 @@ export default function CaseDetail() {
               {can.reroute && (
                 <GhostBtn
                   icon={CornerUpRight}
-                  label="Forward to department"
+                  label={g.department_assignment_pending ? "Assign to department" : "Forward to department"}
                   onClick={() => setModal({ k: 'reroute' })}
                 />
               )}
@@ -582,7 +592,8 @@ export default function CaseDetail() {
                   .slice()
                   .reverse()
                   .map((e, i, arr) => {
-                    const isAi = e.actor_type !== 'HUMAN_OFFICER'
+                    const isAi = e.actor_type === 'AI_SYSTEM' || e.actor === 'AI_SYSTEM'
+                    const aiAudit = e.metadata?.ai_audit
                     return (
                       <li key={`${e.action}-${i}`} className="relative flex gap-3">
                         {i !== arr.length - 1 && (
@@ -604,8 +615,15 @@ export default function CaseDetail() {
                             </span>
                           </div>
                           <div className="mt-0.5 text-xs text-zinc-500">
-                            {isAi ? t.logs.aiSystem : e.actor} · {formatDateTime(e.created_at)}
+                            {aiAudit?.actor ?? (isAi ? t.logs.aiSystem : e.actor)} · {formatDateTime(aiAudit?.timestamp ?? e.created_at)}
                           </div>
+                          {aiAudit && (
+                            <div className="mt-2 space-y-1 text-xs text-zinc-600 dark:text-zinc-400">
+                              <p>Model or executor {aiAudit.model ?? 'Unavailable'}</p>
+                              <p>Confidence {aiAudit.confidence == null ? 'Unavailable' : aiAudit.confidence}</p>
+                              <p>{aiAudit.reasoning}</p>
+                            </div>
+                          )}
                         </div>
                       </li>
                     )
@@ -633,7 +651,7 @@ export default function CaseDetail() {
                   }
                 />
               )}
-              <MetaRow icon={Building2} label={t.detail.department} value={deptName(g.department_id)} />
+              <MetaRow icon={Building2} label={g.department_assignment_pending ? "Suggested department" : t.detail.department} value={deptName(g.suggested_department_id && g.department_assignment_pending ? g.suggested_department_id : g.department_id)} />
               <MetaRow
                 icon={MapPin}
                 label={t.detail.locality}
@@ -660,6 +678,15 @@ export default function CaseDetail() {
                 }
               />
               <MetaRow icon={CalendarClock} label={t.detail.slaDue} value={<SlaBadge slaDueAt={g.sla_due_at} status={g.status} />} />
+              {g.sla_risk && (
+                <MetaRow icon={CalendarClock} label="SLA at risk" value={
+                  <span className="text-sm text-amber-800 dark:text-amber-300">
+                    {g.sla_risk.rule === 'HISTORICAL_DURATION'
+                      ? 'Similar cases typically took longer than the time remaining.'
+                      : 'The case is approaching its deadline and still needs action.'}
+                  </span>
+                } />
+              )}
               {g.identity_hiding && g.anon_relay_token && (
                 <MetaRow icon={Lock} label={t.live.anonToken} value={<span className="font-mono text-xs">{g.anon_relay_token}</span>} />
               )}
@@ -740,6 +767,20 @@ export default function CaseDetail() {
             showToast(`#${g.grievance_id}: details updated`)
             refetch()
           }}
+        />
+      )}
+      {session && modal?.k === 'reopenAi' && (
+        <NoteModal
+          title="Reopen for AI review"
+          label="Reason for reopening"
+          minLength={5}
+          confirmLabel="Reopen case"
+          onConfirm={async (reason) => {
+            await reopenAiReview(g.grievance_id, reason, session.token)
+            showToast(`#${g.grievance_id} reopened for central review`)
+            refetch()
+          }}
+          onClose={() => setModal(null)}
         />
       )}
       {session && modal?.k === 'resolve' && (
@@ -832,14 +873,14 @@ export default function CaseDetail() {
 
       {session && modal?.k === 'reroute' && (
         <SelectModal
-          title={`${t.ops.rerouteTitle} · #${g.grievance_id}`}
+          title={`${g.department_assignment_pending ? "Assign and issue work order" : t.ops.rerouteTitle} · #${g.grievance_id}`}
           label={t.detail.department}
           icon={Building2}
           options={departments.map((d) => ({ value: d.department_id, label: `${d.department_name} · ${d.department_id}` }))}
-          initial={g.department_id ?? ''}
+          initial={g.suggested_department_id ?? g.department_id ?? ''}
           withReason
           reasonLabel={t.ops.reasonOptional}
-          confirmLabel={t.ops.reroute}
+          confirmLabel={g.department_assignment_pending ? "Issue work order" : t.ops.reroute}
           onClose={() => setModal(null)}
           onConfirm={(deptId, reason) =>
             forward(deptId, reason || null)

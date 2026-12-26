@@ -34,9 +34,9 @@ def test_brevo_failure_is_redacted_and_retryable(monkeypatch,status):
 
 def test_email_has_clickable_case_link_and_no_case_details(monkeypatch):
     monkeypatch.setenv('CITIZEN_PUBLIC_URL','https://citizen.example.test')
-    subject,text=status_message('GRV-2026-000001','WAITING_ON_DEPT')
-    assert 'Waiting On Dept' in subject
-    assert '?grievance_id=GRV-2026-000001' in text
+    subject,text=status_message('GRV-2026-000001','RESOLVED_PENDING_ACK')
+    assert 'Awaiting your confirmation' in subject
+    assert '?account_case=GRV-2026-000001' in text
     assert 'receipt_token=' not in text
 
 
@@ -58,16 +58,23 @@ class Connection:
 def test_unverified_or_anonymous_recipient_is_never_emailed(monkeypatch):
     monkeypatch.setenv('CITIZEN_PUBLIC_URL','https://citizen.example.test')
     def forbidden(**kwargs):raise AssertionError('Email must not be sent')
-    for account in [None,('citizen@example.test',False)]:
+    for account in [None,('citizen@example.test',False,'CLOSED')]:
         assert dispatch_status_emails(Connection(account),sender=forbidden)==0
 
 
 def test_outbox_marks_sent_only_after_provider_accepts(monkeypatch):
     monkeypatch.setenv('CITIZEN_PUBLIC_URL','https://citizen.example.test')
-    conn=Connection(('citizen@example.test',True))
+    conn=Connection(('citizen@example.test',True,'CLOSED'))
     def fail(**kwargs):raise EmailDeliveryError('retry')
     assert dispatch_status_emails(conn,sender=fail)==0
     assert not any("status='SENT'" in q for q,a in conn.queries)
-    conn=Connection(('citizen@example.test',True))
+    conn=Connection(('citizen@example.test',True,'CLOSED'))
     assert dispatch_status_emails(conn,sender=lambda **kwargs:'provider-id')==1
     assert any("status='SENT'" in q for q,a in conn.queries)
+
+
+def test_stale_status_does_not_send_email():
+    conn = Connection(('citizen@example.test', True, 'DISPUTED'))
+    def forbidden(**kwargs):
+        raise AssertionError('A stale resolution email must not be sent')
+    assert dispatch_status_emails(conn, sender=forbidden) == 0

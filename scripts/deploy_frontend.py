@@ -2,7 +2,7 @@
 """Publish a built frontend to its S3 bucket + invalidate CloudFront.
 
 Citizen web (`web` / `mobile`) uploads the Flutter build at apps/mobile/build/web
-and never deletes officer-app/ or officer-release.apk.
+and preserves the separately published officer-release.apk.
 Admin uploads apps/admin/dist.
 
 Usage: python3 scripts/deploy_frontend.py <web|mobile|admin> <bucket> <distribution_id>
@@ -25,7 +25,6 @@ NO_CACHE = {
     "main.dart.js",
     "version.json",
 }
-KEEP_PREFIXES = ("officer-app/",)
 KEEP_KEYS = {"officer-release.apk"}
 
 app, bucket, dist = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -33,10 +32,10 @@ root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 if app in {"web", "mobile"}:
     dist_dir = os.path.join(root, "apps", "mobile", "build", "web")
-    preserve_officer = True
+    preserve_apk = True
 elif app == "admin":
     dist_dir = os.path.join(root, "apps", "admin", "dist")
-    preserve_officer = False
+    preserve_apk = False
 else:
     sys.exit("usage: deploy_frontend.py <web|mobile|admin> <bucket> <distribution_id>")
 
@@ -80,9 +79,7 @@ to_delete: list[dict[str, str]] = []
 for page in paginator.paginate(Bucket=bucket):
     for obj in page.get("Contents", []):
         key = obj["Key"]
-        if preserve_officer and (
-            key in KEEP_KEYS or key.startswith(KEEP_PREFIXES)
-        ):
+        if preserve_apk and key in KEEP_KEYS:
             continue
         if key not in local_keys:
             to_delete.append({"Key": key})

@@ -40,6 +40,8 @@ from pg_store import PgResolutionStore, connect  # noqa: E402
 from nivaran_resolution.notifier import AuditNotifier  # noqa: E402
 from nivaran_resolution.solver import ResolutionSolver  # noqa: E402
 
+from nivaran_catalog.tracing import record_span  # noqa: E402
+
 logger = logging.getLogger("nivaran.resolution")
 
 
@@ -59,6 +61,49 @@ def _build_solver(conn) -> ResolutionSolver:
     return ResolutionSolver(store, notifier=notifier, catalog=_catalog())
 
 
+def resolve_authorized_demo_case(conn, solver: ResolutionSolver, grievance: dict[str, Any]) -> dict[str, Any]:
+    """Execute one pre-authorized correction in the synthetic directory."""
+    gid = grievance["grievance_id"]
+    policy = solver.check_policy(grievance)
+    action = None
+    if os.environ.get("DEMO_RESOLUTION_ENABLED") == "1" and not policy.needs_human:
+        action = conn.execute(
+            """SELECT entry_id, approved_phone FROM demo_resolution_authorizations
+               WHERE grievance_id = %s AND applied_at IS NULL FOR UPDATE""",
+            (gid,),
+        ).fetchone()
+    if action is None:
+        solver.send_to_human_review(gid, reason_code=policy.reason_code if policy.needs_human else "HUMAN_ACTION_REQUIRED")
+        return {"lane": "HUMAN_QUEUE", "verified": False}
+
+    entry_id, approved_phone = action["entry_id"], action["approved_phone"]
+    with conn.transaction():
+        conn.execute(
+            "UPDATE demo_service_directory SET public_phone = %s WHERE entry_id = %s",
+            (approved_phone, entry_id),
+        )
+        verified = conn.execute(
+            "SELECT public_phone FROM demo_service_directory WHERE entry_id = %s", (entry_id,),
+        ).fetchone()
+        if not verified or verified["public_phone"] != approved_phone:
+            raise RuntimeError("Synthetic directory read-back did not match")
+        conn.execute(
+            "UPDATE demo_resolution_authorizations SET applied_at = NOW() WHERE grievance_id = %s",
+            (gid,),
+        )
+        solver._store.update_grievance(
+            gid, solver_path="AI", resolution_actor="AI_SYSTEM",
+            resolution_text="The public service directory entry was corrected and verified in the demo.",
+            status="RESOLVED_PENDING_ACK",
+        )
+        solver.write_audit_log(
+            "resolution.demo_directory_verified", grievance_id=gid,
+            reason_code="DEMO_DIRECTORY_VERIFIED", metadata={"entry_id": entry_id, "verified": True},
+        )
+        solver.request_citizen_confirmation(gid)
+    return {"lane": "AI_LANE", "verified": True}
+
+
 def resolve_grievance(grievance_id: str, *, force: bool = False) -> dict[str, Any] | None:
     """Solve one grievance. Returns the SolveOutcome dict, or None if skipped."""
     with connect() as conn:
@@ -71,6 +116,28 @@ def resolve_grievance(grievance_id: str, *, force: bool = False) -> dict[str, An
             logger.info("resolve: grievance %s already has solver_path; skipping", grievance_id)
             return None
         solver = _build_solver(conn)
+        if (grievance.get("ext_metadata") or {}).get("department_assignment_pending"):
+            if grievance.get("routing_lane") != "AI_LANE":
+                return None
+            grievance = conn.execute(
+                "SELECT * FROM grievances WHERE grievance_id = %s FOR UPDATE", (grievance_id,),
+            ).fetchone()
+            if not grievance or grievance.get("solver_path") or grievance.get("routing_lane") != "AI_LANE":
+                return None
+            try:
+                with conn.transaction():
+                    result = resolve_authorized_demo_case(conn, solver, grievance)
+            except Exception:
+                logger.exception("Synthetic action failed for %s", grievance_id)
+                solver.send_to_human_review(grievance_id, reason_code="ACTION_VERIFICATION_FAILED")
+                result = {"lane": "HUMAN_QUEUE", "verified": False}
+            conn.commit()
+            record_span(
+                str(grievance.get("draft_id") or grievance_id), "resolution.agent_result",
+                as_type="agent", output=result, grievance_id=grievance_id,
+                sensitive=bool(grievance.get("sensitive") or grievance.get("identity_hiding")),
+            )
+            return result
         outcome = solver.solve(grievance_id)
         conn.commit()
         logger.info(
@@ -145,6 +212,10 @@ def main() -> int:
             SELECT grievance_id FROM grievances
             WHERE solver_path IS NULL
               AND routing_lane IS NOT NULL
+              AND (
+                  (ext_metadata->>'department_assignment_pending') IS DISTINCT FROM 'true'
+                  OR routing_lane = 'AI_LANE'
+              )
               AND is_historical = FALSE
               AND status IN ('SUBMITTED', 'OPEN', 'IN_REVIEW')
             ORDER BY submitted_at ASC

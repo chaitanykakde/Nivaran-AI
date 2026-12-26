@@ -6,15 +6,8 @@ import { DEMO_OFFICER, LOCAL_DEMO } from '../lib/config'
 import { useReference } from '../lib/reference'
 
 /** Hand mark reused from the console chrome. */
-function HandMark({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11" />
-      <path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11" />
-      <path d="M14 11.5V6a1.5 1.5 0 0 1 3 0v6" />
-      <path d="M17 8.5a1.5 1.5 0 0 1 3 0v4.5a7 7 0 0 1-7 7h-1.3a7 7 0 0 1-5.2-2.3L3 15.6a1.5 1.5 0 0 1 2.2-2l1.8 1.9" />
-    </svg>
-  )
+function NivaranMark({ className }: { className?: string }) {
+  return <img src="/nivaran-mark.png" alt="" className={className} />
 }
 
 export default function Login() {
@@ -46,24 +39,22 @@ export default function Login() {
   const shownError = error ?? loginError
 
   return (
-    <div className="relative flex min-h-full items-center justify-center overflow-hidden bg-zinc-50 p-4 dark:bg-zinc-950">
-      {/* Soft brand aura behind the card. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-1/2 top-[-10%] h-[420px] w-[420px] -translate-x-1/2 rounded-full bg-brand-500/10 blur-3xl dark:bg-brand-500/15"
-      />
-      <div className="relative w-full max-w-sm">
-        <div className="mb-6 flex flex-col items-center text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm ring-1 ring-inset ring-white/15">
-            <HandMark className="h-7 w-7" />
-          </div>
-          <h1 className="mt-4 text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-            {t.app.name} · {t.app.console}
+    <main className="grid min-h-full bg-[#f7f5ee] md:grid-cols-2 dark:bg-zinc-950">
+      <section className="flex items-center border-b border-brand-800 bg-brand-950 px-6 py-10 text-white md:border-b-0 md:border-r md:px-16">
+        <div className="mx-auto w-full max-w-lg">
+          <NivaranMark className="h-14 w-14" />
+          <p className="mt-6 text-sm font-semibold text-[#edc67c]">{t.app.org}</p>
+          <h1 className="mt-3 font-serif text-4xl tracking-tight md:text-6xl">
+            {t.app.name}
           </h1>
-          <p className="mt-1 text-sm text-zinc-500">{t.auth.signInSubtitle}</p>
+          <p className="mt-3 text-lg text-brand-100">{t.app.console}</p>
         </div>
-
-        <form onSubmit={submit} className="card space-y-4 p-6">
+      </section>
+      <section className="flex items-center justify-center px-6 py-12">
+        <div className="w-full max-w-sm">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-50">{t.auth.signIn}</h2>
+          <p className="mb-6 mt-2 text-sm text-zinc-600 dark:text-zinc-400">{t.auth.signInSubtitle}</p>
+          <form onSubmit={submit} className="card space-y-4 p-6">
           <div>
             <label htmlFor="login-account" className="mb-1 block text-xs font-medium text-zinc-500">Role or department</label>
             <select id="login-account" className="input w-full" value={account} required
@@ -74,6 +65,7 @@ export default function Login() {
               }}>
               <option value="" disabled>Select an account</option>
               <option value="superadmin">Super Admin</option>
+              <option value="resolver">Resolving Officer</option>
               <optgroup label="Department officers">
                 {departments.map(({ department_id, department_name }) => (
                   <option key={department_id} value={`officer.${department_id.toLowerCase()}`}>
@@ -114,8 +106,9 @@ export default function Login() {
             {submitting ? t.auth.signingIn : t.auth.signIn}
           </button>
 
-        </form>
-      </div>
-    </div>
+          </form>
+        </div>
+      </section>
+    </main>
   )
 }

@@ -49,14 +49,26 @@ def citizen_site() -> str:
     return url
 
 
+STATUS_UPDATES = {
+    'RESOLVED_PENDING_ACK': (
+        'Awaiting your confirmation',
+        'The department reported that the issue was resolved. Sign in to review the outcome and tell us if the issue is fixed.',
+    ),
+    'CLOSED': (
+        'Closed',
+        'Your grievance is closed. Sign in to view the final status.',
+    ),
+}
+
+
 def status_message(grievance_id: str, status: str) -> tuple[str, str]:
-    label = status.replace('_', ' ').title()
-    link = citizen_site() + '/?' + urlencode({'grievance_id': grievance_id})
-    return (f'{grievance_id}: {label}',
-            f'Your grievance {grievance_id} is now {label}.\n\n'
-            f'View progress and the next action: {link}\n\n'
-            'Sign in to view your requests and respond to the department. '
-            'No password or receipt token is needed by email.\n\nNivaran AI')
+    label, details = STATUS_UPDATES[status]
+    link = citizen_site() + '/?' + urlencode({'account_case': grievance_id})
+    return (
+        f'Nivaran AI | {grievance_id} | {label}',
+        f'Grievance status update\n\nReference: {grievance_id}\nStatus: {label}\n\n'
+        f'{details}\n\nView your case: {link}\n\nNivaran AI',
+    )
 
 
 def dispatch_status_emails(conn, *, limit=20, sender=send_email) -> int:
@@ -67,19 +79,23 @@ def dispatch_status_emails(conn, *, limit=20, sender=send_email) -> int:
            ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED""", (limit,)).fetchall()
     delivered = 0
     for event_id, gid, payload, retries in rows:
+        status = payload.get("status")
         account = conn.execute(
-            """SELECT c.email, c.is_verified FROM grievances g JOIN citizens c ON c.citizen_id=g.citizen_id
+            """SELECT c.email, c.is_verified, g.status FROM grievances g JOIN citizens c ON c.citizen_id=g.citizen_id
                WHERE g.grievance_id=%s AND g.privacy_mode='IDENTIFIED'
                  AND NOT g.identity_hiding AND NOT g.sensitive""", (gid,)).fetchone()
         if not account:
+            conn.execute("UPDATE outbox_events SET status='FAILED' WHERE event_id=%s", (event_id,))
+            continue
+        if status not in STATUS_UPDATES or status != account[2]:
             conn.execute("UPDATE outbox_events SET status='FAILED' WHERE event_id=%s", (event_id,))
             continue
         if not account[1]:
             # Await email proof without sending case data to an unverified address.
             conn.execute("UPDATE outbox_events SET next_attempt_at=NOW()+INTERVAL '1 hour' WHERE event_id=%s", (event_id,))
             continue
-        subject, text = status_message(str(gid), str(payload['status']))
         try:
+            subject, text = status_message(str(gid), status)
             message_id = sender(recipient=account[0], subject=subject, text=text, event_id=str(event_id))
         except EmailDeliveryError:
             conn.execute(

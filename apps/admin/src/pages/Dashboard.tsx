@@ -1,14 +1,4 @@
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import {
   FileWarning,
   Layers,
@@ -19,7 +9,7 @@ import {
   RefreshCw,
   Lock,
 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { useReference } from '../lib/reference'
 import { useAuthedQuery } from '../lib/useApi'
@@ -28,18 +18,13 @@ import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState, StatTile } from '../components/common'
 import { prettify, StatusBadge } from '../components/badges'
 
-// Volume = brand accent; problem signals = red. One consistent mapping.
-const BRAND = '#4f46e5'
-const DANGER = '#e11d48'
-const GRID = 'rgba(113,113,122,0.14)'
-const tooltipStyle = {
-  borderRadius: 10,
-  border: '1px solid rgba(113,113,122,0.28)',
-  background: 'rgba(24,24,27,0.94)',
-  color: '#fafafa',
-  fontSize: 12,
-  padding: '8px 11px',
-}
+const PALETTE = ['#236354', '#b0782a', '#5276a4', '#94729e', '#a65143', '#568078']
+const OTHER_COLOR = '#889391'
+const tooltipStyle = { borderRadius: 12, fontSize: 12 }
+
+type ChartDatum = { key: string; label: string; value: number; to?: string }
+const ranked = (data: ChartDatum[]) =>
+  data.filter(({ value }) => value > 0).sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))
 
 // Traffic-light KPI accents: a "problem" metric is red when >0, green when 0.
 const ACCENT = {
@@ -60,52 +45,84 @@ function SectionTitle({ children, hint }: { children: React.ReactNode; hint?: st
   )
 }
 
-function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
+function ChartCard({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
-    <div className="card p-5">
-      <h3 className="mb-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
-      {children}
+    <div className="card min-w-0 p-5 sm:p-6">
+      <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
+      {description && <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{description}</p>}
+      <div className="mt-5">{children}</div>
     </div>
   )
 }
 
-function HBar({
-  data,
-  color = BRAND,
-}: {
-  data: { label: string; value: number }[]
-  color?: string
+function Distribution({ data, totalLabel, empty, otherLabel }: {
+  data: ChartDatum[]; totalLabel: string; empty: string; otherLabel: string
 }) {
-  const { t } = useI18n()
-  if (data.length === 0) return <EmptyState title={t.analytics.noData} />
-  const height = Math.max(180, data.length * 40)
+  const rows = ranked(data)
+  if (!rows.length) return <EmptyState title={empty} />
+  const total = rows.reduce((count, row) => count + row.value, 0)
+  const slices = rows.slice(0, 6).map((row, index) => ({ ...row, color: PALETTE[index] }))
+  if (rows.length > 6) {
+    slices.push({
+      key: 'other', label: otherLabel,
+      value: rows.slice(6).reduce((count, row) => count + row.value, 0),
+      color: OTHER_COLOR,
+    })
+  }
+
   return (
-    <ResponsiveContainer width="100%" height={height}>
-      <BarChart data={data} layout="vertical" margin={{ left: 8, right: 36 }}>
-        <CartesianGrid horizontal={false} stroke={GRID} strokeDasharray="3 3" />
-        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#a1a1aa' }} tickLine={false} axisLine={false} />
-        <YAxis
-          type="category"
-          dataKey="label"
-          width={132}
-          tick={{ fontSize: 11, fill: '#a1a1aa' }}
-          tickLine={false}
-          axisLine={false}
-        />
-        <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(113,113,122,0.08)' }} />
-        <Bar dataKey="value" fill={color} radius={[0, 6, 6, 0]} barSize={18}>
-          <LabelList
-            dataKey="value"
-            position="right"
-            className="tabular-nums"
-            style={{ fontSize: 11, fontWeight: 600, fill: '#a1a1aa' }}
-          />
-          {data.map((d) => (
-            <Cell key={d.label} />
-          ))}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
+    <div className="grid min-w-0 items-center gap-5 sm:grid-cols-[minmax(150px,1fr)_minmax(0,1.25fr)]">
+      <div className="relative mx-auto h-52 w-full max-w-[240px]" aria-hidden="true">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={slices} dataKey="value" nameKey="label" innerRadius="61%" outerRadius="91%"
+              paddingAngle={slices.length > 1 ? 3 : 0} cornerRadius={4} stroke="none" isAnimationActive={false}>
+              {slices.map((slice) => <Cell key={slice.key} fill={slice.color} />)}
+            </Pie>
+            <Tooltip contentStyle={tooltipStyle} />
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+          <div className="text-3xl font-semibold tabular-nums">{total.toLocaleString()}</div>
+          <div className="text-xs text-zinc-500 dark:text-zinc-400">{totalLabel}</div>
+        </div>
+      </div>
+      <ul className="min-w-0 divide-y divide-zinc-100 dark:divide-zinc-800" aria-label={totalLabel}>
+        {slices.map((slice) => {
+          const content = <>
+            <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: slice.color }} aria-hidden="true" />
+            <span className="min-w-0 flex-1 break-words">{slice.label}</span>
+            <span className="shrink-0 font-semibold tabular-nums">{slice.value.toLocaleString()}</span>
+            <span className="w-12 shrink-0 text-right tabular-nums text-zinc-500 dark:text-zinc-400">
+              {(slice.value / total * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%
+            </span>
+          </>
+          const className = 'flex items-center gap-2 px-1 py-2 text-sm'
+          return <li key={slice.key}>{slice.to
+            ? <Link className={`${className} rounded-md hover:bg-brand-50 dark:hover:bg-brand-900/40`} to={slice.to}>{content}</Link>
+            : <div className={className}>{content}</div>
+          }</li>
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function TalukaRanking({ data, empty }: { data: ChartDatum[]; empty: string }) {
+  const rows = ranked(data)
+  if (!rows.length) return <EmptyState title={empty} />
+  return (
+    <ol className="max-h-[22rem] space-y-1 overflow-auto pr-1">
+      {rows.map(({ key, label, value, to }) => {
+        const content = <><span className="min-w-0 truncate" title={label}>{label}</span>
+          <span className="h-2 overflow-hidden rounded-full bg-brand-50 dark:bg-brand-950" aria-hidden="true">
+            <span className="block h-full rounded-full bg-brand-600" style={{ width: `${value / rows[0].value * 100}%` }} />
+          </span>
+          <span className="text-right font-semibold tabular-nums">{value.toLocaleString()}</span></>
+        const className = 'grid grid-cols-[minmax(6rem,1fr)_minmax(2rem,1.3fr)_2.5rem] items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-brand-50 dark:hover:bg-brand-900/40'
+        return <li key={key}>{to ? <Link to={to} className={className}>{content}</Link> : <div className={className}>{content}</div>}</li>
+      })}
+    </ol>
   )
 }
 
@@ -144,9 +161,19 @@ export default function Dashboard() {
   const degraded = vol.degraded_vector ?? 0
   const spikes = data.post_closure_spikes ?? 0
 
-  const deptBars = data.by_department.map((d) => ({ label: deptName(d.department_id), value: d.n }))
-  const talukaBars = data.by_taluka.map((d) => ({ label: talukaName(d.taluka_id), value: d.n }))
-  const escalationBars = data.escalations.map((e) => ({ label: prettify(e.reason_code), value: e.n }))
+  const deptBars = data.by_department.map((d) => ({
+    key: d.department_id ?? 'unassigned',
+    label: d.department_id ? deptName(d.department_id) : 'Unassigned',
+    value: d.n,
+    to: d.department_id ? `/cases?department_id=${encodeURIComponent(d.department_id)}` : undefined,
+  }))
+  const talukaBars = data.by_taluka.map((d) => ({
+    key: d.taluka_id ?? 'unmapped',
+    label: d.taluka_id ? talukaName(d.taluka_id) : 'Unmapped',
+    value: d.n,
+    to: d.taluka_id ? `/cases?taluka_id=${encodeURIComponent(d.taluka_id)}` : undefined,
+  }))
+  const escalationBars = data.escalations.map((e) => ({ key: e.reason_code, label: prettify(e.reason_code), value: e.n }))
 
   return (
     <div className="space-y-8">
@@ -216,11 +243,11 @@ export default function Dashboard() {
       <section>
         <SectionTitle hint="Where cases are concentrated">Workload</SectionTitle>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <ChartCard title={t.analytics.byDepartment}>
-            <HBar data={deptBars} color={BRAND} />
+          <ChartCard title={t.analytics.byDepartment} description="Share of grievances assigned to each department.">
+            <Distribution data={deptBars} totalLabel="grievances" empty={t.analytics.noData} otherLabel="Other departments" />
           </ChartCard>
-          <ChartCard title={t.analytics.byTaluka}>
-            <HBar data={talukaBars} color={BRAND} />
+          <ChartCard title={t.analytics.byTaluka} description="Ranked by grievance count. Select a taluka to open its cases.">
+            <TalukaRanking data={talukaBars} empty={t.analytics.noData} />
           </ChartCard>
         </div>
       </section>
@@ -229,8 +256,8 @@ export default function Dashboard() {
       <section>
         <SectionTitle hint="Escalations, breaches and disputes that need attention">Problem signals</SectionTitle>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <ChartCard title={t.analytics.escalations}>
-            <HBar data={escalationBars} color={DANGER} />
+          <ChartCard title={t.analytics.escalations} description="Breakdown by recorded escalation reason.">
+            <Distribution data={escalationBars} totalLabel="escalations" empty={t.analytics.noData} otherLabel="Other reasons" />
           </ChartCard>
 
           {/* Department scorecard with SLA + disputes */}

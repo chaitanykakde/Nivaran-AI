@@ -43,6 +43,14 @@ class IntakeController extends ChangeNotifier {
   bool get isSignedIn => citizenEmail != null;
   bool get isAnonymousReport => accountApi?.anonymousReport ?? true;
   final Set<String> ownedCaseIds = {};
+  String? _emailCaseId;
+
+  void openEmailCaseIfOwned() {
+    final id = _emailCaseId;
+    if (tab != 2 || id == null || !ownedCaseIds.contains(id)) return;
+    _emailCaseId = null;
+    openTracking(id);
+  }
   bool _draftIsAccountLinked = false;
 
   Future<void> signIn(String email, String password,
@@ -138,6 +146,11 @@ class IntakeController extends ChangeNotifier {
       } on ApiException catch (error) {
         errorBanner = error.message;
       }
+    }
+    final accountCase = Uri.base.queryParameters['account_case'];
+    if (accountApi != null && accountCase != null && RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(accountCase)) {
+      _emailCaseId = accountCase;
+      selectTab(2);
     }
     final grievance = Uri.base.queryParameters['grievance_id'];
     if (grievance != null && RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(grievance)) {

@@ -40,12 +40,34 @@ class LiveGoalLLM(GoalLLM):
         self.timeout = timeout
         self.model = os.environ.get("DEEPSEEK_MODEL") or "deepseek"
 
-    def complete(self, prompt: str) -> dict[str, Any]:
+    def complete(self, prompt: str, *, trace_ref: str | None = None) -> dict[str, Any]:
+        from nivaran_catalog.tracing import record_span
+
+        def observed(body, parsed, model):
+            usage = body.get("usage") or {}
+            counts = {}
+            for key, fields in (
+                ("input", ("prompt_tokens", "total_input_tokens")),
+                ("output", ("completion_tokens", "total_output_tokens")),
+                ("total", ("total_tokens",)),
+            ):
+                for field in fields:
+                    value = usage.get(field)
+                    if type(value) is int and value >= 0:
+                        counts[key] = value
+                        break
+            record_span(
+                trace_ref, "intake.model_response", as_type="generation",
+                model=body.get("model") or model, usage_details=counts or None,
+                output={"valid_json": True},
+            )
+            return parsed
         last: Exception | None = None
         if deepseek_api_keys():
             try:
                 resp = post_deepseek_chat(prompt, timeout=self.timeout, json_mode=True, max_tokens=1800)
-                return _loads(deepseek_message_text(resp.json()))
+                body = resp.json()
+                return observed(body, _loads(deepseek_message_text(body)), self.model)
             except Exception as exc:  # noqa: BLE001
                 last = exc
         if gemini_api_keys():
@@ -58,7 +80,8 @@ class LiveGoalLLM(GoalLLM):
                 resp = post_gemini(endpoint, json_body={"model": model, "input": prompt}, timeout=self.timeout)
                 resp.raise_for_status()
                 self.model = model
-                return _loads(gemini_interactions_text(resp.json()))
+                body = resp.json()
+                return observed(body, _loads(gemini_interactions_text(body)), model)
             except Exception as exc:  # noqa: BLE001
                 last = exc
         raise AgentLLMError(f"intake LLM unavailable: {last}")

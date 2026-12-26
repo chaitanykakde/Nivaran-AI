@@ -8,7 +8,7 @@
 
 **Live Production Endpoints Verified:**
 - Citizen Intake & Tracking Web (Flutter): `https://dq8boqvd8dkmu.cloudfront.net/`
-- Officer Flutter Web: `https://dq8boqvd8dkmu.cloudfront.net/officer-app/`
+- Officer Flutter Web: retired. Use the React admin console above.
 - Admin / Officer Operations Console (React): `https://d397u3xd8kh7nq.cloudfront.net/`
 - Backend API & 7 Workers (EC2 + RDS PG16/pgvector + S3 + SQS): `i-055611921a41c2d79` (`ap-south-1`)
 

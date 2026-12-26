@@ -7,7 +7,7 @@ name = "nivaran-catalog"
 version = "0.1.0"
 description = "Closed catalog provider, policy locks, and PII scrubber for Nivaran AI."
 requires-python = ">=3.11,<3.13"
-dependencies = []
+dependencies = ["langfuse==5.3.0"]
 
 [tool.setuptools.packages.find]
 include = ["nivaran_catalog*"]

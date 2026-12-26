@@ -5,7 +5,7 @@ officer console.
 
 Use:
 
-- `apps/officer-web` / `apps/officer-android` for department queues
+- `apps/officer-android` for department queues
 - `apps/superadmin-web` for read-only analytics
 
 Do not treat local assign/resolve/close actions here as backend state.

@@ -30,6 +30,10 @@ class OfficerPrincipal:
         return self.role in ("SUPER_ADMIN", "SUPER_ADMIN_READONLY")
 
     @property
+    def is_resolving_officer(self) -> bool:
+        return self.role == "RESOLVING_OFFICER"
+
+    @property
     def is_read_only(self) -> bool:
         return self.role == "SUPER_ADMIN_READONLY"
 
@@ -118,6 +122,8 @@ def authenticate(username: str, password: str) -> OfficerPrincipal:
         raise HTTPException(status_code=403, detail="invalid officer credentials")
     if username == "superadmin":
         return OfficerPrincipal("offline-super", username, "SUPER_ADMIN", None, None, False)
+    if username == "resolver":
+        return OfficerPrincipal("offline-resolver", username, "RESOLVING_OFFICER", None, None, False)
     dept = "D001"
     if username.startswith("officer.d") and len(username) >= 11:
         dept = username.split(".", 1)[1].upper()

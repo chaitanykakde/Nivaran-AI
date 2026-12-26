@@ -2,14 +2,13 @@
 # Build the Nivaran frontends and publish them to their S3 + CloudFront sites.
 #
 # Citizen intake is the Flutter app in apps/mobile (web build at /).
-# Officer Flutter (apps/officer-web) is served at /officer-app/.
 # officer-release.apk is preserved.
 # Admin React stays on the separate admin CloudFront distribution.
 #
 # Prereqs: frontend Terraform applied, AWS CLI configured (AWS_PROFILE,
 # default "nivaran-dev"), Flutter for web, Node for admin.
 #
-# Usage: scripts/deploy_frontend.sh [web|officer|admin|all]
+# Usage: scripts/deploy_frontend.sh [web|admin|all]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -75,30 +74,12 @@ deploy_web() {
   version_assets "$ROOT/apps/mobile/build/web"
   [ -f "$ROOT/apps/mobile/build/web/assets/packages/record_web/assets/js/record.worklet.js" ] \
     || { echo "recorder script missing: the microphone would not work"; exit 1; }
-  echo "==> Syncing apps/mobile/build/web -> s3://$bucket (keep officer-app + apk)"
+  echo "==> Syncing apps/mobile/build/web -> s3://$bucket (keep the existing APK)"
   publish_flutter "$ROOT/apps/mobile/build/web" "s3://$bucket/" \
-    --exclude "officer-app/*" --exclude "officer-release.apk"
+    --exclude "officer-release.apk"
   echo "==> Invalidating CloudFront $dist"
   aws cloudfront create-invalidation --distribution-id "$dist" --paths "/*" >/dev/null
   echo "==> citizen intake live at: $(tf_out web_url)"
-}
-
-deploy_officer() {
-  local bucket dist
-  bucket="$(tf_out web_bucket)"
-  dist="$(tf_out web_distribution_id)"
-  echo "==> Building Flutter officer console"
-  (
-    cd "$ROOT/apps/officer-web"
-    flutter pub get
-    flutter build web --release --base-href /officer-app/
-  )
-  rm -rf "$ROOT/apps/officer-web/build/web/rel"
-  version_assets "$ROOT/apps/officer-web/build/web"
-  publish_flutter "$ROOT/apps/officer-web/build/web" "s3://$bucket/officer-app/"
-  echo "==> Invalidating CloudFront $dist"
-  aws cloudfront create-invalidation --distribution-id "$dist" --paths "/officer-app/*" >/dev/null
-  echo "==> officer console live at: $(tf_out web_url)/officer-app/"
 }
 
 deploy_admin() {
@@ -121,9 +102,8 @@ deploy_admin() {
 
 case "$APP" in
   web)   deploy_web ;;
-  officer) deploy_officer ;;
   admin) deploy_admin ;;
-  all)   deploy_web; deploy_officer; deploy_admin ;;
-  *) echo "usage: $0 [web|officer|admin|all]"; exit 1 ;;
+  all)   deploy_web; deploy_admin ;;
+  *) echo "usage: $0 [web|admin|all]"; exit 1 ;;
 esac
 echo "Done."

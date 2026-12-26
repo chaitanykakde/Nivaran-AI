@@ -19,7 +19,7 @@ Guidance for AI agents (Claude Code) working in this repository. Read before eac
    Component 4 Part 2 SQS workers (`services/workers`), officer/admin RBAC skeleton,
    env-gated Langfuse hook, real boto3 SQS publisher.
    Officer live push is SSE at `/api/officer/events`. Still deferred: S3 pre-signed upload, full department-email JWT RBAC.
-   Embeddings are Gemini (`gemini-embedding-001-v1`) in production, mock in tests. Citizen intake is the Flutter app in `apps/mobile` (CloudFront `/`); officer Flutter stays at `/officer-app/`.
+   Embeddings are Gemini (`gemini-embedding-001-v1`) in production, mock in tests. Citizen intake is the Flutter app in `apps/mobile` (CloudFront `/`); officer and admin workflows use the React console in `apps/admin`.
 
 4. **Privacy & security invariants.**
    - Never store raw Web/App audio. Clients send transcript + metadata only.

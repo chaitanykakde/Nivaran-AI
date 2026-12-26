@@ -5,20 +5,18 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Single brand accent — Indigo. 600 = #4F46E5 (accent), 700 = #4338CA (hover).
-        // This is the ONLY accent color in the UI; neutrals are zinc, status is on badges.
         brand: {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          200: '#c7d2fe',
-          300: '#a5b4fc',
-          400: '#818cf8',
-          500: '#6366f1',
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
-          950: '#1e1b4b',
+          50: '#f0f5ed',
+          100: '#e5f0e8',
+          200: '#c9e1d3',
+          300: '#a3c8b4',
+          400: '#73ad96',
+          500: '#498b76',
+          600: '#236354',
+          700: '#1d5548',
+          800: '#17483e',
+          900: '#133d34',
+          950: '#102f2c',
         },
       },
       fontFamily: {
@@ -42,7 +40,7 @@ export default {
         'card-hover':
           '0 6px 16px -6px rgb(16 24 40 / 0.12), 0 2px 6px -2px rgb(16 24 40 / 0.06)',
         pop: '0 16px 40px -12px rgb(16 24 40 / 0.22), 0 6px 14px -6px rgb(16 24 40 / 0.10)',
-        focus: '0 0 0 3px rgb(79 70 229 / 0.16)',
+        focus: '0 0 0 3px rgb(35 99 84 / 0.19)',
       },
       letterSpacing: {
         eyebrow: '0.08em',

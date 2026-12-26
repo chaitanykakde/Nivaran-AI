@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
-for extra in (_ROOT / "packages" / "db", _ROOT / "services" / "workers"):
+for extra in (_ROOT / "packages" / "db", _ROOT / "packages" / "catalog", _ROOT / "services" / "workers"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
@@ -169,9 +169,41 @@ def dispatch_batch(limit: int = 20, outbox: SafeOutbox | None = None) -> int:
                 INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
                 VALUES ('SYSTEM_WORKER', 'SYSTEM_WORKER', 'outbox-dispatcher', 'outbox.dispatched', %s, %s, %s::jsonb)
                 """,
-                (gid, "SANDBOXED" if result.sandboxed else "DELIVERED", json.dumps({**result.as_meta(), "event_type": event_type})),
+                (gid, "DELIVERED" if result.delivered else ("SANDBOXED" if result.sandboxed else "RECORDED_ONLY"), json.dumps({**result.as_meta(), "event_type": event_type})),
             )
             sent += 1
+    return sent
+
+
+def relay_ai_audits(limit: int = 20) -> int:
+    from nivaran_catalog.tracing import record_span, tracing_enabled
+
+    if not tracing_enabled():
+        return 0
+    sent = 0
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT event_id, payload FROM outbox_events
+               WHERE event_type = 'AI_AUDIT_TRACE' AND status = 'PENDING'
+                 AND next_attempt_at <= NOW()
+               ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED""",
+            (limit,),
+        ).fetchall()
+        for event_id, payload in rows:
+            # The trigger supplies only controlled labels and the five-field projection.
+            delivered = record_span(
+                payload["trace_ref"], "audit.ai_system",
+                output=payload["audit"], metadata={"action": payload["action"]},
+            )
+            if delivered:
+                conn.execute("UPDATE outbox_events SET status = 'SENT', sent_at = NOW() WHERE event_id = %s", (event_id,))
+                sent += 1
+            else:
+                conn.execute(
+                    """UPDATE outbox_events SET retry_count = retry_count + 1,
+                       next_attempt_at = NOW() + INTERVAL '1 minute' WHERE event_id = %s""",
+                    (event_id,),
+                )
     return sent
 
 
@@ -182,10 +214,11 @@ def main() -> int:
         submissions = relay_grievance_submissions()
         relayed = relay_route_ready()
         n = dispatch_batch()
+        audit_count = relay_ai_audits()
         if os.environ.get('CITIZEN_EMAIL_ENABLED') == '1':
             with connect() as conn:
                 n += dispatch_status_emails(conn)
-        logger.info("relayed %s submissions, %s route events, %s notifications", submissions, relayed, n)
+        logger.info("relayed %s submissions, %s route events, %s notifications and %s audits", submissions, relayed, n, audit_count)
         if once:
             return 0
         time.sleep(float(os.environ.get("OUTBOX_POLL_SECONDS", "2")))

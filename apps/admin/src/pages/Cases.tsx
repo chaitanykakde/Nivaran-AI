@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronRight, Lock, Search } from 'lucide-react'
 import clsx from 'clsx'
 import { getCases } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { humanStatus } from '../lib/caseStatus'
 import { useReference } from '../lib/reference'
 import { useAuthedQuery } from '../lib/useApi'
@@ -21,8 +22,12 @@ const VIEWS = [
 // Every case, including finished ones. Each row opens the full record.
 export default function Cases() {
   const { t } = useI18n()
+  const { session, isSuperAdmin } = useAuth()
+  const central = isSuperAdmin || session?.role === "RESOLVING_OFFICER"
   const { catLabel, deptName, talukaName, departments } = useReference()
   const [params, setParams] = useSearchParams()
+  const handling = params.get('handling') ?? ''
+  const atRisk = params.get('sla_at_risk') === 'true'
   const view = params.get('view') ?? 'all'
   const q = params.get('q') ?? ''
   const department = params.get('department_id') ?? ''
@@ -45,6 +50,8 @@ export default function Cases() {
 
   const query = new URLSearchParams({ view, limit: String(PAGE), offset: String(page * PAGE) })
   if (q) query.set('q', q)
+  if (central && handling) query.set('handling', handling)
+  if (atRisk) query.set('sla_at_risk', 'true')
   if (department) query.set('department_id', department)
   for (const key of ['taluka_id', 'category_id', 'status']) {
     const value = params.get(key)
@@ -57,6 +64,21 @@ export default function Cases() {
     <div className="space-y-5">
       <PageHeader title={t.nav.cases} subtitle="Open, resolved and past cases. Select one to see its status and the actions taken." />
 
+      {central && (
+        <div className="flex flex-wrap gap-2" aria-label="Case handling">
+          {[
+            { value: '', label: 'All handling paths' },
+            { value: 'human', label: 'Human review' },
+            { value: 'ai', label: 'Nivaran AI activity' },
+            { value: 'assigned', label: 'With departments' },
+          ].map(({ value, label }) => (
+            <button key={value} type="button" className={handling === value ? 'btn-primary' : 'btn-ghost'}
+              aria-pressed={handling === value} onClick={() => set('handling', value)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {VIEWS.map((v) => (
           <button
@@ -73,6 +95,10 @@ export default function Cases() {
             {v.label}
           </button>
         ))}
+        <button type="button" className={atRisk ? 'btn-primary' : 'btn-ghost'} aria-pressed={atRisk}
+          onClick={() => set('sla_at_risk', atRisk ? '' : 'true')}>
+          SLA at risk
+        </button>
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
           <input
@@ -119,6 +145,7 @@ export default function Cases() {
                       #{c.grievance_id}
                     </span>
                     <HumanStatusBadge s={humanStatus(c)} />
+                    {c.sla_at_risk && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">SLA at risk</span>}
                     {c.is_historical && (
                       <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                         Past record

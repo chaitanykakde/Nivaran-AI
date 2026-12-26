@@ -84,3 +84,7 @@ vishal-docs/
 
 # Terraform var files (may hold IPs/keys)
 terraform.tfvars
+
+# Flutter's host-specific iOS build metadata.
+apps/mobile/ios/Flutter/Generated.xcconfig
+apps/mobile/ios/Flutter/ephemeral/

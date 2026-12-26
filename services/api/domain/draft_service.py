@@ -267,7 +267,7 @@ class DraftService:
                 draft.scrubbed_text or "",
                 {
                     "intent": draft.intent,
-                    "tools": turn.tool_log,
+                    "tool_count": len(turn.tool_log),
                     "policy_gate": draft.ext_metadata.get("policy_gate"),
                     "detected_language": draft.detected_language,
                     "intake_confidence": draft.intake_confidence,
@@ -885,6 +885,8 @@ class DraftService:
             # None (anonymous) otherwise. Reachable by tracking number regardless.
             citizen_id=getattr(draft, "citizen_id", None),
             ext_metadata={
+                "department_assignment_pending": True,
+                "suggested_department_id": draft.responsible_department_id or "D020",
                 "detected_language": draft.detected_language,
                 "intake_confidence": draft.intake_confidence,
                 "location_confidence": draft.location_confidence,

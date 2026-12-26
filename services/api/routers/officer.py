@@ -147,6 +147,8 @@ def _scope_sql(principal: OfficerPrincipal, *, include_historical: bool = False)
     clauses = ["TRUE" if include_historical else "g.is_historical = FALSE"]
     params: list[Any] = []
     if not principal.is_super_admin:
+        if not principal.is_resolving_officer:
+            clauses.append("(g.ext_metadata->>'department_assignment_pending') IS DISTINCT FROM 'true'")
         if principal.department_id:
             clauses.append("g.responsible_department_id = %s")
             params.append(principal.department_id)
@@ -303,9 +305,29 @@ def direct_queue(
     return {"grievances": out}
 
 
+def _current_sla_risk(record: dict, ext: dict) -> dict | None:
+    from datetime import datetime, timezone
+
+    risk = ext.get("sla_risk")
+    due = record.get("sla_due_at")
+    if not isinstance(risk, dict) or due is None or due <= datetime.now(timezone.utc):
+        return None
+    if record.get("status") in ("RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"):
+        return None
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        matches = Decimal(risk["deadline_key"]) == Decimal(str(due.timestamp()))
+    except (KeyError, InvalidOperation, TypeError):
+        return None
+    return risk if matches else None
+
+
 @router.get("/cases")
 def case_history(
     view: str = Query(default="all", pattern="^(all|open|closed)$"),
+    handling: str | None = Query(default=None, pattern="^(human|ai|assigned)$"),
+    sla_at_risk: bool = Query(default=False),
     q: str = Query(default="", max_length=80),
     status: str | None = Query(default=None, max_length=32),
     category_id: str | None = Query(default=None, max_length=16),
@@ -328,6 +350,20 @@ def case_history(
         if value:
             where += f" AND {column} = %s"
             params.append(value)
+    if handling == "human":
+        where += " AND g.routing_lane = 'HUMAN_QUEUE' AND NOT g.is_historical"
+    elif handling == "ai":
+        where += """ AND NOT g.is_historical AND (
+            g.routing_lane = 'AI_LANE' OR g.resolution_actor = 'AI_SYSTEM'
+            OR EXISTS (SELECT 1 FROM audit_logs a WHERE a.grievance_id = g.grievance_id
+                AND a.action IN ('resolution.agent_plan', 'resolution.demo_directory_verified'))
+        )"""
+    elif handling == "assigned":
+        where += """ AND NOT g.is_historical AND g.status = 'WAITING_ON_DEPT'
+            AND (g.ext_metadata->>'department_assignment_pending') IS DISTINCT FROM 'true'"""
+    if sla_at_risk:
+        where += """ AND (g.sla_due_at > NOW() AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
+                AND g.ext_metadata->'sla_risk'->>'deadline_key' = EXTRACT(EPOCH FROM g.sla_due_at)::text)"""
     if q.strip():
         needle = q.strip().lstrip("#").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where += (
@@ -344,6 +380,8 @@ def case_history(
             SELECT g.grievance_id, i.incident_code, g.status, g.category_id, g.responsible_department_id,
                    g.taluka_id, g.priority, g.sensitive, g.identity_hiding, g.is_historical, g.routing_lane,
                    g.dispute_count, g.scrubbed_summary AS summary, g.resolution_text,
+                   COALESCE((g.sla_due_at > NOW() AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
+                AND g.ext_metadata->'sla_risk'->>'deadline_key' = EXTRACT(EPOCH FROM g.sla_due_at)::text), FALSE) AS sla_at_risk,
                    COALESCE(g.submitted_at, g.occurred_at) AS submitted_at, g.resolved_at, g.updated_at
             FROM grievances g
             LEFT JOIN incidents i ON i.incident_id = g.incident_id
@@ -715,6 +753,8 @@ def _enforce_proof_if_required(conn, record: dict) -> None:
 def _scope_grievance(principal: OfficerPrincipal, row: dict) -> None:
     if principal.is_super_admin:
         return
+    if not principal.is_resolving_officer and (row.get("ext_metadata") or {}).get("department_assignment_pending"):
+        raise HTTPException(status_code=403, detail="case is awaiting central assignment")
     if principal.department_id and row.get("responsible_department_id") != principal.department_id:
         raise HTTPException(status_code=403, detail="outside department scope")
     if principal.taluka_scope and row.get("taluka_id") != principal.taluka_scope:
@@ -870,10 +910,13 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
         or classify_sentiment(record.get("complaint_text") or record.get("scrubbed_summary")),
         "priority": record.get("priority"),
         "sla_breached": bool(record.get("sla_breached")),
+        "sla_risk": _current_sla_risk(record, ext),
         "trace_url": record.get("langfuse_trace_url"),
         "status": record["status"],
         "category_id": record["category_id"],
         "department_id": record["responsible_department_id"],
+        "department_assignment_pending": bool(ext.get("department_assignment_pending")),
+        "suggested_department_id": ext.get("suggested_department_id"),
         "taluka_id": record.get("taluka_id"),
         "complaint_text": record.get("complaint_text") or record.get("scrubbed_summary"),
         "scrubbed_text": record.get("complaint_text") or record.get("scrubbed_summary"),
@@ -906,6 +949,7 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
         "dispute_count": int(record.get("dispute_count") or 0),
         "proof_photo_required": int(record.get("dispute_count") or 0) >= 1,
         "solver_path": record.get("solver_path"),
+        "resolution_actor": record.get("resolution_actor"),
         "human_review": bool(record.get("human_review")),
         "intent": (record.get("ext_metadata") or {}).get("intent") if isinstance(record.get("ext_metadata"), dict) else None,
         "fallback_reason": (record.get("ext_metadata") or {}).get("fallback_reason") if isinstance(record.get("ext_metadata"), dict) else None,
@@ -1004,6 +1048,41 @@ def reopen_one(
     return {"grievance_id": grievance_id, "status": "IN_REVIEW"}
 
 
+class AiReviewRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+@router.post("/grievances/{grievance_id}/reopen-ai-review")
+def reopen_ai_review(
+    grievance_id: str, req: AiReviewRequest, principal: OfficerPrincipal = Depends(require_officer),
+) -> dict:
+    require_officer_write(principal)
+    if not (principal.is_resolving_officer or principal.is_super_admin):
+        raise HTTPException(status_code=403, detail="central review required")
+    with _connect() as conn:
+        record = _load_scoped_grievance(conn, principal, grievance_id)
+        if record.get("solver_path") != "AI" and record.get("resolution_actor") != "AI_SYSTEM":
+            raise HTTPException(status_code=409, detail="case has no AI resolution history")
+        if record["status"] not in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK"):
+            raise HTTPException(status_code=409, detail="only a resolved case can be reopened for AI review")
+        conn.execute(
+            """UPDATE grievances SET status = 'IN_REVIEW', routing_lane = 'HUMAN_QUEUE',
+               routing_reason_code = 'AI_REVIEW_REOPEN', human_review = TRUE, solver_path = 'HUMAN',
+               resolved_at = NULL, resolution_text = NULL, resolution_actor = NULL, ai_auto_closed = FALSE,
+               updated_at = NOW() WHERE grievance_id = %s""",
+            (grievance_id,),
+        )
+        _, store = _resolution_solver(conn)
+        store.write_audit_log(
+            "officer.reopen_ai_review", grievance_id=grievance_id, actor=principal.username,
+            actor_type="HUMAN_OFFICER", actor_id=principal.user_id, reason_code="AI_REVIEW_REOPEN",
+            metadata={"reason": req.reason.strip(), "previous_status": record["status"],
+                      "previous_resolution": record.get("resolution_text")},
+        )
+        conn.commit()
+    return {"grievance_id": grievance_id, "status": "IN_REVIEW"}
+
+
 @router.post("/analytics")
 @router.patch("/analytics")
 @router.delete("/analytics")
@@ -1075,7 +1154,14 @@ def dispatch_field_team(
         department_id = req.department_id or record.get("responsible_department_id") or (
             entry.department_id if entry else "D020"
         )
-        if req.department_id and req.department_id != record.get("responsible_department_id"):
+        pending = bool((record.get("ext_metadata") or {}).get("department_assignment_pending"))
+        if pending and not (principal.is_resolving_officer or principal.is_super_admin):
+            raise HTTPException(status_code=403, detail="central assignment required")
+        if pending and not conn.execute(
+            "SELECT 1 FROM department_directory WHERE department_id = %s", (department_id,),
+        ).fetchone():
+            raise HTTPException(status_code=422, detail="unknown department")
+        if not pending and req.department_id and req.department_id != record.get("responsible_department_id"):
             raise HTTPException(status_code=409, detail="Forward the case to that department before dispatching work")
         due_days = req.due_days or (entry.default_sla_days if entry else 5)
         due_at = datetime.now(timezone.utc) + timedelta(days=max(1, int(due_days)))
@@ -1090,6 +1176,12 @@ def dispatch_field_team(
             grievance_id, status="WAITING_ON_DEPT", responsible_department_id=department_id,
             sla_due_at=due_at, solver_path="HUMAN", routing_lane="HUMAN_QUEUE", human_review=True,
         )
+        if pending:
+            conn.execute(
+                "UPDATE grievances SET ext_metadata = ext_metadata - 'department_assignment_pending' "
+                "WHERE grievance_id = %s",
+                (grievance_id,),
+            )
         store.dispatch_department_outbox(grievance_id, department_id, {
             "grievance_id": grievance_id, "department_id": department_id,
             "task_id": task.task_id, "action_type": action_type, "due_at": due_at.isoformat(),
@@ -1100,7 +1192,7 @@ def dispatch_field_team(
             actor=principal.username,
             actor_type="HUMAN_OFFICER",
             actor_id=principal.user_id,
-            reason_code="FIELD_DISPATCH",
+            reason_code="CENTRAL_ASSIGNMENT" if pending else "FIELD_DISPATCH",
             metadata={"task_id": task.task_id, "department_id": department_id},
         )
         conn.commit()
@@ -1163,6 +1255,8 @@ def reroute_department(
     require_officer_write(principal)
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
+        if (record.get("ext_metadata") or {}).get("department_assignment_pending"):
+            raise HTTPException(status_code=409, detail="Issue a work order to assign this case")
         prev_dept = record.get("responsible_department_id")
         if record["status"] in ("RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"):
             raise HTTPException(status_code=409, detail="a resolved grievance cannot be forwarded")

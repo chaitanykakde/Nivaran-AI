@@ -99,13 +99,17 @@ resource "aws_cloudfront_function" "spa_router" {
           body: 'Not Found'
         };
       }
+      if (uri === '/officer-app' || uri.indexOf('/officer-app/') === 0) {
+        return {
+          statusCode: 410,
+          statusDescription: 'Gone',
+          headers: { 'content-type': { value: 'text/plain; charset=utf-8' } },
+          body: 'The Flutter officer portal has been retired.'
+        };
+      }
       var lastSeg = uri.substring(uri.lastIndexOf('/') + 1);
       if (lastSeg.indexOf('.') !== -1) { return request; }
-      if (uri.indexOf('/officer-app') === 0) {
-        request.uri = '/officer-app/index.html';
-      } else {
-        request.uri = '/index.html';
-      }
+      request.uri = '/index.html';
       return request;
     }
   JS

@@ -8,7 +8,7 @@ import os
 import time
 
 from enrichment_path import ensure_paths  # noqa: F401
-from drafter import draft_once
+from drafter import proof_required_deterministic
 from nivaran_catalog.provider import CatalogProvider, load_catalog_from_db
 from nivaran_catalog.safety_tripwire import alleges_misconduct
 from nivaran_catalog.tracing import record_span
@@ -105,18 +105,19 @@ def _route_rows(conn, rows) -> int:
         )
         lane = decision.lane
         reason = decision.reason_code
-        draft_note = None
-        confidence = None
+        confidence = record.get("intake_confidence")
         if lane == "AI_LANE":
-            drafted = draft_once(
-                complaint_text=complaint,
-                precedent_count=len(record.get("precedent_ids") or []),
-                auto_resolution_allowed=decision.auto_resolution_allowed,
-            )
-            lane = drafted.lane
-            reason = drafted.reason_code
-            draft_note = drafted.draft_note
-            confidence = drafted.confidence
+            if proof_required_deterministic(complaint_text=complaint):
+                lane, reason = "HUMAN_QUEUE", "PROOF_REQUIRED"
+            elif str(confidence or "").upper() == "LOW":
+                lane, reason = "HUMAN_QUEUE", "LOW_CONFIDENCE"
+            elif meta.get("department_assignment_pending"):
+                approved = os.environ.get("DEMO_RESOLUTION_ENABLED") == "1" and conn.execute(
+                    "SELECT 1 FROM demo_resolution_authorizations WHERE grievance_id = %s",
+                    (gid,),
+                ).fetchone()
+                if not approved:
+                    lane, reason = "HUMAN_QUEUE", "HUMAN_ACTION_REQUIRED"
         if (
             record.get("incident_id")
             and not decision.locked
@@ -158,13 +159,13 @@ def _route_rows(conn, rows) -> int:
             INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)
             VALUES ('AI_SYSTEM', 'AI_SYSTEM', 'comp3-router', 'comp3.routed', %s, %s, %s::jsonb)
             """,
-            (gid, reason, json.dumps({"lane": lane, "draft_note": draft_note, "confidence": confidence})),
+            (gid, reason, json.dumps({"lane": lane, "confidence": confidence})),
         )
         record_span(
             str(record.get("draft_id") or gid),
             "routing.decide",
             input={"category_id": record["category_id"], "context_health": record.get("context_health")},
-            output={"lane": lane, "reason_code": reason, "confidence": confidence, "draft_note": draft_note},
+            output={"lane": lane, "reason_code": reason, "confidence": confidence},
             metadata={"policy_locked": decision.locked, "policy_reasons": decision.reasons},
             sensitive=bool(decision.sensitive or decision.identity_hiding),
             grievance_id=gid,

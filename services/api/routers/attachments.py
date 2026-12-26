@@ -39,6 +39,8 @@ def _authorize_grievance_attachment(
     principal = require_officer(auth_header)
     if principal.is_super_admin:
         return
+    if not principal.is_resolving_officer and (getattr(grievance, "ext_metadata", None) or {}).get("department_assignment_pending"):
+        raise HTTPException(status_code=403, detail="case is awaiting central assignment")
     if principal.department_id and grievance.responsible_department_id != principal.department_id:
         raise HTTPException(status_code=403, detail="outside department scope")
     if principal.taluka_scope and getattr(grievance, "taluka_id", None) != principal.taluka_scope:

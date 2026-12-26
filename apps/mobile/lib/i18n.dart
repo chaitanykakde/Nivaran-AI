@@ -9,6 +9,24 @@ class Strings {
 
   static const Map<String, Map<String, String>> _all = {
     'en': {
+      'language': "Language",
+      'landingDistrict': "Nanded district · Citizen grievance portal",
+      'landingTitle': "Report a civic issue. Track what happens next.",
+      'landingIntro':
+          "Report problems with water supply, roads, streetlights or sanitation in Nanded district. Sign in to keep your case history, or file anonymously and save your receipt.",
+      'landingProcess': "How a grievance moves",
+      'landingReport': "Tell us what happened",
+      'landingReportBody':
+          "Describe the issue and share the taluka and an exact address, named landmark or GPS pin. Review the details before filing.",
+      'landingRoute': "It goes to the responsible department",
+      'landingRouteBody':
+          "The case is routed using the issue type and location. An officer reviews cases that need more information.",
+      'landingTrack': "Track the outcome",
+      'landingTrackBody':
+          "Keep your grievance ID and receipt. When the department reports a fix, you can confirm it or request another review.",
+      'landingExample': "Illustrative example",
+      'landingExampleBody':
+          "Before: a leaking pipe near a named chowk. After: the water department reports a repair, and the citizen checks whether the leak has stopped.",
       'emailVerified':
           "Email verified. You can now receive grievance status updates.",
       'emailUpdatesHelp':
@@ -212,6 +230,24 @@ class Strings {
           'An officer is handling it because it was escalated to a higher authority.',
     },
     'hi': {
+      'language': "भाषा",
+      'landingDistrict': "नांदेड़ जिला · नागरिक शिकायत पोर्टल",
+      'landingTitle': "नागरिक समस्या दर्ज करें और उसकी प्रगति देखें।",
+      'landingIntro':
+          "नांदेड़ जिले में पानी, सड़क, स्ट्रीट लाइट या सफाई की समस्या दर्ज करें। अपने मामलों का इतिहास देखने के लिए साइन इन करें या गुमनाम शिकायत करके रसीद सहेजें।",
+      'landingProcess': "शिकायत की प्रक्रिया",
+      'landingReport': "समस्या बताएं",
+      'landingReportBody':
+          "समस्या, तालुका और सटीक पता, लैंडमार्क का नाम या जीपीएस पिन दें। दाखिल करने से पहले विवरण जांचें।",
+      'landingRoute': "शिकायत संबंधित विभाग को जाती है",
+      'landingRouteBody':
+          "समस्या और स्थान के आधार पर शिकायत भेजी जाती है। अतिरिक्त जानकारी की जरूरत होने पर अधिकारी समीक्षा करते हैं।",
+      'landingTrack': "नतीजा देखें",
+      'landingTrackBody':
+          "शिकायत आईडी और रसीद रखें। विभाग के समाधान की पुष्टि करें या दोबारा समीक्षा मांगें।",
+      'landingExample': "उदाहरण मात्र",
+      'landingExampleBody':
+          "पहले: एक नामित चौक के पास पाइप लीक है। बाद में: जल विभाग मरम्मत की सूचना देता है और नागरिक जांचता है कि रिसाव रुका है या नहीं।",
       'emailVerified':
           "ईमेल सत्यापित है। अब शिकायत की स्थिति के अपडेट मिलेंगे।",
       'emailUpdatesHelp':
@@ -407,6 +443,24 @@ class Strings {
           'अधिकारी इसे देख रहे हैं क्योंकि मामला उच्च अधिकारी को भेजा गया।',
     },
     'mr': {
+      'language': "भाषा",
+      'landingDistrict': "नांदेड जिल्हा · नागरिक तक्रार पोर्टल",
+      'landingTitle': "नागरी समस्या नोंदवा आणि पुढील प्रगती पाहा.",
+      'landingIntro':
+          "नांदेड जिल्ह्यातील पाणी, रस्ते, पथदिवे किंवा स्वच्छतेच्या समस्या नोंदवा. तक्रारींचा इतिहास पाहण्यासाठी साइन इन करा किंवा निनावी तक्रार करून पावती जतन करा.",
+      'landingProcess': "तक्रारीचा प्रवास",
+      'landingReport': "समस्या सांगा",
+      'landingReportBody':
+          "समस्या, तालुका आणि अचूक पत्ता, जवळच्या ठिकाणाचे नाव किंवा जीपीएस पिन द्या. तक्रार नोंदवण्यापूर्वी तपशील तपासा.",
+      'landingRoute': "तक्रार संबंधित विभागाकडे जाते",
+      'landingRouteBody':
+          "समस्या आणि ठिकाणानुसार तक्रार पाठवली जाते. अधिक माहिती आवश्यक असल्यास अधिकारी तपासणी करतात.",
+      'landingTrack': "निकाल पाहा",
+      'landingTrackBody':
+          "तक्रार क्रमांक आणि पावती जतन करा. विभागाने कळवलेला उपाय तपासून पुष्टी करा किंवा पुन्हा तपासणी मागा.",
+      'landingExample': "केवळ उदाहरण",
+      'landingExampleBody':
+          "पूर्वी: नाव असलेल्या चौकाजवळ पाईप गळत आहे. नंतर: पाणी विभाग दुरुस्तीची माहिती देतो आणि नागरिक गळती थांबली का ते तपासतो.",
       'emailVerified':
           "ईमेल पडताळला आहे. आता तक्रारीच्या स्थितीचे अपडेट मिळतील.",
       'emailUpdatesHelp':

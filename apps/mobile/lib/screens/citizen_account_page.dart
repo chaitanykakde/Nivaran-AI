@@ -5,9 +5,11 @@ import '../api/api_client.dart';
 import '../state/intake_controller.dart';
 
 class CitizenAccountPage extends StatefulWidget {
-  const CitizenAccountPage({super.key, required this.controller});
+  const CitizenAccountPage(
+      {super.key, required this.controller, this.onAnonymous});
 
   final IntakeController controller;
+  final VoidCallback? onAnonymous;
 
   @override
   State<CitizenAccountPage> createState() => _CitizenAccountPageState();
@@ -49,6 +51,7 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
       controller.ownedCaseIds
         ..clear()
         ..addAll(cases.map((item) => item['grievance_id'] as String));
+      controller.openEmailCaseIfOwned();
     }
     return cases;
   }
@@ -172,8 +175,10 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
                           child: Text(t('createAccount')),
                         ),
                         TextButton(
-                          onPressed:
-                              _busy ? null : () => controller.selectTab(0),
+                          onPressed: _busy
+                              ? null
+                              : (widget.onAnonymous ??
+                                  () => controller.selectTab(0)),
                           child: Text(t('anonymousReport')),
                         ),
                       ] else ...[

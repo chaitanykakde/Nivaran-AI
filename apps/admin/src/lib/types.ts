@@ -157,7 +157,9 @@ export interface CaseAuditEntry {
   created_at: string | null
   /** Optional extras — rendered in the processing-logs viewer when present. */
   actor_id?: string | null
-  metadata?: Record<string, unknown> | null
+  metadata?: (Record<string, unknown> & {
+    ai_audit?: { actor: string; model: string | null; confidence: number | null; timestamp: string; reasoning: string }
+  }) | null
 }
 
 /** One row of GET /api/officer/audit-log. */
@@ -198,6 +200,7 @@ export interface CaseRow {
   identity_hiding: boolean
   is_historical: boolean
   routing_lane: string | null
+  sla_at_risk?: boolean
   summary: string | null
   resolution_text: string | null
   submitted_at: string | null
@@ -238,6 +241,8 @@ export interface CaseDetail {
   status: GrievanceStatus
   category_id: string
   department_id: string | null
+  department_assignment_pending?: boolean
+  suggested_department_id?: string | null
   taluka_id: string | null
   locality?: string | null
   nearby_landmark?: string | null
@@ -246,6 +251,7 @@ export interface CaseDetail {
   sentiment?: 'CALM' | 'CONCERNED' | 'FRUSTRATED' | 'DISTRESSED' | null
   priority?: Priority | null
   sla_breached?: boolean
+  sla_risk?: { due_at: string; remaining_hours: number; rule: string; typical_hours: number | null } | null
   trace_url?: string | null
   intake_confidence?: string | null
   location_confidence?: string | null
@@ -268,6 +274,7 @@ export interface CaseDetail {
   dispute_count?: number
   proof_photo_required?: boolean
   solver_path?: string | null
+  resolution_actor?: string | null
   human_review?: boolean
   precedents: CasePrecedent[]
   rag_badge: string | null

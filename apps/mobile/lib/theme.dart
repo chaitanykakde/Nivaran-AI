@@ -5,23 +5,23 @@ import 'package:google_fonts/google_fonts.dart';
 class AppColors {
   const AppColors._();
 
-  static const Color canvas = Color(0xFFF8FAFC);
+  static const Color canvas = Color(0xFFF7F5EE);
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color border = Color(0xFFE2E8F0);
-  static const Color indigo = Color(0xFF4F46E5);
-  static const Color indigoDeep = Color(0xFF3730A3);
-  static const Color indigoSoft = Color(0xFFEEF2FF);
+  static const Color border = Color(0xFFDDE3D8);
+  static const Color indigo = Color(0xFF236354);
+  static const Color indigoDeep = Color(0xFF17483E);
+  static const Color indigoSoft = Color(0xFFE5F0E8);
   static const Color emerald = Color(0xFF059669);
   static const Color emeraldSoft = Color(0xFFECFDF5);
   static const Color amber = Color(0xFFD97706);
   static const Color amberSoft = Color(0xFFFEF3C7);
   static const Color rose = Color(0xFFDC2626);
   static const Color roseSoft = Color(0xFFFEE2E2);
-  static const Color shield = Color(0xFF1E1B4B);
-  static const Color ink = Color(0xFF0F172A);
-  static const Color muted = Color(0xFF64748B);
-  static const Color liveTop = Color(0xFF0F172A);
-  static const Color liveBottom = Color(0xFF1E1B4B);
+  static const Color shield = Color(0xFF133D34);
+  static const Color ink = Color(0xFF182923);
+  static const Color muted = Color(0xFF53665E);
+  static const Color liveTop = Color(0xFF182923);
+  static const Color liveBottom = Color(0xFF133D34);
 }
 
 class AppTheme {
@@ -44,9 +44,9 @@ class AppTheme {
     );
     final textTheme = useGoogleFonts
         ? GoogleFonts.interTextTheme(base.textTheme).copyWith(
-            displayLarge: GoogleFonts.plusJakartaSans(
+            displayLarge: GoogleFonts.dmSerifDisplay(
                 textStyle: base.textTheme.displayLarge),
-            displayMedium: GoogleFonts.plusJakartaSans(
+            displayMedium: GoogleFonts.dmSerifDisplay(
                 textStyle: base.textTheme.displayMedium),
             headlineLarge: GoogleFonts.plusJakartaSans(
                 textStyle: base.textTheme.headlineLarge),
@@ -84,6 +84,12 @@ class AppTheme {
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: AppColors.border),
         ),
+      ),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: AppColors.surface,
+        indicatorColor: AppColors.indigoSoft,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.canvas,

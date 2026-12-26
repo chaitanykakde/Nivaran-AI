@@ -364,7 +364,7 @@ class PostgresRepository(Repository):
                     is_historical = is_historical AND NOT %s,
                     resolved_at = CASE WHEN %s THEN NULL ELSE resolved_at END
                 WHERE grievance_id = %s AND status = %s AND dispute_count = %s
-                RETURNING responsible_department_id, dispute_count, incident_id
+                RETURNING responsible_department_id, dispute_count, incident_id, ext_metadata
                 """,
                 (_s(status), "NOT_SATISFIED" if dispute else "SATISFIED", int(dispute),
                  dispute, dispute, dispute, dispute, dispute, dispute,
@@ -383,7 +383,10 @@ class PostgresRepository(Repository):
                        updated_at = NOW() WHERE incident_id = %s""",
                     (row["incident_id"],),
                 )
-            if dispute and row["responsible_department_id"]:
+            if (
+                dispute and row["responsible_department_id"]
+                and not (row.get("ext_metadata") or {}).get("department_assignment_pending")
+            ):
                 department_id = row["responsible_department_id"]
                 task = c.execute(
                     """

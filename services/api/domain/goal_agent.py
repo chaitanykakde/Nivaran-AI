@@ -233,7 +233,10 @@ class GoalIntakeAgent:
         for _step in range(MAX_TOOL_STEPS):
             prompt = self._prompt(draft, scrubbed_turn, toolbox)
             try:
-                payload = self.llm.complete(prompt)
+                if isinstance(self.llm, LiveGoalLLM):
+                    payload = self.llm.complete(prompt, trace_ref=draft.draft_id)
+                else:
+                    payload = self.llm.complete(prompt)
             except AgentLLMError:
                 invalid += 1
                 if invalid >= 2:

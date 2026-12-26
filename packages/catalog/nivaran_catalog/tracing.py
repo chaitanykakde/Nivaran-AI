@@ -4,23 +4,15 @@ One grievance = one trace. The trace id is derived from the draft id, so intake,
 enrichment, routing and the resolution agent all add spans to the same trace
 without passing any state between services.
 
-Uses the public ingestion HTTP API (no SDK dependency). Disabled or unconfigured
-means no network call and a ``None`` URL. Every string is PII-scrubbed again
-here, exact-location keys are dropped, and callers pass ``sensitive=True`` to
-withhold free text for protected cases. Tracing never raises.
+Uses the Langfuse OpenTelemetry SDK. Protected case payloads are withheld.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import json
 import logging
 import os
-import threading
-import urllib.request
-import uuid
-from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 from .pii_scrubber import scrub_text
@@ -56,15 +48,29 @@ def tracing_enabled() -> bool:
 
 
 def _host() -> str:
-    return (os.environ.get("LANGFUSE_HOST") or DEFAULT_HOST).strip().rstrip("/")
+    return (os.environ.get("LANGFUSE_BASE_URL") or os.environ.get("LANGFUSE_HOST") or DEFAULT_HOST).strip().rstrip("/")
 
 
 def trace_id_for(ref: str) -> str:
     return hashlib.md5(f"nivaran:{ref}".encode(), usedforsecurity=False).hexdigest()
 
 
-def trace_url_for(ref: str) -> str:
-    return f"{_host()}/trace/{trace_id_for(ref)}"
+@lru_cache(maxsize=1)
+def _client(public_key: str, secret_key: str, base_url: str):
+    from langfuse import Langfuse
+
+    return Langfuse(public_key=public_key, secret_key=secret_key, base_url=base_url, timeout=2)
+
+
+def trace_url_for(ref: str) -> str | None:
+    keys = _keys()
+    if not keys or not tracing_enabled():
+        return None
+    try:
+        return _client(*keys, _host()).get_trace_url(trace_id=trace_id_for(ref))
+    except Exception:
+        logger.warning("Langfuse trace URL unavailable")
+        return None
 
 
 def sanitize(value: Any, *, sensitive: bool = False) -> Any:
@@ -86,29 +92,6 @@ def sanitize(value: Any, *, sensitive: bool = False) -> Any:
     return scrub_text(str(value))[:_MAX_TEXT]
 
 
-def _post(batch: list[dict[str, Any]]) -> None:
-    keys = _keys()
-    if keys is None:
-        return
-    auth = base64.b64encode(f"{keys[0]}:{keys[1]}".encode()).decode()
-    req = urllib.request.Request(
-        f"{_host()}/api/public/ingestion",
-        data=json.dumps({"batch": batch}, ensure_ascii=False, default=str).encode("utf-8"),
-        headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=4) as resp:
-            resp.read()
-    except Exception as exc:  # noqa: BLE001 - observability must never break a case
-        logger.warning("langfuse ingestion failed: %s", type(exc).__name__)
-
-
-def _send(batch: list[dict[str, Any]]) -> None:
-    # Non-daemon: a one-shot worker still flushes its last span before exiting.
-    threading.Thread(target=_post, args=(batch,), name="langfuse-ingest").start()
-
-
 def record_span(
     ref: str | None,
     name: str,
@@ -118,35 +101,36 @@ def record_span(
     metadata: dict[str, Any] | None = None,
     sensitive: bool = False,
     grievance_id: str | None = None,
+    as_type: str = "span",
+    model: str | None = None,
+    usage_details: dict[str, int] | None = None,
 ) -> str | None:
     """Add one span to the case trace. Returns the trace URL, or None if disabled."""
-    if not ref or not tracing_enabled():
+    keys = _keys()
+    if not ref or not keys or not tracing_enabled():
         return None
     try:
-        now = datetime.now(timezone.utc).isoformat()
+        client = _client(*keys, _host())
         trace_id = trace_id_for(ref)
-        trace_body: dict[str, Any] = {"id": trace_id, "name": "grievance"}
+        attributes = {"feature": name.split(".", 1)[0], "protected": sensitive}
+        if not sensitive:
+            attributes.update(sanitize(metadata or {}))
         if grievance_id:
-            trace_body["metadata"] = {"grievance_id": grievance_id}
-        span_body = {
-            "id": uuid.uuid4().hex,
-            "traceId": trace_id,
-            "name": name,
-            "startTime": now,
-            "endTime": now,
-            "input": sanitize(input, sensitive=sensitive),
-            "output": sanitize(output, sensitive=sensitive),
-            "metadata": sanitize(metadata or {}, sensitive=sensitive),
-        }
-        _send(
-            [
-                {"id": str(uuid.uuid4()), "timestamp": now, "type": "trace-create", "body": trace_body},
-                {"id": str(uuid.uuid4()), "timestamp": now, "type": "span-create", "body": span_body},
-            ]
-        )
+            attributes["grievance_id"] = grievance_id
+        with client.start_as_current_observation(
+            trace_context={"trace_id": trace_id},
+            name=name,
+            as_type=as_type,
+            input=WITHHELD if sensitive else sanitize(input),
+            output=WITHHELD if sensitive else sanitize(output),
+            metadata=attributes,
+            model=model,
+            usage_details=usage_details,
+        ):
+            pass
         return trace_url_for(ref)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("langfuse span dropped: %s", type(exc).__name__)
+    except Exception as exc:
+        logger.warning("Langfuse observation dropped: %s", type(exc).__name__)
         return None
 
 

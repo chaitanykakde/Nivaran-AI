@@ -363,6 +363,16 @@ def _seed_officer_accounts(cur) -> None:
         (password_hash,),
     )
 
+    resolver_password = os.environ.get("RESOLVING_OFFICER_SEED_PASSWORD")
+    if resolver_password:
+        cur.execute(
+            """INSERT INTO officer_accounts
+               (username, password_hash, role, department_id, taluka_scope, can_view_sensitive)
+               VALUES ('resolver', %s, 'RESOLVING_OFFICER', NULL, NULL, FALSE)
+               ON CONFLICT (username) DO NOTHING""",
+            (hash_password(resolver_password),),
+        )
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Seed Nivaran AI synthetic fixtures into Postgres")

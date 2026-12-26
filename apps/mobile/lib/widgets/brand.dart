@@ -9,15 +9,7 @@ class BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: AppColors.indigo,
-        borderRadius: BorderRadius.circular(size / 2.4),
-      ),
-      child: Icon(Icons.graphic_eq_rounded, color: Colors.white, size: size * 0.55),
-    );
+    return Image.asset('assets/nivaran-mark.png', width: size, height: size);
   }
 }
 
@@ -54,7 +46,9 @@ class LanguagePills extends StatelessWidget {
                   color: value == item.$1 ? Colors.white : Colors.transparent,
                   borderRadius: BorderRadius.circular(999),
                   boxShadow: value == item.$1
-                      ? const [BoxShadow(color: Color(0x14000000), blurRadius: 4)]
+                      ? const [
+                          BoxShadow(color: Color(0x14000000), blurRadius: 4)
+                        ]
                       : null,
                 ),
                 child: Text(
@@ -62,7 +56,9 @@ class LanguagePills extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: value == item.$1 ? AppColors.indigoDeep : AppColors.muted,
+                    color: value == item.$1
+                        ? AppColors.indigoDeep
+                        : AppColors.muted,
                   ),
                 ),
               ),

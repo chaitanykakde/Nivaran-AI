@@ -21,7 +21,8 @@ def trace_intake(
     return record_span(
         draft_id,
         "intake.turn",
-        input={"scrubbed_text": scrubbed_text},
+        input={"has_complaint": bool(scrubbed_text)},
+        as_type="agent",
         output=summary,
         sensitive=sensitive,
     )

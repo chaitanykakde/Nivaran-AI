@@ -7,4 +7,4 @@ Department officer client:
 3. Sensitive / Direct `#GRV` tab
 
 Flutter SDK was not installed in this environment, so the app was not compiled here.
-The same flows are available in `apps/officer-web`.
+The web officer console is `apps/admin`.

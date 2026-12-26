@@ -244,3 +244,79 @@ def test_readonly_connection_never_changes_the_pooled_session(monkeypatch):
     assert officer._connect(readonly=True) is conn
     assert conn.read_only is True
     assert conn.statements == []
+
+
+@pytest.mark.parametrize("role, department, protected, expected", [
+    ("OFFICER", "D002", False, 403),
+    ("OFFICER", "D003", False, 403),
+    ("RESOLVING_OFFICER", None, True, 403),
+    ("RESOLVING_OFFICER", None, False, 200),
+    ("SUPER_ADMIN", None, False, 200),
+])
+def test_pending_department_assignment_is_central(
+    use_conn, role, department, protected, expected,
+):
+    from guards.officer_auth import OfficerPrincipal, issue_token
+
+    row = _member("GRV-CENTRAL", ext_metadata={"department_assignment_pending": True})
+    row["sensitive"] = protected
+    conn = use_conn([
+        ("SELECT * FROM grievances", [row]),
+        ("SELECT 1 FROM department_directory", [{"exists": 1}]),
+        ("INSERT INTO department_tasks", [{
+            "task_id": "assignment-test", "grievance_id": "GRV-CENTRAL", "department_id": "D003",
+            "action_type": "inspection", "status": "pending",
+        }]),
+    ])
+    principal = OfficerPrincipal("test", "test", role, department, None, False)
+    response = client.post(
+        "/api/officer/grievances/GRV-CENTRAL/dispatch",
+        headers={"Authorization": f"Bearer {issue_token(principal)}"},
+        json={"department_id": "D003"},
+    )
+    assert response.status_code == expected, response.text
+    assert bool(conn.matching("ext_metadata - 'department_assignment_pending'")) == (expected == 200)
+
+
+@pytest.mark.parametrize("authorized, verified, expected_lane", [
+    (False, False, "HUMAN_QUEUE"),
+    (True, True, "AI_LANE"),
+])
+def test_synthetic_executor_requires_authorization_and_read_back(monkeypatch, authorized, verified, expected_lane):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    worker = _load("services/resolution-worker/worker.py", "test_central_resolution_worker")
+    monkeypatch.setenv("DEMO_RESOLUTION_ENABLED", "1")
+    solver = Mock()
+    solver.check_policy.return_value = SimpleNamespace(needs_human=False)
+    conn = _Conn([
+        ("SELECT entry_id, approved_phone", [{"entry_id": "demo", "approved_phone": "000"}] if authorized else []),
+        ("SELECT public_phone", [{"public_phone": "000"}] if verified else []),
+    ])
+    conn.transaction = nullcontext
+    outcome = worker.resolve_authorized_demo_case(conn, solver, {"grievance_id": "GRV-DEMO"})
+    assert outcome["lane"] == expected_lane
+    assert outcome["verified"] is verified
+    assert solver.request_citizen_confirmation.called is verified
+
+
+def test_synthetic_executor_with_mismatched_read_back_does_not_request_confirmation(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    worker = _load("services/resolution-worker/worker.py", "test_central_resolution_worker")
+    monkeypatch.setenv("DEMO_RESOLUTION_ENABLED", "1")
+    solver = Mock()
+    solver.check_policy.return_value = SimpleNamespace(needs_human=False)
+    conn = _Conn([
+        ("SELECT entry_id, approved_phone", [{"entry_id": "demo", "approved_phone": "000"}]),
+        ("SELECT public_phone", [{"public_phone": "999"}]),
+    ])
+    conn.transaction = nullcontext
+    with pytest.raises(RuntimeError, match="read-back"):
+        worker.resolve_authorized_demo_case(conn, solver, {"grievance_id": "GRV-DEMO"})
+    solver.request_citizen_confirmation.assert_not_called()
+    assert not conn.matching("SET applied_at")
