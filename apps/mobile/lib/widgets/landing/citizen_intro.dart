@@ -26,203 +26,174 @@ class CitizenHero extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final wide = box.maxWidth >= 840;
         final copy = Padding(
-            padding: EdgeInsets.all(wide ? 40 : 24),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const Icon(Icons.location_on_outlined,
-                    color: Color(0xFFF3CB76), size: 17),
-                const SizedBox(width: 7),
-                Expanded(
-                    child: Text(
-                        c(
-                            'NANDED · CITIZEN GRIEVANCE PORTAL',
-                            'नांदेड़ · नागरिक शिकायत पोर्टल',
-                            'नांदेड · नागरिक तक्रार पोर्टल'),
-                        style: const TextStyle(
-                            color: Color(0xFFF3CB76),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1)))
-              ]),
-              const SizedBox(height: 22),
-              Text(
-                  c(
-                      'Your voice.\nA better Nanded.',
-                      'आपकी आवाज़।\nबेहतर नांदेड़।',
-                      'तुमचा आवाज.\nअधिक सुंदर नांदेड.'),
-                  style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                      color: Colors.white,
-                      fontSize: wide ? 49 : 35,
-                      letterSpacing: language == 'en' ? -.8 : 0,
-                      height: 1.12,
-                      fontWeight: FontWeight.w700)),
-              const SizedBox(height: 18),
-              Text(
-                  c(
-                      'Report a civic problem in your neighbourhood. Share its location and photos, review your details, and follow the department’s response — all in one place.',
-                      'अपने मोहल्ले की समस्या बताएँ। स्थान और तस्वीरें जोड़ें, विवरण जाँचें और संबंधित विभाग की कार्रवाई की प्रगति एक ही जगह देखें।',
-                      'आपल्या परिसरातील नागरी समस्या कळवा. ठिकाण व फोटो जोडा, तपशील तपासा आणि संबंधित विभागाच्या कार्यवाहीची प्रगती एकाच ठिकाणी पाहा.'),
-                  style: const TextStyle(
-                      color: Color(0xFFDCF1EA), fontSize: 16, height: 1.6)),
-              const SizedBox(height: 26),
-              SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                      key: const Key('citizen-sign-in'),
-                      onPressed: onSignIn,
-                      style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFFF3CB76),
-                          foregroundColor: AppColors.shield,
-                          minimumSize: const Size.fromHeight(56),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 19),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
-                      icon: const Icon(Icons.arrow_forward_rounded),
-                      label: Text(
+            padding: EdgeInsets.fromLTRB(
+                wide ? 40 : 24, wide ? 22 : 16, wide ? 40 : 24, wide ? 40 : 24),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.location_on_outlined,
+                        color: Color(0xFFF3CB76), size: 17),
+                    const SizedBox(width: 7),
+                    Expanded(
+                        child: Text(
+                            c(
+                                'NANDED · CITIZEN GRIEVANCE PORTAL',
+                                'नांदेड़ · नागरिक शिकायत पोर्टल',
+                                'नांदेड · नागरिक तक्रार पोर्टल'),
+                            style: const TextStyle(
+                                color: Color(0xFFF3CB76),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1)))
+                  ]),
+                  const SizedBox(height: 10),
+                  FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
                           c(
-                              'Sign in & file a grievance',
-                              'साइन इन करके शिकायत दर्ज करें',
-                              'साइन इन करून तक्रार नोंदवा'),
-                          textAlign: TextAlign.center,
-                          style:
-                              const TextStyle(fontWeight: FontWeight.w700)))),
-              const SizedBox(height: 12),
-              SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                      key: const Key('continue-anonymously'),
-                      onPressed: onAnonymous,
-                      style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size.fromHeight(56),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 18),
-                          side: const BorderSide(color: Color(0xFF91B7AA)),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
-                      icon: const Icon(Icons.shield_outlined, size: 20),
-                      label: Text(
-                          c('File anonymously', 'गुमनाम शिकायत दर्ज करें',
-                              'निनावी तक्रार नोंदवा'),
-                          textAlign: TextAlign.center))),
-              const SizedBox(height: 10),
-              Text(
-                  c(
-                      'No account needed for anonymous reports. Save your receipt to track progress.',
-                      'गुमनाम शिकायत के लिए खाता ज़रूरी नहीं। प्रगति देखने के लिए रसीद सहेजें।',
-                      'निनावी तक्रारीसाठी खाते आवश्यक नाही. प्रगती पाहण्यासाठी पावती जतन करा.'),
-                  style: const TextStyle(
-                      color: Color(0xFFC1DAD2), fontSize: 12, height: 1.5)),
-              const SizedBox(height: 20),
-              OutlinedButton(
-                key: const Key('track-grievance-cta'),
-                onPressed: onTrack,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  backgroundColor: Colors.white.withValues(alpha: .06),
-                  side: BorderSide(color: Colors.white.withValues(alpha: .3)),
-                  padding: const EdgeInsets.all(16),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
-                ),
-                child: Row(children: [
-                  const Icon(Icons.timeline_rounded,
-                      size: 24, color: Color(0xFFF3CB76)),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        Text(
-                            c(
-                                'Track your grievance',
-                                'अपनी शिकायत की प्रगति देखें',
-                                'आपल्या तक्रारीची प्रगती पाहा'),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 15)),
-                        const SizedBox(height: 4),
-                        Text(
-                            c(
-                                'Have a grievance ID? Check its latest status.',
-                                'शिकायत ID से ताज़ा स्थिति देखें।',
-                                'तक्रार क्रमांकाने ताजी स्थिती पाहा.'),
-                            style: const TextStyle(
-                                color: Color(0xFFC1DAD2),
-                                fontSize: 12,
-                                height: 1.4)),
-                      ])),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.arrow_forward_rounded, size: 20),
-                ]),
-              ),
-            ]));
-        final image = Stack(fit: StackFit.expand, children: [
-          Image.asset('assets/nwcmc-official-building.jpg',
-              fit: BoxFit.cover,
-              alignment:
-                  wide ? const Alignment(0.05, 0) : const Alignment(.55, 0),
-              semanticLabel: 'Nanded City Municipal Corporation office',
-              frameBuilder: (_, child, frame, synchronous) =>
-                  synchronous || frame != null
-                      ? child
-                      : Stack(fit: StackFit.passthrough, children: [
-                          child,
-                          const Positioned.fill(
-                              child: LoadingSkeleton(animate: true))
-                        ])),
-          const DecoratedBox(
-              decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Color(0xD9102F2C)]))),
-          Positioned(
-              left: 22,
-              right: 22,
-              bottom: 22,
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.account_balance_outlined,
-                        color: Color(0xFFF3CB76), size: 25),
-                    const SizedBox(height: 10),
-                    Text(
-                        '${municipalName(language)}\n${municipalSubtitle(language)}',
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            height: 1.3)),
-                    const SizedBox(height: 5),
-                    Text(
-                        c(
-                            'Working together for our city.',
-                            'अपने शहर के लिए, साथ मिलकर।',
-                            'आपल्या शहरासाठी, एकत्र.'),
-                        style: const TextStyle(
-                            color: Color(0xFFDCF1EA), fontSize: 13))
-                  ]))
-        ]);
+                              'Your voice. A better Nanded.',
+                              'आपकी आवाज़। बेहतर नांदेड़।',
+                              'तुमचा आवाज. अधिक सुंदर नांदेड.'),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineLarge
+                              ?.copyWith(
+                                  color: Colors.white,
+                                  fontSize: wide ? 49 : 35,
+                                  letterSpacing: language == 'en' ? -.8 : 0,
+                                  height: 1.12,
+                                  fontWeight: FontWeight.w700))),
+                  const SizedBox(height: 18),
+                  Text(
+                      c(
+                          'Report a civic problem in your neighbourhood. Share its location and photos, review your details, and follow the department’s response — all in one place.',
+                          'अपने मोहल्ले की समस्या बताएँ। स्थान और तस्वीरें जोड़ें, विवरण जाँचें और संबंधित विभाग की कार्रवाई की प्रगति एक ही जगह देखें।',
+                          'आपल्या परिसरातील नागरी समस्या कळवा. ठिकाण व फोटो जोडा, तपशील तपासा आणि संबंधित विभागाच्या कार्यवाहीची प्रगती एकाच ठिकाणी पाहा.'),
+                      style: const TextStyle(
+                          color: Color(0xFFDCF1EA), fontSize: 16, height: 1.6)),
+                  const SizedBox(height: 26),
+                  SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                          key: const Key('citizen-sign-in'),
+                          onPressed: onSignIn,
+                          style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFF3CB76),
+                              foregroundColor: AppColors.shield,
+                              minimumSize: const Size.fromHeight(56),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 20, vertical: 19),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14))),
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                          label: Text(
+                              c(
+                                  'Sign in & file a grievance',
+                                  'साइन इन करके शिकायत दर्ज करें',
+                                  'साइन इन करून तक्रार नोंदवा'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700)))),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                          key: const Key('continue-anonymously'),
+                          onPressed: onAnonymous,
+                          style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size.fromHeight(56),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 18),
+                              side: const BorderSide(color: Color(0xFF91B7AA)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14))),
+                          icon: const Icon(Icons.shield_outlined, size: 20),
+                          label: Text(
+                              c('File anonymously', 'गुमनाम शिकायत दर्ज करें',
+                                  'निनावी तक्रार नोंदवा'),
+                              textAlign: TextAlign.center))),
+                  const SizedBox(height: 10),
+                  Text(
+                      c(
+                          'No account needed for anonymous reports. Save your receipt to track progress.',
+                          'गुमनाम शिकायत के लिए खाता ज़रूरी नहीं। प्रगति देखने के लिए रसीद सहेजें।',
+                          'निनावी तक्रारीसाठी खाते आवश्यक नाही. प्रगती पाहण्यासाठी पावती जतन करा.'),
+                      style: const TextStyle(
+                          color: Color(0xFFC1DAD2), fontSize: 12, height: 1.5)),
+                  const SizedBox(height: 20),
+                  OutlinedButton(
+                    key: const Key('track-grievance-cta'),
+                    onPressed: onTrack,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withValues(alpha: .06),
+                      side:
+                          BorderSide(color: Colors.white.withValues(alpha: .3)),
+                      padding: const EdgeInsets.all(16),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: Row(children: [
+                      const Icon(Icons.timeline_rounded,
+                          size: 24, color: Color(0xFFF3CB76)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(
+                                c(
+                                    'Track your grievance',
+                                    'अपनी शिकायत की प्रगति देखें',
+                                    'आपल्या तक्रारीची प्रगती पाहा'),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 15)),
+                            const SizedBox(height: 4),
+                            Text(
+                                c(
+                                    'Have a grievance ID? Check its latest status.',
+                                    'शिकायत ID से ताज़ा स्थिति देखें।',
+                                    'तक्रार क्रमांकाने ताजी स्थिती पाहा.'),
+                                style: const TextStyle(
+                                    color: Color(0xFFC1DAD2),
+                                    fontSize: 12,
+                                    height: 1.4)),
+                          ])),
+                      const SizedBox(width: 8),
+                      const Icon(Icons.arrow_forward_rounded, size: 20),
+                    ]),
+                  ),
+                ]));
+        // The source photo is a wide banner. Show it across the card at that
+        // ratio so the building and its signs stay fully visible.
+        final image = AspectRatio(
+            aspectRatio: 1978 / 528,
+            child: Image.asset('assets/nwcmc-official-building.jpg',
+                fit: BoxFit.cover,
+                alignment: Alignment.center,
+                semanticLabel: 'Nanded City Municipal Corporation office',
+                frameBuilder: (_, child, frame, synchronous) =>
+                    synchronous || frame != null
+                        ? child
+                        : Stack(fit: StackFit.passthrough, children: [
+                            child,
+                            const Positioned.fill(
+                                child: LoadingSkeleton(animate: true))
+                          ])));
         return ClipRRect(
+            key: const Key('citizen-hero'),
             borderRadius: BorderRadius.circular(24),
             child: ColoredBox(
                 color: AppColors.shield,
-                child: wide
-                    ? IntrinsicHeight(
-                        child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                            Expanded(flex: 6, child: copy),
-                            Expanded(flex: 5, child: image)
-                          ]))
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                            copy,
-                            SizedBox(height: 210, child: image)
-                          ])));
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [image, copy])));
       });
 }
 
