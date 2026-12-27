@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nivaran_mobile/screens/citizen_landing_page.dart';
 import 'package:nivaran_mobile/theme.dart';
+import 'package:nivaran_mobile/widgets/landing/citizen_intro.dart';
 import 'package:nivaran_mobile/widgets/landing/civic_impact_sections.dart';
 import 'package:nivaran_mobile/widgets/landing/impact_content.dart';
 
@@ -97,10 +98,14 @@ void main() {
       } else if (width >= 900) {
         expect(
             tester.getSize(find.byKey(const ValueKey('journey-card-0'))).height,
-            tester.getSize(find.byKey(const ValueKey('journey-card-1'))).height);
+            tester
+                .getSize(find.byKey(const ValueKey('journey-card-1')))
+                .height);
         expect(
             tester.getSize(find.byKey(const ValueKey('journey-card-2'))).height,
-            tester.getSize(find.byKey(const ValueKey('journey-card-3'))).height);
+            tester
+                .getSize(find.byKey(const ValueKey('journey-card-3')))
+                .height);
       }
       expect(find.text('ChatGPT'), findsOneWidget);
       expect(find.textContaining('Nivaran-AI'), findsNothing);
@@ -117,6 +122,21 @@ void main() {
       await tester.tap(find.byKey(const Key('track-grievance-cta')));
       expect(trackingEntries, 1);
       expect(find.textContaining('Waghala'), findsNothing);
+      final hero = tester.getRect(find.byKey(const Key('citizen-hero')));
+      final track =
+          tester.getRect(find.byKey(const Key('track-grievance-cta')));
+      expect(track.top, greaterThanOrEqualTo(hero.top));
+      expect(track.bottom, lessThanOrEqualTo(hero.bottom + 0.5));
+      expect(track.left, greaterThanOrEqualTo(hero.left));
+      expect(track.right, lessThanOrEqualTo(hero.right + 0.5));
+      final building = tester.getSize(find.byWidgetPredicate((widget) =>
+          widget is Image &&
+          widget.image is AssetImage &&
+          (widget.image as AssetImage).assetName ==
+              'assets/nwcmc-official-building.jpg' &&
+          widget.semanticLabel == 'Nanded City Municipal Corporation office'));
+      expect(building.width / building.height, closeTo(1978 / 528, 0.02));
+      expect(find.byType(CitizenHero), findsOneWidget);
       await tester.ensureVisible(find.byKey(const ValueKey('impact-drain')));
       await tester.pumpAndSettle();
       await capture(tester, 'landing-${width.toInt()}-$language-drain');
