@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 import '../api/models.dart';
 import '../state/intake_controller.dart';
 import '../theme.dart';
-import '../widgets/brand.dart';
+import '../widgets/brand.dart' show LanguagePills;
 import '../widgets/confirm_card.dart';
+import '../widgets/draft_correction_sheet.dart';
+import '../widgets/landing/citizen_intro.dart';
 import '../widgets/receipt_card.dart';
 import 'track_page.dart';
 import 'citizen_account_page.dart';
@@ -220,12 +222,15 @@ class _TopBar extends StatelessWidget {
                 onPressed: () => Scaffold.of(context).openDrawer(),
                 icon: const Icon(Icons.menu),
               ),
-            const BrandMark(),
+            Image.asset('assets/nwcmc-emblem.png',
+                width: 30,
+                height: 40,
+                semanticLabel: 'Nanded City Municipal Corporation'),
             const SizedBox(width: 8),
             if (MediaQuery.sizeOf(context).width >= 420)
               Flexible(
                 child: Text(
-                  controller.t('appTitle'),
+                  municipalName(controller.languageCode),
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 16),
@@ -278,11 +283,11 @@ class _Sidebar extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              const BrandMark(),
+              Image.asset('assets/nwcmc-emblem.png', width: 32, height: 42),
               const SizedBox(width: 8),
-              const Expanded(
-                child: Text('Nivaran-AI',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
+              Expanded(
+                child: Text(municipalName(controller.languageCode),
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
               IconButton(
                 tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
@@ -408,7 +413,11 @@ class _Welcome extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
       children: [
-        const Center(child: BrandMark(size: 56)),
+        Center(
+            child: Image.asset('assets/nwcmc-emblem.png',
+                width: 54,
+                height: 70,
+                semanticLabel: 'Nanded City Municipal Corporation')),
         const SizedBox(height: 16),
         Text(
           controller.t('hero'),
@@ -576,7 +585,17 @@ class _Conversation extends StatelessWidget {
             child: ConfirmCard(
               controller: controller,
               onConfirm: controller.confirmDraft,
-              onEdit: () => controller.editDetails(),
+              onEdit: () async {
+                final correction = await showModalBottomSheet<String>(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (_) => DraftCorrectionSheet(controller: controller),
+                );
+                if (correction != null) {
+                  await controller.editDetails(correction);
+                }
+              },
             ),
           ),
         if (controller.submitted != null)
@@ -666,7 +685,8 @@ class _Bubble extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
                   children: [
-                    const BrandMark(size: 22),
+                    const Icon(Icons.support_agent_rounded,
+                        size: 22, color: AppColors.indigoDeep),
                     const SizedBox(width: 6),
                     Text(officer,
                         style: const TextStyle(

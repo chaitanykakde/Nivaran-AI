@@ -348,8 +348,12 @@ class IntakeController extends ChangeNotifier {
     await sendText(text);
   }
 
-  void editDetails() {
-    notifyListeners();
+  Future<void> editDetails(String correction) async {
+    if (busy || submitted != null || draftId == null ||
+        streamToken == null || correction.trim().isEmpty) {
+      return;
+    }
+    await sendText(correction);
   }
 
   Future<void> shareCurrentLocation() async {

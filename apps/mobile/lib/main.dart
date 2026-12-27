@@ -33,7 +33,7 @@ class NivaranApp extends StatelessWidget {
         );
       },
       child: MaterialApp(
-        title: 'Nivaran-AI',
+        title: 'Nanded Citizen Grievance Portal',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(useGoogleFonts: useGoogleFonts),
         home: const IntakeShell(),

@@ -245,7 +245,7 @@ class ConfirmCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     OutlinedButton(
                       key: const Key('edit-details'),
-                      onPressed: onEdit,
+                      onPressed: controller.busy ? null : onEdit,
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 48),
                         shape: RoundedRectangleBorder(

@@ -86,6 +86,11 @@ class Strings {
       'reviewTitle': 'Review Before Filing',
       'confirm': 'Confirm & Submit',
       'editDetails': 'Edit Details',
+      'editDetailsHelp':
+          'Tell us what to correct: the location, issue description or other details. The agent will update this draft for you to review before submission.',
+      'correctionLabel': 'What should change?',
+      'correctionRequired': 'Describe at least one correction.',
+      'updateDraft': 'Update draft',
       'disclaimer':
           'AI-assisted summary • You can edit any detail before submitting',
       'category': 'Category',
@@ -306,6 +311,11 @@ class Strings {
       'reviewTitle': 'दर्ज करने से पहले जाँचें',
       'confirm': 'पुष्टि करें और जमा करें',
       'editDetails': 'विवरण बदलें',
+      'editDetailsHelp':
+          'स्थान, समस्या या अन्य विवरण में क्या बदलना है बताएँ। एजेंट इसी मसौदे को अपडेट करेगा। जमा करने से पहले फिर जाँचें।',
+      'correctionLabel': 'क्या बदलना है?',
+      'correctionRequired': 'कम से कम एक सुधार बताएँ।',
+      'updateDraft': 'मसौदा अपडेट करें',
       'disclaimer': 'एआई सारांश • जमा करने से पहले कोई भी विवरण बदल सकते हैं',
       'category': 'श्रेणी',
       'department': 'विभाग',
@@ -520,6 +530,11 @@ class Strings {
       'reviewTitle': 'नोंदवण्यापूर्वी तपासा',
       'confirm': 'खात्री करा आणि सादर करा',
       'editDetails': 'तपशील बदला',
+      'editDetailsHelp':
+          'ठिकाण, समस्या किंवा इतर तपशिलात काय बदलायचे ते सांगा. एजंट हाच मसुदा अद्ययावत करेल. नोंदणीपूर्वी पुन्हा तपासा.',
+      'correctionLabel': 'काय बदलायचे आहे?',
+      'correctionRequired': 'किमान एक दुरुस्ती सांगा.',
+      'updateDraft': 'मसुदा अद्ययावत करा',
       'disclaimer': 'एआय सारांश • सादर करण्यापूर्वी कोणताही तपशील बदलू शकता',
       'category': 'प्रकार',
       'department': 'विभाग',

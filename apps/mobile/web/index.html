@@ -18,7 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Nivaran-AI citizen grievance intake. Report a problem in English, Hindi, or Marathi.">
+  <meta name="description" content="Report civic issues in Nanded, review your grievance and track the department’s response. Sign in or file anonymously in English, Hindi or Marathi.">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#133D34">
 
@@ -43,10 +43,59 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="nivaran-mark.png"/>
 
-  <title>Nivaran-AI Citizen Intake</title>
+  <title>Nanded Citizen Grievance Portal</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    body { margin: 0; background: #f7f5ee; }
+    #portal-loading { box-sizing: border-box; max-width: 1216px; margin: 0 auto; padding: 18px 48px; color: #182923; font-family: system-ui, sans-serif; }
+    #portal-loading * { box-sizing: border-box; }
+    .loading-header { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; min-height: 46px; }
+    .loading-header strong { font-size: 16px; line-height: 1.5; }
+    .loading-shape { background: #e2e8df; border-radius: 8px; position: relative; overflow: hidden; }
+    .loading-shape::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 20%, #ffffff80 50%, transparent 80%); transform: translateX(-100%); animation: portal-shimmer 1.5s infinite; }
+    .loading-hero { display: grid; grid-template-columns: 1.2fr 1fr; border-radius: 24px; overflow: hidden; background: #133d34; }
+    .loading-copy { padding: 40px; }
+    .loading-copy .loading-shape { background: #386154; }
+    .loading-line { height: 14px; margin-bottom: 12px; }
+    .loading-title { height: 42px; width: 85%; margin: 24px 0 12px; }
+    .loading-action { height: 56px; margin-top: 16px; border-radius: 14px; }
+    .loading-photo { min-height: 420px; border-radius: 0; }
+    .loading-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 32px; }
+    .loading-card { height: 160px; padding: 22px; background: #fff; border: 1px solid #dde3d8; border-radius: 16px; }
+    .loading-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    @keyframes portal-shimmer { to { transform: translateX(100%); } }
+    @media (max-width: 767px) { #portal-loading { padding: 18px; } .loading-hero { grid-template-columns: 1fr; } .loading-copy { padding: 24px; } .loading-photo { min-height: 210px; } .loading-cards { grid-template-columns: 1fr; } }
+    @media (prefers-reduced-motion: reduce) { .loading-shape::after { animation: none; } }
+  </style>
 </head>
 <body>
+  <div id="portal-loading" role="status" aria-label="Loading Nanded citizen portal">
+    <span class="loading-status">Loading Nanded citizen portal…</span>
+    <div aria-hidden="true">
+      <div class="loading-header"><div class="loading-shape" style="width:32px;height:44px"></div><strong>Nanded<br>City Municipal Corporation</strong></div>
+      <div class="loading-hero">
+        <div class="loading-copy">
+          <div class="loading-shape loading-line" style="width:56%"></div>
+          <div class="loading-shape loading-title"></div><div class="loading-shape loading-title" style="width:70%;margin-top:0"></div>
+          <div style="height:12px"></div>
+          <div class="loading-shape loading-line"></div><div class="loading-shape loading-line" style="width:90%"></div><div class="loading-shape loading-line" style="width:65%"></div>
+          <div class="loading-shape loading-action"></div><div class="loading-shape loading-action"></div><div class="loading-shape loading-action" style="height:72px"></div>
+        </div>
+        <div class="loading-shape loading-photo"></div>
+      </div>
+      <div class="loading-cards">
+        <div class="loading-card"><div class="loading-shape loading-line" style="width:40%"></div><div class="loading-shape loading-line"></div></div>
+        <div class="loading-card"><div class="loading-shape loading-line" style="width:40%"></div><div class="loading-shape loading-line"></div></div>
+        <div class="loading-card"><div class="loading-shape loading-line" style="width:40%"></div><div class="loading-shape loading-line"></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      document.getElementById('portal-loading')?.remove();
+    }, { once: true });
+  </script>
+
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
