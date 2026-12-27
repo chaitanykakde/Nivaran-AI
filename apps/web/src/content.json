@@ -1,0 +1,341 @@
+{
+  "stories": [
+    {
+      "id": "road",
+      "title": {
+        "en": "A safer journey, every day.",
+        "hi": "हर दिन, एक सुरक्षित सफ़र।",
+        "mr": "दररोजचा प्रवास, अधिक सुरक्षित."
+      },
+      "team": {
+        "en": "Roads & public works",
+        "hi": "सड़क और सार्वजनिक निर्माण",
+        "mr": "रस्ते व सार्वजनिक बांधकाम"
+      },
+      "before": {
+        "en": "A pothole puts everyday journeys at risk.",
+        "hi": "गड्ढे से रोज़ के सफ़र में खतरा।",
+        "mr": "खड्ड्यामुळे रोजच्या प्रवासात धोका."
+      },
+      "after": {
+        "en": "A repaired surface makes the lane safer.",
+        "hi": "मरम्मत के बाद अधिक सुरक्षित सड़क।",
+        "mr": "दुरुस्त रस्त्यामुळे अधिक सुरक्षित वाट."
+      },
+      "impact": {
+        "en": "Safer school runs. Easier commutes. One less hazard for your neighbours.",
+        "hi": "स्कूल का रास्ता और रोज़ का सफ़र सुरक्षित। पड़ोस के लिए एक खतरा कम।",
+        "mr": "शाळेची वाट आणि रोजचा प्रवास सुरक्षित. शेजाऱ्यांसाठी एक अडथळा कमी."
+      },
+      "report": {
+        "en": "Share the road name, nearest landmark and the damaged spot.",
+        "hi": "सड़क का नाम, पास की पहचान और खराब जगह बताएँ।",
+        "mr": "रस्त्याचे नाव, जवळची खूण आणि खराब झालेली जागा सांगा."
+      }
+    },
+    {
+      "id": "water",
+      "title": {
+        "en": "Every drop deserves care.",
+        "hi": "हर बूँद की कद्र।",
+        "mr": "प्रत्येक थेंब मोलाचा."
+      },
+      "team": {
+        "en": "Water supply",
+        "hi": "जल आपूर्ति",
+        "mr": "पाणीपुरवठा"
+      },
+      "before": {
+        "en": "A leaking pipe wastes precious water.",
+        "hi": "लीक पाइप से पानी की बर्बादी।",
+        "mr": "गळणाऱ्या नळामुळे पाण्याची नासाडी."
+      },
+      "after": {
+        "en": "A repaired connection prevents the leak.",
+        "hi": "दुरुस्त कनेक्शन से रिसाव बंद।",
+        "mr": "जोडणी दुरुस्त झाल्याने गळती थांबते."
+      },
+      "impact": {
+        "en": "A small report can protect a shared resource and keep the street dry.",
+        "hi": "एक छोटी शिकायत साझा पानी बचा सकती है और सड़क सूखी रख सकती है।",
+        "mr": "एक छोटी तक्रार सामायिक पाणी वाचवू शकते आणि रस्ता कोरडा ठेवू शकते."
+      },
+      "report": {
+        "en": "Describe the leak and give the pipe or street location.",
+        "hi": "रिसाव और पाइप या सड़क की जगह बताएँ।",
+        "mr": "गळतीचे वर्णन आणि पाइप किंवा रस्त्याचे ठिकाण द्या."
+      }
+    },
+    {
+      "id": "waste",
+      "title": {
+        "en": "A cleaner corner for everyone.",
+        "hi": "सभी के लिए स्वच्छ परिसर।",
+        "mr": "सर्वांसाठी स्वच्छ परिसर."
+      },
+      "team": {
+        "en": "Solid waste & sanitation",
+        "hi": "कचरा प्रबंधन और स्वच्छता",
+        "mr": "घनकचरा व स्वच्छता"
+      },
+      "before": {
+        "en": "Uncollected waste spills into a shared space.",
+        "hi": "न उठाया कचरा सार्वजनिक जगह पर फैलता है।",
+        "mr": "न उचललेला कचरा सार्वजनिक जागेत पसरतो."
+      },
+      "after": {
+        "en": "A cleared collection point restores the space.",
+        "hi": "साफ संग्रह स्थल से परिसर फिर उपयोगी।",
+        "mr": "संकलनस्थळ स्वच्छ झाल्याने परिसर मोकळा."
+      },
+      "impact": {
+        "en": "Cleaner surroundings begin with people who notice and teams who act.",
+        "hi": "स्वच्छता की शुरुआत ध्यान देने वाले नागरिकों और काम करने वाली टीमों से होती है।",
+        "mr": "जागरूक नागरिक आणि कृती करणाऱ्या पथकांमुळे परिसर स्वच्छ होतो."
+      },
+      "report": {
+        "en": "Identify the collection point and mention missed pickups.",
+        "hi": "कचरा संग्रह स्थल और छूटी हुई सफाई बताएँ।",
+        "mr": "कचरा संकलनाचे ठिकाण व न झालेली उचल सांगा."
+      }
+    },
+    {
+      "id": "drain",
+      "title": {
+        "en": "Clear drains. Healthier streets.",
+        "hi": "साफ नालियाँ। स्वस्थ गलियाँ।",
+        "mr": "मोकळ्या नाल्या. निरोगी परिसर."
+      },
+      "team": {
+        "en": "Drainage & sanitation",
+        "hi": "जल निकासी और स्वच्छता",
+        "mr": "जलनिस्सारण व स्वच्छता"
+      },
+      "before": {
+        "en": "A blocked drain leaves water standing.",
+        "hi": "बंद नाली से पानी जमा होता है।",
+        "mr": "नाली तुंबल्यामुळे पाणी साचते."
+      },
+      "after": {
+        "en": "A cleared drain lets water flow again.",
+        "hi": "साफ नाली में पानी फिर बहता है।",
+        "mr": "नाली स्वच्छ झाल्याने पाणी पुन्हा वाहते."
+      },
+      "impact": {
+        "en": "Reporting a blockage can help prevent waterlogging and protect nearby homes.",
+        "hi": "रुकावट की सूचना जलभराव रोकने और आसपास के घरों की सुरक्षा में मदद कर सकती है।",
+        "mr": "अडथळ्याची माहिती दिल्याने पाणी साचणे टाळण्यास व जवळची घरे सुरक्षित ठेवण्यास मदत होऊ शकते."
+      },
+      "report": {
+        "en": "Mark the blocked stretch and mention overflow or stagnant water.",
+        "hi": "बंद हिस्से की जगह और बहाव या जमा पानी बताएँ।",
+        "mr": "तुंबलेल्या भागाचे ठिकाण व ओसंडणारे किंवा साचलेले पाणी सांगा."
+      }
+    },
+    {
+      "id": "light",
+      "title": {
+        "en": "Bring your street back to light.",
+        "hi": "अपनी गली में फिर रोशनी लाएँ।",
+        "mr": "आपल्या रस्त्यावर पुन्हा उजेड."
+      },
+      "team": {
+        "en": "Street lighting",
+        "hi": "सड़क प्रकाश व्यवस्था",
+        "mr": "पथदिवे"
+      },
+      "before": {
+        "en": "A failed streetlight leaves a dark stretch.",
+        "hi": "खराब स्ट्रीटलाइट से रास्ते पर अँधेरा।",
+        "mr": "बंद पथदिव्यामुळे रस्त्यावर अंधार."
+      },
+      "after": {
+        "en": "Restored lighting improves visibility.",
+        "hi": "प्रकाश बहाल होने से रास्ता साफ दिखता है।",
+        "mr": "दिवा सुरू झाल्याने रस्ता स्पष्ट दिसतो."
+      },
+      "impact": {
+        "en": "Better visibility supports safer evening walks and more confident journeys home.",
+        "hi": "बेहतर रोशनी शाम की सैर और घर लौटने का सफ़र आसान बनाती है।",
+        "mr": "योग्य प्रकाशामुळे संध्याकाळी चालणे आणि घरी परतणे अधिक सोयीचे होते."
+      },
+      "report": {
+        "en": "Share the pole number, if visible, and a nearby landmark.",
+        "hi": "दिखे तो खंभे का नंबर और पास की पहचान बताएँ।",
+        "mr": "दिसत असल्यास खांबाचा क्रमांक व जवळची खूण द्या."
+      }
+    }
+  ],
+  "words": {
+    "eyebrow": {
+      "en": "CITIZENS MAKE THE DIFFERENCE",
+      "hi": "बदलाव की शुरुआत नागरिकों से",
+      "mr": "बदलाची सुरुवात नागरिकांपासून"
+    },
+    "title": {
+      "en": "A better Nanded starts with you.",
+      "hi": "बेहतर नांदेड़ की शुरुआत आपसे।",
+      "mr": "उत्तम नांदेडची सुरुवात तुमच्यापासून."
+    },
+    "intro": {
+      "en": "You notice the problem. Your report helps the right team find it. Together, we can make everyday places better.",
+      "hi": "आप समस्या देखते हैं। आपकी शिकायत सही टीम को वहाँ पहुँचने में मदद करती है। मिलकर हम रोज़ की जगहों को बेहतर बना सकते हैं।",
+      "mr": "समस्या तुम्हाला दिसते. तुमची तक्रार योग्य पथकाला ती शोधण्यास मदत करते. एकत्र येऊन आपण रोजचा परिसर अधिक चांगला करू शकतो."
+    },
+    "examples": {
+      "en": "See what a report can set in motion",
+      "hi": "देखें, एक शिकायत क्या बदल सकती है",
+      "mr": "पाहा, एका तक्रारीतून काय बदलू शकते"
+    },
+    "illustration": {
+      "en": "AI-generated illustrations of possible improvements. These are not records of completed municipal work.",
+      "hi": "संभावित सुधारों के एआई-निर्मित उदाहरण। ये पूरे हुए नगरपालिका कार्यों के रिकॉर्ड नहीं हैं।",
+      "mr": "संभाव्य सुधारणांची एआय-निर्मित उदाहरणे. ही पूर्ण झालेल्या महानगरपालिकेच्या कामांची नोंद नाही."
+    },
+    "before": {
+      "en": "Before",
+      "hi": "पहले",
+      "mr": "पूर्वी"
+    },
+    "after": {
+      "en": "After",
+      "hi": "बाद में",
+      "mr": "नंतर"
+    },
+    "slider": {
+      "en": "Compare the problem with the improvement",
+      "hi": "समस्या और सुधार की तुलना करें",
+      "mr": "समस्या आणि सुधारणेची तुलना करा"
+    },
+    "reportTip": {
+      "en": "Your report matters",
+      "hi": "आपकी शिकायत मायने रखती है",
+      "mr": "तुमची तक्रार मोलाची आहे"
+    },
+    "demo": {
+      "en": "Illustrative scenario",
+      "hi": "उदाहरण",
+      "mr": "प्रातिनिधिक उदाहरण"
+    },
+    "residents": {
+      "en": "The everyday heroes are our citizens.",
+      "hi": "हमारे नागरिक ही रोज़ के नायक हैं।",
+      "mr": "आपले नागरिकच खरे नायक."
+    },
+    "residentsBody": {
+      "en": "A useful complaint is an act of care for your community. You do not need a title or a public profile to help improve your neighbourhood.",
+      "hi": "उपयोगी शिकायत अपने समुदाय की देखभाल है। अपने पड़ोस को बेहतर बनाने के लिए पद या सार्वजनिक पहचान की ज़रूरत नहीं।",
+      "mr": "योग्य तक्रार म्हणजे आपल्या समाजाची काळजी. परिसर सुधारण्यासाठी पद किंवा सार्वजनिक ओळख असणे आवश्यक नाही."
+    },
+    "notice": {
+      "en": "Notice & report",
+      "hi": "देखें और बताएँ",
+      "mr": "पाहा आणि कळवा"
+    },
+    "noticeBody": {
+      "en": "Share what happened and where. A clear location makes your report useful.",
+      "hi": "क्या हुआ और कहाँ, बताएँ। सही जगह से आपकी शिकायत उपयोगी बनती है।",
+      "mr": "काय झाले आणि कुठे, ते सांगा. नेमक्या ठिकाणामुळे तुमची तक्रार उपयोगी ठरते."
+    },
+    "care": {
+      "en": "Help your neighbours",
+      "hi": "पड़ोसियों की मदद करें",
+      "mr": "शेजाऱ्यांना मदत करा"
+    },
+    "careBody": {
+      "en": "Report public concerns thoughtfully. Do not put yourself at risk to take a photo.",
+      "hi": "सार्वजनिक समस्याएँ ज़िम्मेदारी से बताएँ। फोटो के लिए जोखिम न उठाएँ।",
+      "mr": "सार्वजनिक समस्या जबाबदारीने नोंदवा. फोटोसाठी स्वतःला धोक्यात घालू नका."
+    },
+    "verify": {
+      "en": "Stay involved",
+      "hi": "जुड़े रहें",
+      "mr": "सहभागी राहा"
+    },
+    "verifyBody": {
+      "en": "Track progress and tell us if the issue is resolved—or still needs attention.",
+      "hi": "स्थिति देखें और बताएँ कि समस्या सुलझी या अभी ध्यान चाहिए।",
+      "mr": "प्रगती पाहा आणि समस्या सुटली की अजून लक्ष हवे, ते कळवा."
+    },
+    "roleTitle": {
+      "en": "Citizen voice. Municipal action.",
+      "hi": "नागरिकों की आवाज़। नगरपालिका की कार्रवाई।",
+      "mr": "नागरिकांचा आवाज. महानगरपालिकेची कृती."
+    },
+    "roleBody": {
+      "en": "Nivaran helps organise the report and its location for the responsible department. Municipal officers and field teams assess the issue and carry out the work; citizens help verify the outcome.",
+      "hi": "निवारण शिकायत और स्थान को जिम्मेदार विभाग तक व्यवस्थित रूप से पहुँचाने में मदद करता है। अधिकारी और मैदानी टीम समस्या की जाँच और काम करते हैं; नागरिक परिणाम की पुष्टि करते हैं।",
+      "mr": "निवारण तक्रार व ठिकाणाची माहिती जबाबदार विभागासाठी व्यवस्थित करते. अधिकारी व क्षेत्रीय पथके तपासणी करून काम करतात; नागरिक परिणामाची खात्री करून देतात."
+    },
+    "source": {
+      "en": "Municipal imagery and emblem: Nanded City Municipal Corporation.",
+      "hi": "नगरपालिका की तस्वीर और प्रतीक: नांदेड़ शहर महानगरपालिका।",
+      "mr": "महानगरपालिकेचे छायाचित्र व बोधचिन्ह: नांदेड शहर महानगरपालिका."
+    },
+    "photoCaption": {
+      "en": "Nanded, through the municipal corporation’s lens.",
+      "hi": "महानगरपालिका की नज़र से नांदेड़।",
+      "mr": "महानगरपालिकेच्या नजरेतून नांदेड."
+    },
+    "finalTitle": {
+      "en": "Be the reason your neighbourhood gets better.",
+      "hi": "अपने पड़ोस के बदलाव की वजह बनें।",
+      "mr": "आपल्या परिसरातील बदलाचे कारण बना."
+    },
+    "finalBody": {
+      "en": "One clear report can be the first step. Sign in or continue anonymously to get started.",
+      "hi": "एक स्पष्ट शिकायत पहला कदम हो सकती है। साइन इन करें या गुमनाम रूप से शुरू करें।",
+      "mr": "एक स्पष्ट तक्रार पहिले पाऊल ठरू शकते. साइन इन करा किंवा निनावी पुढे जा."
+    },
+    "nandedTitle": {
+      "en": "Our Nanded. Our shared responsibility.",
+      "hi": "हमारा नांदेड़। हमारी साझा ज़िम्मेदारी।",
+      "mr": "आपले नांदेड. आपली सामायिक जबाबदारी."
+    },
+    "nandedBody": {
+      "en": "On the banks of the Godavari in Maharashtra’s Marathwada region, Nanded brings together heritage, neighbourhood life and public spaces. Caring for the city starts with the places we use every day.",
+      "hi": "महाराष्ट्र के मराठवाड़ा में गोदावरी के किनारे बसा नांदेड़ विरासत, मोहल्लों और सार्वजनिक स्थानों का शहर है। इसकी देखभाल की शुरुआत रोज़ उपयोग होने वाली जगहों से होती है।",
+      "mr": "महाराष्ट्राच्या मराठवाड्यात गोदावरीच्या काठावर वसलेले नांदेड वारसा, वस्ती आणि सार्वजनिक जागांनी समृद्ध आहे. शहराची काळजी रोजच्या वापरातील जागांपासून सुरू होते."
+    },
+    "riverTitle": {
+      "en": "Care for the Godavari",
+      "hi": "गोदावरी की देखभाल",
+      "mr": "गोदावरीची काळजी"
+    },
+    "riverBody": {
+      "en": "Report waste, overflowing drains and damaged public paths with a precise location. Cleaner surroundings help protect shared spaces.",
+      "hi": "कचरा, ओसंडती नालियाँ और खराब रास्तों की सटीक जगह बताएँ। स्वच्छ परिसर साझा स्थानों की रक्षा में मदद करता है।",
+      "mr": "कचरा, ओसंडणाऱ्या नाल्या आणि खराब पायवाटांचे अचूक ठिकाण कळवा. स्वच्छ परिसर सार्वजनिक जागा जपण्यास मदत करतो."
+    },
+    "heritageTitle": {
+      "en": "A welcoming heritage city",
+      "hi": "स्वागत करता विरासत का शहर",
+      "mr": "वारसा जपणारे स्वागतशील शहर"
+    },
+    "heritageBody": {
+      "en": "Home to Hazur Sahib, Nanded welcomes residents and visitors alike. Safe roads, working lights and clean streets make everyday journeys better for everyone.",
+      "hi": "हज़ूर साहिब का शहर नांदेड़ नागरिकों और यात्रियों का स्वागत करता है। सुरक्षित रास्ते, रोशनी और साफ सड़कें सभी का सफ़र बेहतर बनाती हैं।",
+      "mr": "हजूर साहिबचे शहर नांदेड नागरिक व अभ्यागतांचे स्वागत करते. सुरक्षित रस्ते, चालू दिवे आणि स्वच्छ परिसर सर्वांचा प्रवास सुखकर करतात."
+    },
+    "localTitle": {
+      "en": "Every neighbourhood matters",
+      "hi": "हर मोहल्ला महत्वपूर्ण है",
+      "mr": "प्रत्येक परिसर महत्त्वाचा"
+    },
+    "localBody": {
+      "en": "Include your ward or locality, a nearby landmark and an exact address or GPS pin. Clear details help the responsible team assess your report.",
+      "hi": "वार्ड या मोहल्ला, नज़दीकी पहचान और सटीक पता या GPS पिन दें। स्पष्ट विवरण संबंधित टीम की मदद करता है।",
+      "mr": "प्रभाग किंवा परिसर, जवळची खूण आणि अचूक पत्ता किंवा GPS पिन द्या. स्पष्ट तपशील संबंधित पथकाच्या तपासणीस मदत करतात."
+    },
+    "citySource": {
+      "en": "City background: Maharashtra Tourism.",
+      "hi": "शहर की जानकारी: महाराष्ट्र पर्यटन।",
+      "mr": "शहराची माहिती: महाराष्ट्र पर्यटन."
+    },
+    "drag": {
+      "en": "Drag to compare",
+      "hi": "तुलना के लिए खिसकाएँ",
+      "mr": "तुलना करण्यासाठी सरकवा"
+    }
+  }
+}

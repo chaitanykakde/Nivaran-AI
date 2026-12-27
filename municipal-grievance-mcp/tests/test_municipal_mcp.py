@@ -102,7 +102,7 @@ async def test_official_sdk_tool_discovery():
     from app.server import mcp
     tools=await mcp.list_tools()
     names={t.name for t in tools}
-    assert {'classify_grievance','get_departments','get_locations','get_wards','prepare_grievance','reply_to_grievance','create_grievance','get_grievance_status','submit_grievance_feedback'}==names
+    assert {'classify_grievance','get_departments','get_categories','get_locations','get_wards','prepare_grievance','reply_to_grievance','create_grievance','get_grievance_status','submit_grievance_feedback'}==names
     create=next(t for t in tools if t.name=='create_grievance')
     assert create.inputSchema['properties']['citizen_confirmed']['default'] is False
     assert create.annotations.readOnlyHint is False
@@ -118,7 +118,7 @@ def test_streamable_http_auth_and_discovery():
         headers['Authorization']='Bearer offline-test-service-token'
         r=client.post('/mcp',json=body,headers=headers)
         assert r.status_code==200,r.text
-        assert len(r.json()['result']['tools'])==9
+        assert len(r.json()['result']['tools'])==10
 
 
 @pytest.mark.asyncio
@@ -138,3 +138,21 @@ async def test_resolution_feedback_requires_scope_ownership_and_explicit_citizen
     result=await svc.feedback('GRV-2026-000001','CONFIRM',True,who)
     assert result['status']=='CLOSED'
     assert calls[-1].url.path.endswith('/feedback')
+
+@pytest.mark.asyncio
+async def test_categories_tool_is_read_only_and_calls_reference_endpoint(monkeypatch):
+    from app import server
+    calls = []
+    async def authorize(action):
+        calls.append(action)
+    async def request(method, path):
+        calls.append((method,path))
+        return {'categories':[{'category_id':'C003','label':'Water supply','department_id':'D002'}]}
+    monkeypatch.setattr(server,'authorize',authorize)
+    monkeypatch.setattr(server.api,'request',request)
+    result = await server.get_categories()
+    assert result['categories'][0]['category_id'] == 'C003'
+    assert calls == ['get_categories',('GET','/api/reference/categories')]
+    tool = next(t for t in await server.mcp.list_tools() if t.name == 'get_categories')
+    assert tool.annotations.readOnlyHint is True
+    assert tool.meta['securitySchemes'][0]['scopes'] == ['reference']

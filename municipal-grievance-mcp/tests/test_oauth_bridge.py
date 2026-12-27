@@ -130,7 +130,7 @@ def test_complete_oauth_http_code_exchange_with_pkce_and_replay_refusal(monkeypa
         tools=client.post('/mcp',headers={'Authorization':'Bearer '+access,'Accept':'application/json, text/event-stream'},
                           json={'jsonrpc':'2.0','id':1,'method':'tools/list','params':{}})
         assert tools.status_code==200,tools.text
-        assert len(tools.json()['result']['tools'])==9
+        assert len(tools.json()['result']['tools'])==10
 
 
 @pytest.mark.asyncio
@@ -220,3 +220,40 @@ def test_anonymous_consent_http_flow_requires_csrf_and_ignores_supplied_citizen_
         principal=client.portal.call(oauth.load_access_token,result.json()['access_token'])
         assert principal.subject.startswith('anonymous:') and principal.subject!='victim-citizen'
         assert principal.claims=={'anonymous':True}
+
+@pytest.mark.asyncio
+async def test_parallel_consent_transactions_keep_separate_csrf_cookies():
+    """Two assistant tabs in one browser must both retain their own consent nonce."""
+    import re
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    provider, redis, client = setup()
+    params = AuthorizationParams(state='synthetic-state', scopes=['reference'],
+        code_challenge='synthetic-challenge', redirect_uri=AnyUrl('https://client.test/callback'),
+        redirect_uri_provided_explicitly=True, resource=provider.resource)
+    urls = [await provider.authorize(client, params) for _ in range(2)]
+    app = Starlette(routes=[Route('/connect', provider.connect, methods=['GET', 'POST'])])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://municipal.test') as browser:
+        pages = [await browser.get(url) for url in urls]
+        nonces = [re.search(r'name="csrf" value="([^"]+)"', page.text).group(1) for page in pages]
+        handles = [parse_qs(urlparse(url).query)['request_id'][0] for url in urls]
+        assert len({provider.consent_cookie(handle) for handle in handles}) == 2
+        # A nonce from the other tab must fail without consuming the valid nonce.
+        wrong = await browser.post(urls[0], data={'csrf':nonces[1], 'mode':'anonymous'})
+        assert wrong.status_code == 403
+        for url, nonce in zip(urls, nonces):
+            response = await browser.post(url, data={'csrf':nonce, 'mode':'anonymous'}, follow_redirects=False)
+            assert response.status_code == 303
+            assert parse_qs(urlparse(response.headers['location']).query)['state'] == ['synthetic-state']
+            replay = await browser.post(url, data={'csrf':nonce, 'mode':'anonymous'})
+            assert replay.status_code == 403
+
+@pytest.mark.asyncio
+async def test_consent_without_cookie_is_rejected():
+    from starlette.requests import Request
+    provider, _, _ = setup()
+    async def receive():
+        return {'type':'http.request', 'body':b'csrf=synthetic&mode=anonymous'}
+    request = Request({'type':'http', 'method':'POST', 'path':'/connect',
+        'query_string':b'request_id=synthetic', 'headers':[(b'content-type',b'application/x-www-form-urlencoded')]}, receive)
+    assert (await provider.connect(request)).status_code == 403

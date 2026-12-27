@@ -5,6 +5,8 @@
 @layer base {
   :root {
     color-scheme: light;
+    --desk-accent: #236354;
+    --desk-border: #dde3d8;
   }
   html.dark {
     color-scheme: dark;

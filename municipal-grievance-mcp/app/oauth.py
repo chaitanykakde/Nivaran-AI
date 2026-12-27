@@ -148,6 +148,11 @@ class CitizenOAuthProvider:
         if data:
             await self.redis.delete('mcp:oauth:access:'+data['access_hash'],'mcp:oauth:refresh:'+data['refresh_hash'])
 
+    @staticmethod
+    def consent_cookie(handle):
+        # Parallel assistant consent tabs must not overwrite each other's nonce.
+        return 'mcp_login_csrf_' + hashlib.sha256(handle.encode()).hexdigest()[:32]
+
     async def login_page(self,request,error=''):
         handle=request.query_params.get('request_id','')
         pending=await self.get('pending',handle)
@@ -165,7 +170,7 @@ class CitizenOAuthProvider:
 <button type="submit" name="mode" value="account">Sign in and authorize</button>
 <button type="submit" name="mode" value="anonymous" formnovalidate>Continue anonymously</button></form><p><small>Use your citizen account for account-linked requests and verified email updates. Or continue anonymously and keep your receipt private. Your password is sent only to the municipal sign-in service. You can revoke this connection in your AI assistant. Scope: {html.escape(' '.join(scopes))}.</small></p></main></html>'''
         response=HTMLResponse(body,headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'})
-        response.set_cookie('mcp_login_csrf',nonce,secure=True,httponly=True,samesite='lax',max_age=600,path='/connect')
+        response.set_cookie(self.consent_cookie(handle),nonce,secure=True,httponly=True,samesite='lax',max_age=600,path='/connect')
         return response
 
     async def connect(self,request):
@@ -173,7 +178,7 @@ class CitizenOAuthProvider:
         if int(request.headers.get('content-length','0'))>8192:return HTMLResponse('Request too large',status_code=413)
         form=await request.form(max_fields=5)
         csrf=str(form.get('csrf',''));handle=request.query_params.get('request_id','')
-        if not secrets.compare_digest(csrf,request.cookies.get('mcp_login_csrf','')):
+        if not secrets.compare_digest(csrf,request.cookies.get(self.consent_cookie(handle),'')):
             return HTMLResponse('Invalid sign-in request',status_code=403)
         state=await self.get('csrf',csrf,consume=True)
         if not state or state['request_id']!=handle:return HTMLResponse('Connection expired',status_code=403)
@@ -208,5 +213,5 @@ class CitizenOAuthProvider:
         if params.get('state') is not None:query['state']=params['state']
         response=RedirectResponse(redirect+('&' if '?' in redirect else '?')+urlencode(query),status_code=303,
                                   headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
-        response.delete_cookie('mcp_login_csrf',path='/connect')
+        response.delete_cookie(self.consent_cookie(handle),path='/connect')
         return response

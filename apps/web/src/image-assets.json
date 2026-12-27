@@ -1,0 +1,34 @@
+{
+  "/images/impact-drain.jpg": {
+    "src": "/images/optimized/impact-drain-1920-213765bdfeab.webp",
+    "srcSet": "/images/optimized/impact-drain-640-9c5a5f311e65.webp 640w, /images/optimized/impact-drain-1280-7bae22cd46af.webp 1280w, /images/optimized/impact-drain-1920-213765bdfeab.webp 1920w"
+  },
+  "/images/impact-light.jpg": {
+    "src": "/images/optimized/impact-light-1920-1b6b0be33833.webp",
+    "srcSet": "/images/optimized/impact-light-640-f2b0b38210f0.webp 640w, /images/optimized/impact-light-1280-f861ae5c314b.webp 1280w, /images/optimized/impact-light-1920-1b6b0be33833.webp 1920w"
+  },
+  "/images/impact-road.jpg": {
+    "src": "/images/optimized/impact-road-1920-bbdfa72da44c.webp",
+    "srcSet": "/images/optimized/impact-road-640-343d4a5d1a87.webp 640w, /images/optimized/impact-road-1280-786f4966e84e.webp 1280w, /images/optimized/impact-road-1920-bbdfa72da44c.webp 1920w"
+  },
+  "/images/impact-waste.jpg": {
+    "src": "/images/optimized/impact-waste-1920-aff4747b6817.webp",
+    "srcSet": "/images/optimized/impact-waste-640-6df2c74fa75f.webp 640w, /images/optimized/impact-waste-1280-8d1ef02d5a72.webp 1280w, /images/optimized/impact-waste-1920-aff4747b6817.webp 1920w"
+  },
+  "/images/impact-water.jpg": {
+    "src": "/images/optimized/impact-water-1920-b520a966cf56.webp",
+    "srcSet": "/images/optimized/impact-water-640-3dab6bc1d9eb.webp 640w, /images/optimized/impact-water-1280-fa35680217a6.webp 1280w, /images/optimized/impact-water-1920-b520a966cf56.webp 1920w"
+  },
+  "/images/nanded-official-landmarks.jpg": {
+    "src": "/images/optimized/nanded-official-landmarks-1280-e1389ecf3ede.webp",
+    "srcSet": "/images/optimized/nanded-official-landmarks-640-2691ee82b429.webp 640w, /images/optimized/nanded-official-landmarks-1280-e1389ecf3ede.webp 1280w"
+  },
+  "/images/nwcmc-emblem.png": {
+    "src": "/images/optimized/nwcmc-emblem-256-900c0c5bdc1c.webp",
+    "srcSet": "/images/optimized/nwcmc-emblem-64-3eff6963c4c3.webp 64w, /images/optimized/nwcmc-emblem-128-0850f9775f09.webp 128w, /images/optimized/nwcmc-emblem-256-900c0c5bdc1c.webp 256w"
+  },
+  "/images/nwcmc-official-building.jpg": {
+    "src": "/images/optimized/nwcmc-official-building-1920-928122eb95fa.webp",
+    "srcSet": "/images/optimized/nwcmc-official-building-640-de573860cf52.webp 640w, /images/optimized/nwcmc-official-building-1280-3a5de5043801.webp 1280w, /images/optimized/nwcmc-official-building-1920-928122eb95fa.webp 1920w"
+  }
+}

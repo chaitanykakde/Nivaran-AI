@@ -1,0 +1,791 @@
+import { test, expect, Page } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  (page as any).__errors = errors;
+});
+test.afterEach(async ({ page }) => {
+  expect((page as any).__errors).toEqual([]);
+});
+const gid = "GRV-2026-000123",
+  token = "a-synthetic-receipt-token-for-tests";
+async function fixtures(page: Page) {
+  const state = {
+    calls: [] as { url: string; body: any; auth: string | undefined }[],
+    status: "RESOLVED_PENDING_ACK",
+    failReply: false,
+    confirmed: 0,
+    missingLocation: false,
+    stages: null as any[] | null,
+  };
+  await page.addInitScript(() => {
+    (window as any).__speechStarts = 0;
+    (window as any).__spoken = 0;
+    (window as any).SpeechRecognition = class {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: any;
+      onend: any;
+      onerror: any;
+      start() {
+        (window as any).__speechStarts++;
+        (window as any).__recognition = this;
+      }
+      stop() {
+        this.onend?.();
+      }
+      abort() {}
+    };
+    window.speechSynthesis.speak = () => {
+      (window as any).__spoken++;
+    };
+    navigator.geolocation.getCurrentPosition = (success: any) =>
+      success({ coords: { latitude: 19.15, longitude: 77.3, accuracy: 5 } });
+  });
+  const draft = (extra = {}) => ({
+    draft_id: "browser-draft-1",
+    stream_token: "synthetic-stream-token",
+    status: "NEEDS_INFO",
+    citizen_message: "Please share the location.",
+    intent: "NEW_GRIEVANCE",
+    draft_card: {
+      category_id: "C003",
+      category_label: "Water supply",
+      responsible_department_id: "D002",
+      broad_location_taluka: "Nanded",
+      broad_location_locality: "Ward 2",
+      scrubbed_summary: "Water leak at Ward 2",
+      urgency: "MEDIUM",
+    },
+    attachments: [],
+    ...extra,
+  });
+  await page.route("**/api/**", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    let body: any;
+    try {
+      body = req.postDataJSON();
+    } catch {
+      body = req.postData();
+    }
+    state.calls.push({
+      url: url.pathname,
+      body,
+      auth: req.headers().authorization,
+    });
+    let result: any = {};
+    if (url.pathname === "/api/reference/talukas")
+      result = { talukas: ["Nanded", "Hadgaon"] };
+    else if (url.pathname === "/api/reference/categories")
+      result = {
+        categories: [
+          { category_id: "C003", label: "Water supply", department_id: "D002" },
+          { category_id: "C001", label: "Roads", department_id: "D001" },
+        ],
+      };
+    else if (url.pathname.endsWith("/session/start"))
+      result = draft({
+        ui_actions: [{ type: "REQUEST_LOCATION" }],
+        ...(state.missingLocation
+          ? {
+              draft_card: {
+                category_id: "C003",
+                category_label: "Water supply",
+                responsible_department_id: "D002",
+                scrubbed_summary: "Water leak",
+                urgency: "MEDIUM",
+              },
+            }
+          : {}),
+      });
+    else if (url.pathname.endsWith("/location"))
+      result = draft({
+        citizen_message: "You can add photos.",
+        ui_actions: [{ type: "REQUEST_IMAGES" }],
+      });
+    else if (url.pathname.endsWith("/attachments") && req.method() === "POST")
+      result = draft({
+        ui_actions: [{ type: "REQUEST_IMAGES" }],
+        attachments: [
+          { id: "photo-1", preview_url: "/api/attachments/photo-1" },
+        ],
+      });
+    else if (
+      url.pathname.includes("/attachments/photo-1") &&
+      req.method() === "DELETE"
+    )
+      result = draft({ ui_actions: [{ type: "REQUEST_IMAGES" }] });
+    else if (url.pathname.startsWith("/api/attachments/")) {
+      await route.fulfill({
+        path: "public/images/impact-water.jpg",
+        contentType: "image/jpeg",
+      });
+      return;
+    } else if (/\/attachments\/(done|skip)$/.test(url.pathname))
+      result = draft({
+        status: "AWAITING_CONFIRM",
+        citizen_message: "Please review your draft.",
+      });
+    else if (url.pathname.endsWith("/reply")) {
+      if (state.failReply) {
+        state.failReply = false;
+        await route.fulfill({
+          status: 503,
+          json: { detail: "Temporary service issue" },
+        });
+        return;
+      }
+      result = draft({
+        status: "AWAITING_CONFIRM",
+        citizen_message: "Your corrected draft is ready.",
+        draft_card: {
+          category_id: "C003",
+          broad_location_taluka: "Nanded",
+          category_label: "Water supply",
+          responsible_department_id: "D002",
+          scrubbed_summary: "Water leak at Ward 4",
+          broad_location_locality: "Ward 4",
+        },
+      });
+    } else if (url.pathname.endsWith("/edit")) {
+      result = draft({
+        status: "AWAITING_CONFIRM",
+        draft_card: {
+          category_id: "C003",
+          category_label: "Water supply",
+          responsible_department_id: "D002",
+          broad_location_taluka: "Nanded",
+          broad_location_locality: "Ward 4",
+          urgency: "MEDIUM",
+          ...body,
+        },
+      });
+    } else if (url.pathname.endsWith("/confirm")) {
+      state.confirmed++;
+      result = { grievance_id: gid, status: "SUBMITTED", receipt_token: token };
+    } else if (url.pathname.endsWith("/feedback")) {
+      state.status = body.decision === "DISPUTE" ? "DISPUTED" : "CLOSED";
+      result = { accepted: true, grievance_id: gid, status: state.status };
+    } else if (
+      /\/grievances\/GRV-/.test(url.pathname) &&
+      !url.pathname.endsWith("/claim")
+    )
+      result = {
+        grievance_id: gid,
+        status: state.status,
+        category_label: "Water supply",
+        scrubbed_summary: "Water leak repaired",
+        responsible_department_id: "D002",
+        resolution_text: "Repair completed.",
+        resolution_photos: [
+          { id: "proof-1", preview_url: "/api/attachments/proof-1" },
+        ],
+        stages: state.stages || [
+          { key: "submitted", state: "done", at: "2026-12-27T10:00:00Z" },
+          { key: "confirmation", state: "current" },
+          { key: "closed", state: "pending" },
+        ],
+      };
+    else if (url.pathname.endsWith("/login"))
+      result = {
+        token: "synthetic-account-token",
+        email: "citizen@example.test",
+      };
+    else if (url.pathname.endsWith("/me"))
+      result = { email: "citizen@example.test", is_verified: false };
+    else if (url.pathname === "/api/citizen/grievances")
+      result = {
+        grievances: [
+          {
+            grievance_id: gid,
+            status: state.status,
+            category_label: "Water supply",
+          },
+        ],
+      };
+    await route.fulfill({ json: result });
+  });
+  return state;
+}
+for (const width of [320, 390, 1440])
+  test(`landing, gating, comparisons and language at ${width}px`, async ({
+    page,
+  }) => {
+    await fixtures(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Your voice. A better Nanded." }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBeTruthy();
+    await expect(page.locator("input[type=range]")).toHaveCount(5);
+    const range = page.locator("input[type=range]").first();
+    await range.scrollIntoViewIfNeeded();
+    await range.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(range).toHaveValue("51");
+    const bounds = await page.locator(".comparison").first().boundingBox();
+    if (!bounds) throw new Error("Comparison bounds unavailable");
+    await page.mouse.move(
+      bounds.x + bounds.width * 0.5,
+      bounds.y + bounds.height * 0.4,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      bounds.x + bounds.width * 0.75,
+      bounds.y + bounds.height * 0.4,
+    );
+    await page.mouse.up();
+    expect(Number(await range.inputValue())).toBeGreaterThan(65);
+    await page.goto("/report");
+    await expect(
+      page.getByRole("heading", { name: "Sign in", exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("#message")).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "File anonymously", exact: true })
+      .click();
+    await expect(page.locator("#message")).toBeVisible();
+    expect(await page.evaluate(() => (window as any).__speechStarts)).toBe(0);
+    await page.locator(".language select").selectOption("mr");
+    await expect(
+      page.getByRole("heading", { name: "नागरिक सहाय्य" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBeTruthy();
+    await page.screenshot({
+      path: `/private/tmp/nivaran-react-chat-${width}.png`,
+      fullPage: true,
+    });
+  });
+test("anonymous creation, dictation draft, location, photos, correction, receipt and resolution feedback", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Dictate a draft" }).click();
+  await page.evaluate(() => {
+    (window as any).__recognition.onresult({
+      results: [[{ transcript: "Water leak near the school" }]],
+    });
+  });
+  await page.getByRole("button", { name: "Stop dictation" }).click();
+  await expect(page.locator("#message")).toHaveValue(
+    "Water leak near the school",
+  );
+  expect(state.calls.filter((c) => c.url.endsWith("/start"))).toHaveLength(0);
+  await page.locator("#message").fill("Water leak near the school, Ward 2");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByRole("button", { name: "Share current location" }).click();
+  await expect(page.getByRole("button", { name: "Add photos" })).toBeEnabled();
+  await page
+    .locator("input[type=file]")
+    .setInputFiles("public/images/impact-water.jpg");
+  await expect(
+    page.getByRole("button", { name: "Remove photo 1" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Remove photo 1" }).click();
+  await page.getByRole("button", { name: "Continue without photos" }).click();
+  await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Exact address / place", exact: true })
+    .fill("Ward 4 school gate");
+  state.failReply = true;
+  await page.getByRole("button", { name: "Update draft" }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Temporary service issue",
+  );
+  expect(state.confirmed).toBe(0);
+  await page.getByRole("button", { name: "Update draft" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".review-card")).toContainText(
+    "Water leak at Ward 4",
+  );
+  await page.getByRole("button", { name: "Confirm & submit" }).click();
+  await expect(page.locator(".receipt-card")).toContainText(gid);
+  expect(state.confirmed).toBe(1);
+  expect(
+    state.calls.find((c) => c.url.endsWith("/start"))?.auth,
+  ).toBeUndefined();
+  await page
+    .locator(".receipt-card")
+    .getByRole("link", { name: "Track grievance" })
+    .click();
+  await expect(page.locator(".timeline")).toContainText("Citizen confirmation");
+  await expect(page.locator(".proof-grid img")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Confirm resolution", exact: true })
+    .click();
+  await expect(page.locator(".status-panel h2")).toHaveText("Closed");
+  await page.getByLabel("Response details").fill("Water is leaking again.");
+  await page
+    .getByRole("button", { name: "Dispute resolution", exact: true })
+    .click();
+  await expect(page.locator(".status-panel h2")).toHaveText("Disputed");
+  expect(await page.evaluate(() => (window as any).__spoken)).toBe(0);
+  await page.screenshot({
+    path: "/private/tmp/nivaran-react-tracking.png",
+    fullPage: true,
+  });
+});
+test("account signup, authenticated filing, history, verification and logout", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/signin");
+  await page
+    .getByRole("button", { name: "Create account", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Email", { exact: true }).fill("citizen@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("SyntheticPass123");
+  await page
+    .locator("form")
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  await expect(page.locator("#message")).toBeVisible();
+  await expect(page.locator(".chat-heading")).toContainText("Citizen account");
+  await expect(page.locator(".chat-shell")).not.toContainText(
+    "citizen@example.test",
+  );
+  await page.locator("#message").fill("A broken streetlight in Ward 3");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  expect(state.calls.find((c) => c.url.endsWith("/start"))?.auth).toBe(
+    "Bearer synthetic-account-token",
+  );
+  await page.getByRole("link", { name: "My cases", exact: true }).click();
+  await expect(page.locator(".case-row").first()).toContainText(gid);
+  await page.getByRole("button", { name: "Send verification email" }).click();
+  await expect(page.getByRole("status")).toContainText("Check your inbox");
+  await page
+    .getByRole("link", { name: "File a grievance", exact: true })
+    .click();
+  await expect(page.locator(".bubble.user")).toContainText(
+    "A broken streetlight",
+  );
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.goto("/cases");
+  await expect(
+    page.getByRole("heading", { name: "Sign in", exact: true }),
+  ).toBeVisible();
+});
+test("invalid tracking ID fails locally and never requests a case", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/track");
+  await page.getByLabel("Grievance ID", { exact: true }).fill("../officer");
+  await page.getByRole("button", { name: "Look up", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter a grievance ID");
+  expect(
+    state.calls.filter((c) => c.url.includes("/grievances/")),
+  ).toHaveLength(0);
+});
+
+test("comparison images wait until they approach the viewport", async ({
+  page,
+}) => {
+  await fixtures(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const images: string[] = [];
+  page.on("request", (request) => {
+    if (/impact-.*(?:jpg|webp)/.test(request.url())) images.push(request.url());
+  });
+  await page.goto("/");
+  await expect(page.locator(".hero h1")).toBeVisible();
+  expect(images).toHaveLength(0);
+  await page.locator(".comparison").first().scrollIntoViewIfNeeded();
+  await expect.poll(() => images.length).toBeGreaterThan(0);
+  expect(new Set(images).size).toBeLessThan(5);
+});
+
+test("legacy Flutter worker retires its caches and preserves unrelated browser caches", async ({
+  page,
+}) => {
+  await fixtures(page);
+  await page.goto("/track");
+  await expect(
+    page.getByRole("heading", { name: "Track grievance", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(async () => {
+    await (
+      await caches.open("flutter-app-cache")
+    ).put("/old-flutter-test", new Response("old"));
+    await (
+      await caches.open("unrelated-app-cache-test")
+    ).put("/preserved-test", new Response("keep"));
+    await navigator.serviceWorker.register("/flutter_service_worker.js");
+  });
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async () => !(await caches.keys()).includes("flutter-app-cache"),
+      ),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async () => (await navigator.serviceWorker.getRegistrations()).length,
+      ),
+    )
+    .toBe(0);
+  expect(
+    await page.evaluate(async () =>
+      (await caches.keys()).includes("unrelated-app-cache-test"),
+    ),
+  ).toBe(true);
+});
+
+test("Edit Details cancels safely and rejects an empty description", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await expect(page.locator(".chat-heading .badge")).toHaveCount(0);
+  await page.locator("#message").fill("Water leak at Ward 2");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Share current location" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Share current location" }).click();
+  await expect(
+    page.getByRole("button", { name: "Continue without photos" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Continue without photos" }).click();
+  await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Update draft" }),
+  ).toBeDisabled();
+  await page
+    .getByRole("textbox", { name: "Issue description", exact: true })
+    .fill("   ");
+  await expect(
+    page.getByRole("button", { name: "Update draft" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".review-card")).toContainText(
+    "Water leak at Ward 2",
+  );
+  expect(state.confirmed).toBe(0);
+  expect(state.calls.filter((c) => c.url.endsWith("/reply"))).toHaveLength(0);
+});
+
+test("password reset request and token confirmation stay within existing account APIs", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/signin");
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await page.getByLabel("Email", { exact: true }).fill("citizen@example.test");
+  await page.getByRole("button", { name: "Send reset instructions" }).click();
+  await expect(page.getByRole("status")).toContainText("If an account exists");
+  await page.getByRole("button", { name: "I have a reset token" }).click();
+  await page
+    .getByLabel("Reset token", { exact: true })
+    .fill("synthetic-password-reset");
+  await page.getByLabel("Password", { exact: true }).fill("SyntheticReset123");
+  await page
+    .getByRole("button", { name: "Update password", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in", exact: true }),
+  ).toBeVisible();
+  expect(
+    state.calls.find((c) => c.url.endsWith("/password-reset/confirm"))?.body,
+  ).toEqual({
+    token: "synthetic-password-reset",
+    new_password: "SyntheticReset123",
+  });
+});
+
+test("email verification removes its capability from the URL and past-case linking works", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "nivaran-react-account",
+      JSON.stringify({
+        token: "synthetic-account-token",
+        email: "citizen@example.test",
+      }),
+    ),
+  );
+  await page.goto("/#verify_email=synthetic-verification-token");
+  await expect(page.getByRole("status")).toContainText("Email verified");
+  expect(new URL(page.url()).hash).toBe("");
+  expect(
+    state.calls.find((c) => c.url.endsWith("/verify-email/confirm"))?.body,
+  ).toEqual({ token: "synthetic-verification-token" });
+  await page.getByRole("link", { name: "My cases", exact: true }).click();
+  await page.getByText("Link a past grievance", { exact: true }).click();
+  await page.getByLabel("Grievance ID", { exact: true }).fill(gid);
+  await page.getByLabel("Receipt token", { exact: true }).fill(token);
+  await page.getByRole("button", { name: "Link case", exact: true }).click();
+  await expect(page.locator(".workspace").getByRole("status")).toContainText(
+    "Case linked",
+  );
+  expect(
+    state.calls.find((c) => c.url.endsWith("/claim"))?.body.receipt_token,
+  ).toBe(token);
+});
+
+test("unknown pages provide a route back to the portal", async ({ page }) => {
+  await fixtures(page);
+  await page.goto("/missing-citizen-page");
+  await expect(
+    page.getByRole("heading", { name: "Page not found" }),
+  ).toBeVisible();
+  await page
+    .locator("main")
+    .getByRole("link", { name: "Home", exact: true })
+    .click();
+  await expect(page.locator(".hero h1")).toBeVisible();
+});
+
+test("missing taluka and landmark prompt visibly and block submission until explicitly supplied", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  state.missingLocation = true;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.locator("#message").fill("There is a water leak");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  const form = page.locator(".location-details");
+  await expect(form).toBeVisible();
+  await expect(
+    form.getByRole("combobox", { name: "Taluka", exact: true }),
+  ).toBeVisible();
+  // Even when the service advances the stage, missing citizen-confirmed location blocks confirm.
+  await page.locator("#message").fill("Please continue");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Confirm & submit" }),
+  ).toBeDisabled();
+  await form
+    .getByRole("combobox", { name: "Taluka", exact: true })
+    .selectOption("Nanded");
+  await form
+    .getByRole("textbox", { name: "Exact address / place", exact: true })
+    .fill("Ward 4 school gate");
+  await form
+    .getByRole("textbox", { name: "Nearby landmark", exact: true })
+    .fill("Central school");
+  await form.getByRole("button", { name: "Save location details" }).click();
+  await expect(
+    page.getByRole("button", { name: "Confirm & submit" }),
+  ).toBeEnabled();
+  const reply = state.calls.filter((c) => c.url.endsWith("/reply")).at(-1);
+  expect(reply?.body.text).toBe(
+    "Ward 4 school gate near Central school, Nanded taluka, the district",
+  );
+  expect(state.confirmed).toBe(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "/private/tmp/nivaran-react-report-mobile.png",
+    fullPage: true,
+  });
+});
+
+test("structured editor saves typed fields and optional dictation without confirming", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.locator("#message").fill("Water leak near school Nanded");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByRole("button", { name: "Share current location" }).click();
+  await page.getByRole("button", { name: "Continue without photos" }).click();
+  await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("textbox", { name: "Issue description", exact: true })
+    .fill("Water leak outside Ward 4 school");
+  await dialog
+    .getByRole("button", { name: "Dictate Issue description", exact: true })
+    .click();
+  await page.evaluate(() =>
+    (window as any).__recognition.onresult({
+      results: [[{ transcript: "since yesterday" }]],
+    }),
+  );
+  await dialog
+    .getByRole("button", {
+      name: "Stop dictation for Issue description",
+      exact: true,
+    })
+    .click();
+  await expect(
+    dialog.getByRole("textbox", { name: "Issue description", exact: true }),
+  ).toHaveValue("Water leak outside Ward 4 school since yesterday");
+  await expect(
+    dialog.getByRole("combobox", { name: "Priority", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByRole("combobox", { name: "Category", exact: true }),
+  ).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Update draft" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.calls.find((c) => c.url.endsWith("/edit"))?.body).toEqual({
+    scrubbed_summary: "Water leak outside Ward 4 school since yesterday",
+  });
+  expect(state.confirmed).toBe(0);
+  expect(await page.evaluate(() => (window as any).__spoken)).toBe(0);
+});
+
+test("mobile loads responsive WebP images and can scroll with hidden scrollbars", async ({
+  page,
+}) => {
+  await fixtures(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const hero = page.locator(".hero img").first();
+  await expect(hero).toBeVisible();
+  await expect
+    .poll(() =>
+      hero.evaluate(
+        (img: HTMLImageElement) => img.complete && img.naturalWidth > 0,
+      ),
+    )
+    .toBe(true);
+  expect(
+    await hero.evaluate((img: HTMLImageElement) => img.currentSrc),
+  ).toMatch(/optimized\/.*-640-.*\.webp$/);
+  expect(await page.locator(".brand img").getAttribute("srcset")).toContain(
+    "64w",
+  );
+  expect(
+    await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollbarWidth,
+    ),
+  ).toBe("none");
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+});
+
+for (const width of [320, 1440])
+  test(`tracking status, refresh and private feedback at ${width}px`, async ({
+    page,
+  }) => {
+    const state = await fixtures(page);
+    state.status = "IN_REVIEW";
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/track");
+    await expect(page.locator(".tracking-empty")).toBeVisible();
+    await page
+      .getByRole("textbox", { name: "Grievance ID", exact: true })
+      .fill(gid);
+    await page.getByRole("button", { name: "Look up", exact: true }).click();
+    await expect(page.locator(".current-status")).toHaveText("In Review");
+    await expect(page.locator(".status-next-step")).toContainText(
+      "department is reviewing",
+    );
+    await expect(page.locator(".tracking-journey")).toContainText(
+      "1 / 3 steps complete",
+    );
+    state.status = "RESOLVED_PENDING_ACK";
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(page.locator(".status-next-step")).toContainText(
+      "reported a resolution",
+    );
+    await expect(
+      page.getByRole("button", { name: "Confirm resolution", exact: true }),
+    ).toBeDisabled();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    expect(state.confirmed).toBe(0);
+    await page.screenshot({
+      path: `/private/tmp/nivaran-react-status-${width}.png`,
+      fullPage: true,
+    });
+  });
+
+test("Flutter-style timeline shows every supplied step, due dates and pending states", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  state.status = "IN_REVIEW";
+  state.stages = [
+    { key: "submitted", state: "done", at: "2026-12-27T10:00:00Z" },
+    { key: "assigned", state: "done", at: "2026-12-27T10:05:00Z" },
+    { key: "officer_review", state: "done", at: "2026-12-27T10:10:00Z" },
+    { key: "inspection", state: "done", at: "2026-12-27T10:20:00Z" },
+    {
+      key: "work",
+      state: "current",
+      at: "2026-12-27T10:30:00Z",
+      due_at: "2026-12-29T10:00:00Z",
+      detail: "scheduled",
+    },
+    { key: "confirmation", state: "pending" },
+    { key: "closed", state: "pending" },
+  ];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/track?id=" + gid);
+  const timeline = page.locator(".case-timeline");
+  await expect(timeline.locator("li")).toHaveCount(7);
+  for (const name of [
+    "Submitted",
+    "Department assigned",
+    "Officer review",
+    "Site inspection",
+    "Resolution work",
+    "Citizen confirmation",
+    "Closed",
+  ])
+    await expect(
+      timeline.getByRole("heading", { name, exact: true }),
+    ).toBeVisible();
+  await expect(timeline.locator('[aria-current="step"]')).toContainText(
+    "Due by",
+  );
+  await expect(timeline.locator(".state-pending")).toHaveCount(2);
+  await expect(timeline.locator(".state-pending").first()).toContainText(
+    "Not started",
+  );
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "4");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "/private/tmp/nivaran-react-full-timeline.png",
+    fullPage: true,
+  });
+});

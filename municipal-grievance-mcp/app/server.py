@@ -72,6 +72,13 @@ async def get_departments() -> dict:
 
 
 @mcp.tool(annotations=READ, meta={"securitySchemes": [{"type": "oauth2", "scopes": ["reference"]}]})
+async def get_categories() -> dict:
+    """List supported grievance categories, verified IDs and department mappings."""
+    await authorize('get_categories')
+    return await api.request('GET', '/api/reference/categories')
+
+
+@mcp.tool(annotations=READ, meta={"securitySchemes": [{"type": "oauth2", "scopes": ["reference"]}]})
 async def get_locations() -> dict:
     """Fetch supported talukas. Ward/district/locality directories are unavailable."""
     await authorize('get_locations')

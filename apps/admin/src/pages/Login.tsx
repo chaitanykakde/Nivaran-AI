@@ -39,22 +39,22 @@ export default function Login() {
 
   return (
     <main className="desk-signin grid min-h-screen bg-white md:grid-cols-2">
-      <section className="flex items-center border-b border-[#e1e5ed] bg-[#f1f3f8] px-6 py-10 text-[#192438] md:border-b-0 md:border-r md:px-16">
+      <section className="flex items-center border-b border-[#dde3d8] bg-[#e5f0e8] px-6 py-10 text-[#182923] md:border-b-0 md:border-r md:px-16">
         <div className="mx-auto w-full max-w-lg">
           <NivaranMark className="h-14 w-14" />
-          <p className="mt-6 text-sm font-semibold text-[#3d489f]">{t.app.org}</p>
+          <p className="mt-6 text-sm font-semibold text-[#236354]">{t.app.org}</p>
           <h1 className="mt-3 text-4xl font-semibold tracking-tight md:text-5xl">
             {t.app.name}
           </h1>
-          <p className="mt-3 text-lg text-[#46546b]">{t.app.console}</p>
+          <p className="mt-3 text-lg text-[#53665e]">{t.app.console}</p>
         </div>
       </section>
       <section className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <h2 className="text-2xl font-semibold text-[#192438]">{t.auth.signIn}</h2>
+          <h2 className="text-2xl font-semibold text-[#182923]">{t.auth.signIn}</h2>
 
-          <p className="mb-6 mt-2 text-sm text-[#46546b]">{t.auth.signInSubtitle}</p>
-          <form onSubmit={submit} className="desk-signin-form space-y-4 rounded-xl border border-[#e1e5ed] p-6">
+          <p className="mb-6 mt-2 text-sm text-[#53665e]">{t.auth.signInSubtitle}</p>
+          <form onSubmit={submit} className="desk-signin-form space-y-4 rounded-xl border border-[#dde3d8] p-6">
           <div>
             <label htmlFor="login-account" className="mb-1 block text-xs font-medium text-zinc-500">Role or department</label>
             <select id="login-account" className="input w-full" value={account} required
@@ -109,7 +109,7 @@ export default function Login() {
           </button>
 
           </form>
-          <a href="/public/ai-logs" className="mt-5 inline-block text-sm font-medium text-[#3d489f] underline underline-offset-4">Public AI Transparency</a>
+          <a href="/public/ai-logs" className="mt-5 inline-block text-sm font-medium text-[#236354] underline underline-offset-4">Public AI Transparency</a>
         </div>
       </section>
     </main>
