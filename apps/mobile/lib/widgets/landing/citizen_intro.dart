@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme.dart';
+import 'equal_height_grid.dart';
 import 'impact_content.dart';
 import 'loading_skeleton.dart';
 
@@ -299,36 +300,40 @@ class CitizenJourney extends StatelessWidget {
                   'निकाल पाहा. निराकरणाची पुष्टी करा किंवा आक्षेप नोंदवा.')
             ),
           ];
-          return Wrap(spacing: 12, runSpacing: 12, children: [
-            for (var i = 0; i < items.length; i++)
-              SizedBox(
-                  width: (box.maxWidth - (columns - 1) * 12) / columns,
-                  child: Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppColors.border)),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(children: [
-                              Icon(items[i].$1, color: AppColors.indigoDeep),
-                              const Spacer(),
-                              Text('0${i + 1}',
-                                  style: const TextStyle(
-                                      color: AppColors.muted, fontSize: 12))
-                            ]),
-                            const SizedBox(height: 16),
-                            Text(items[i].$2,
+          return EqualHeightGrid(
+            columns: columns,
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (var i = 0; i < items.length; i++)
+                Container(
+                    key: ValueKey('journey-card-$i'),
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.border)),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Icon(items[i].$1, color: AppColors.indigoDeep),
+                            const Spacer(),
+                            Text('0${i + 1}',
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w700, fontSize: 17)),
-                            const SizedBox(height: 8),
-                            Text(items[i].$3,
-                                style: const TextStyle(
-                                    color: AppColors.muted, height: 1.5))
-                          ])))
-          ]);
+                                    color: AppColors.muted, fontSize: 12))
+                          ]),
+                          const SizedBox(height: 16),
+                          Text(items[i].$2,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 17)),
+                          const SizedBox(height: 8),
+                          Text(items[i].$3,
+                              style: const TextStyle(
+                                  color: AppColors.muted, height: 1.5))
+                        ])),
+            ],
+          );
         }),
         const SizedBox(height: 32),
         Text(

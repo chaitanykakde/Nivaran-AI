@@ -750,6 +750,18 @@ class DraftService:
             data = strip_image_metadata(data, mime)
         except ValueError as exc:
             raise DraftServiceError(str(exc), 415) from exc
+        from domain.photo_relevance import rejection_for_photo
+
+        rejection = rejection_for_photo(
+            image=data,
+            mime=mime,
+            category_label=draft.category_label
+            or (label_for(draft.category_id) if draft.category_id else None),
+            scrubbed_summary=draft.scrubbed_summary or draft.scrubbed_text,
+            language=draft.detected_language or draft.language_code,
+        )
+        if rejection:
+            raise DraftServiceError(rejection, 422)
         store = get_attachment_store()
         storage_key = store.save(draft.draft_id, data, mime)
         record = AttachmentRecord(

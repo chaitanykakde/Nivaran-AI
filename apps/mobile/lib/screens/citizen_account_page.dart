@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
 import '../state/intake_controller.dart';
+import '../theme.dart';
 
 class CitizenAccountPage extends StatefulWidget {
   const CitizenAccountPage(
@@ -112,11 +113,22 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
   @override
   Widget build(BuildContext context) {
     final t = controller.t;
+    if (!controller.isSignedIn) {
+      return _SignInView(
+        controller: controller,
+        emailCtrl: _email,
+        passwordCtrl: _password,
+        busy: _busy,
+        error: _error,
+        onSignIn: () => _signIn(create: false),
+        onCreateAccount: () => _signIn(create: true),
+        onAnonymous: widget.onAnonymous ?? () => controller.selectTab(0),
+      );
+    }
     return SafeArea(
       child: Center(
         child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxWidth: controller.isSignedIn ? 720 : 540),
+          constraints: const BoxConstraints(maxWidth: 720),
           child: ListView(
             padding: const EdgeInsets.all(24),
             children: [
@@ -134,62 +146,10 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!controller.isSignedIn) ...[
-                        const Align(
-                            alignment: Alignment.centerLeft,
-                            child: CircleAvatar(
-                                radius: 26,
-                                child: Icon(Icons.person_outline, size: 28))),
-                        const SizedBox(height: 20),
-                      ],
-                      Text(t(controller.isSignedIn ? 'myCases' : 'signIn'),
+                      Text(t('myCases'),
                           style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 16),
-                      if (!controller.isSignedIn) ...[
-                        Text(t('accountHelp')),
-                        const SizedBox(height: 24),
-                        TextField(
-                          controller: _email,
-                          keyboardType: TextInputType.emailAddress,
-                          autofillHints: const [AutofillHints.email],
-                          decoration: InputDecoration(
-                              labelText: t('email'),
-                              prefixIcon: const Icon(Icons.mail_outline)),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          controller: _password,
-                          obscureText: true,
-                          autofillHints: const [AutofillHints.password],
-                          decoration: InputDecoration(
-                              labelText: t('password'),
-                              prefixIcon: const Icon(Icons.lock_outline)),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed:
-                              _busy ? null : () => _signIn(create: false),
-                          child: _busy
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2))
-                              : Text(t('signIn')),
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: _busy ? null : () => _signIn(create: true),
-                          child: Text(t('createAccount')),
-                        ),
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : (widget.onAnonymous ??
-                                  () => controller.selectTab(0)),
-                          child: Text(t('anonymousReport')),
-                        ),
-                      ] else ...[
+                      if (true) ...[
                         Text(controller.citizenEmail!),
                         const SizedBox(height: 12),
                         Text(t('emailUpdatesHelp')),
@@ -332,6 +292,309 @@ class _CitizenAccountPageState extends State<CitizenAccountPage> {
   }
 }
 
+// ─── Branded Sign-In view ────────────────────────────────────────────────────
+
+class _SignInView extends StatefulWidget {
+  const _SignInView({
+    required this.controller,
+    required this.emailCtrl,
+    required this.passwordCtrl,
+    required this.busy,
+    required this.onSignIn,
+    required this.onCreateAccount,
+    required this.onAnonymous,
+    this.error,
+  });
+
+  final IntakeController controller;
+  final TextEditingController emailCtrl;
+  final TextEditingController passwordCtrl;
+  final bool busy;
+  final String? error;
+  final VoidCallback onSignIn;
+  final VoidCallback onCreateAccount;
+  final VoidCallback onAnonymous;
+
+  @override
+  State<_SignInView> createState() => _SignInViewState();
+}
+
+class _SignInViewState extends State<_SignInView> {
+  bool _obscure = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.controller.t;
+    final lang = widget.controller.languageCode;
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(
+                horizontal: wide ? 48 : 20, vertical: 32),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // ── Brand header ──────────────────────────────────────────
+                  Row(children: [
+                    Image.asset('assets/nwcmc-emblem.png',
+                        width: 36, height: 50, cacheWidth: 100,
+                        semanticLabel: 'Nanded City Municipal Corporation emblem'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_civic(lang, 'Nanded', 'नांदेड़', 'नांदेड'),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.ink)),
+                          Text(
+                              _civic(lang, 'City Municipal Corporation',
+                                  'शहर महानगरपालिका', 'शहर महानगरपालिका'),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppColors.muted)),
+                        ],
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 36),
+                  // ── Hero accent strip ─────────────────────────────────────
+                  ClipRRect(
+                    borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(20),
+                        topRight: Radius.circular(20)),
+                    child: Container(
+                      color: AppColors.shield,
+                      padding: const EdgeInsets.fromLTRB(28, 28, 28, 28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E5247),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(Icons.shield_outlined,
+                                color: Color(0xFFF3CB76), size: 26),
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                              _civic(lang, 'Your voice.\nA better Nanded.',
+                                  'आपकी आवाज़।\nबेहतर नांदेड़।',
+                                  'तुमची आवाज.\nबेहतर नांदेड.'),
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.25)),
+                          const SizedBox(height: 10),
+                          Text(
+                              _civic(
+                                  lang,
+                                  'Sign in to track your grievances and receive status updates.',
+                                  'अपनी शिकायतें ट्रैक करने और स्टेटस अपडेट पाने के लिए साइन इन करें।',
+                                  'तक्रारी ट्रॅक करण्यासाठी व अपडेट मिळवण्यासाठी साइन इन करा.'),
+                              style: const TextStyle(
+                                  color: Color(0xFFB2D4CA),
+                                  fontSize: 14,
+                                  height: 1.5)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // ── Form card ─────────────────────────────────────────────
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: const BorderRadius.only(
+                          bottomLeft: Radius.circular(20),
+                          bottomRight: Radius.circular(20)),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(28, 28, 28, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Email
+                        Text(t('email'),
+                            style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink)),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: widget.emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          autofillHints: const [AutofillHints.email],
+                          decoration: InputDecoration(
+                            hintText: 'you@example.com',
+                            prefixIcon: const Icon(Icons.mail_outline,
+                                color: AppColors.muted, size: 20),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide:
+                                    const BorderSide(color: AppColors.border)),
+                            enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide:
+                                    const BorderSide(color: AppColors.border)),
+                            focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(
+                                    color: AppColors.indigo, width: 2)),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        // Password
+                        Text(t('password'),
+                            style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.ink)),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: widget.passwordCtrl,
+                          obscureText: _obscure,
+                          autofillHints: const [AutofillHints.password],
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.lock_outline,
+                                color: AppColors.muted, size: 20),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                color: AppColors.muted,
+                                size: 20,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                            ),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide:
+                                    const BorderSide(color: AppColors.border)),
+                            enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide:
+                                    const BorderSide(color: AppColors.border)),
+                            focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(
+                                    color: AppColors.indigo, width: 2)),
+                          ),
+                        ),
+                        if (widget.error != null) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFFCA5A5)),
+                            ),
+                            child: Row(children: [
+                              const Icon(Icons.error_outline,
+                                  color: AppColors.rose, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                  child: Text(widget.error!,
+                                      style: const TextStyle(
+                                          color: AppColors.rose, fontSize: 13))),
+                            ]),
+                          ),
+                        ],
+                        const SizedBox(height: 24),
+                        // Primary CTA
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.indigoDeep,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size.fromHeight(52),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: widget.busy ? null : widget.onSignIn,
+                          child: widget.busy
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white))
+                              : Text(t('signIn'),
+                                  style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.indigoDeep,
+                            minimumSize: const Size.fromHeight(52),
+                            side: const BorderSide(color: AppColors.indigo),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: widget.busy ? null : widget.onCreateAccount,
+                          child: Text(t('createAccount'),
+                              style: const TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w600)),
+                        ),
+                        const SizedBox(height: 8),
+                        // Divider
+                        Row(children: [
+                          const Expanded(
+                              child: Divider(color: AppColors.border)),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                                _civic(lang, 'or', 'या', 'किंवा'),
+                                style: const TextStyle(
+                                    color: AppColors.muted, fontSize: 13)),
+                          ),
+                          const Expanded(
+                              child: Divider(color: AppColors.border)),
+                        ]),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.muted,
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                          onPressed:
+                              widget.busy ? null : widget.onAnonymous,
+                          child: Text(
+                              _civic(lang, 'Continue anonymously',
+                                  'गुमनाम रूप से जारी रखें', 'निनावी पुढे जा'),
+                              style: const TextStyle(fontSize: 14)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _civic(String lang, String en, String hi, String mr) =>
+      lang == 'hi' ? hi : lang == 'mr' ? mr : en;
+}
+
+// ─── Claim dialog ─────────────────────────────────────────────────────────────
 class _ClaimDialog extends StatefulWidget {
   const _ClaimDialog({required this.controller});
   final IntakeController controller;

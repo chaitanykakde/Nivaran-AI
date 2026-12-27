@@ -28,5 +28,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Nivaran uses your microphone to transcribe your spoken complaint. Audio is sent only for transcription and is never stored.</string>
 </dict>
 </plist>

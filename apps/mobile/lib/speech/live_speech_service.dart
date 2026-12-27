@@ -32,7 +32,6 @@ class LiveSpeechService implements SpeechCapture {
   final Map<String, int> _heard = {};
   int _sent = 0;
   bool _liveLost = false;
-  bool _liveCompleted = false;
   String? _languageHint;
   bool _listening = false;
   int _attempt = 0;
@@ -77,7 +76,6 @@ class LiveSpeechService implements SpeechCapture {
     _sent = 0;
     _live = false;
     _liveLost = false;
-    _liveCompleted = false;
     _languageHint = languageHint;
     _liveDone = Completer<void>();
 
@@ -98,7 +96,7 @@ class LiveSpeechService implements SpeechCapture {
       }
       _pcmSub = stream.listen((chunk) {
         _chunks.add(chunk);
-        _onLevel?.call(pcm16Rms(chunk) * 4);
+        _onLevel?.call(pcm16VoiceLevel(chunk));
         _flush();
       });
       _listening = true;
@@ -140,7 +138,6 @@ class LiveSpeechService implements SpeechCapture {
             return;
           }
           if (type == 'complete') {
-            _liveCompleted = true;
             _finishLiveIfNeeded();
             return;
           }
@@ -200,20 +197,25 @@ class LiveSpeechService implements SpeechCapture {
 
     await _connecting;
     _connecting = null;
+    final alreadyHeard = '$_finals $_interim'.trim();
     if (_live && !_liveLost && _socket != null) {
       _flush();
       try {
         _socket!.sink.add(jsonEncode({'type': 'CloseStream'}));
-        // The server returns the last words and then closes the link.
-        await _liveDone!.future.timeout(const Duration(seconds: 6));
+        // Words already on screen should not wait for the whole live link to drain.
+        await _liveDone!.future.timeout(
+          alreadyHeard.isEmpty
+              ? const Duration(seconds: 3)
+              : const Duration(milliseconds: 900),
+        );
       } catch (_) {
-        _liveLost = true;
+        _liveLost = alreadyHeard.isEmpty;
       }
     }
-    final complete = _live && !_liveLost && _liveCompleted;
+    final liveText = '$_finals $_interim'.trim();
     await _closeSocket();
-    if (complete && _finals.trim().isNotEmpty) {
-      return SpeechCaptureResult(transcript: _finals.trim(), language: _language);
+    if (liveText.isNotEmpty) {
+      return SpeechCaptureResult(transcript: liveText, language: _language);
     }
 
     final builder = BytesBuilder(copy: false);

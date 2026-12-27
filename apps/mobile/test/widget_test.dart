@@ -47,13 +47,10 @@ void main() {
     final controller = IntakeController(
         api: api, speech: FakeSpeech(), receipts: memoryStore());
     await pumpApp(tester, controller);
-    expect(find.byKey(const Key('citizen-landing')), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    expect(find.byKey(const Key('send-button')), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('citizen-sign-in')));
-    await tester.tap(find.byKey(const Key('citizen-sign-in')));
-    await tester.pumpAndSettle();
     expect(find.byKey(const Key('citizen-landing')), findsNothing);
+    expect(find.byKey(const Key('send-button')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tab-account')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('send-button')), findsNothing);
     await tester.enterText(
         find.byType(TextField).at(0), 'citizen@example.test');
@@ -70,7 +67,7 @@ void main() {
     expect(controller.isAnonymousReport, isTrue);
   });
 
-  testWidgets('landing opens the complaint composer only after anonymous entry',
+  testWidgets('phone app opens the complaint composer directly',
       (tester) async {
     final api = ApiClient(
       baseUrl: 'https://example.test',
@@ -80,11 +77,6 @@ void main() {
     final controller = IntakeController(
         api: api, speech: FakeSpeech(), receipts: memoryStore());
     await pumpApp(tester, controller);
-    expect(find.byKey(const Key('send-button')), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('continue-anonymously')));
-    await tester.tap(find.byKey(const Key('continue-anonymously')));
-    await tester.pumpAndSettle();
-    expect(controller.isAnonymousReport, isTrue);
     expect(find.byKey(const Key('citizen-landing')), findsNothing);
     expect(find.byKey(const Key('send-button')), findsOneWidget);
   });
@@ -92,7 +84,11 @@ void main() {
   testWidgets('welcome screen renders hero without Live Mode', (tester) async {
     final controller = controllerFor(FakeApi());
     await pumpApp(tester, controller);
-    expect(find.text('How can I help with your area today?'), findsOneWidget);
+    expect(find.text('Nivaran assistant'), findsOneWidget);
+    expect(
+        find.text(
+            'Tell me what happened. I can file the complaint and help you track it.'),
+        findsOneWidget);
     expect(find.byKey(const Key('live-button')), findsNothing);
     expect(find.byKey(const Key('mic-button')), findsOneWidget);
     expect(find.byKey(const Key('send-button')), findsOneWidget);
