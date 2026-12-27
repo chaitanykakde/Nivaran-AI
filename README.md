@@ -104,6 +104,6 @@ Use `flutter test` in `apps/mobile` and `npm run build` in `apps/admin`. The [ba
 | Understand the full case lifecycle and role boundaries | [Component workflow and review scenarios](docs/COMPONENT_WORKFLOW_PLAN.md) |
 | Understand the officer portal and assignment model | [Officer console architecture](docs/ADMIN_DASHBOARD_ARCHITECTURE.md) |
 | Integrate with the system | [API integration](docs/API_INTEGRATION.md) · [Intake API notes](docs/api/README.md) |
-| Deploy or operate it | [AWS bootstrap](docs/aws-bootstrap.md) · [RDS setup](docs/aws-rds.md) · [Runtime limits](docs/ops-runtime-limits.md) |
+| Deploy or operate it | [AWS bootstrap](docs/aws-bootstrap.md) · [RDS setup](docs/aws-rds.md) · [Runtime limits](docs/ops-runtime-limits.md) · [GitHub workflows](docs/github-workflows.md) |
 | Review privacy and citizen access | [Security and privacy](docs/security-and-privacy.md) · [Citizen notifications and access](docs/CITIZEN_NOTIFICATION_AND_ACCESS.md) |
 | Prepare or reproduce the demo | [Public judge dashboard](https://d397u3xd8kh7nq.cloudfront.net/hackfusion-judge.html) · [HackFusion verification](docs/COMPONENT_WORKFLOW_PLAN.md#hackathon-verification) |
