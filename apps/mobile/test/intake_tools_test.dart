@@ -49,7 +49,7 @@ void main() {
       receipts: memoryStore(),
       locationCapture: location,
       imageCapture: FakeImageCapture(),
-    );
+    )..setLanguage('en');
 
     await tester.pumpWidget(_wrap(controller));
     await controller.sendText('water pipe leaking in nanded');
@@ -123,7 +123,7 @@ void main() {
       receipts: memoryStore(),
       locationCapture: FakeLocationCapture(),
       imageCapture: images,
-    );
+    )..setLanguage('en');
 
     await tester.pumpWidget(_wrap(controller));
     await controller.sendText('pipe leak at nanded bus stand');
@@ -165,7 +165,7 @@ void main() {
       receipts: memoryStore(),
       locationCapture: FakeLocationCapture(),
       imageCapture: FakeImageCapture(),
-    );
+    )..setLanguage('en');
 
     await tester.pumpWidget(_wrap(controller));
     await controller.sendText('pothole in pune');

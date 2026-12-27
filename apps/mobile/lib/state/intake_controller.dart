@@ -9,6 +9,7 @@ import '../i18n.dart';
 import '../location/location_capture.dart';
 import '../media/image_capture.dart';
 import '../speech/speech_capture.dart';
+import 'citizen_session_store.dart';
 import 'receipt_store.dart';
 
 const int _maxPhotoBytes = 5 * 1024 * 1024;
@@ -26,11 +27,13 @@ class IntakeController extends ChangeNotifier {
     LocationCapture? locationCapture,
     ImageCapture? imageCapture,
     TtsPlayer? tts,
-    this.languageCode = 'en',
+    CitizenSessionStore? sessions,
+    this.languageCode = 'hi',
   })  : _api = api,
         _speech = speech,
         _tts = tts,
         _receipts = receipts,
+        _sessions = sessions ?? MemoryCitizenSessionStore(),
         _location = locationCapture ?? const GeolocatorLocationCapture(),
         _images = imageCapture ?? ImagePickerCapture();
 
@@ -38,6 +41,7 @@ class IntakeController extends ChangeNotifier {
   final SpeechCapture _speech;
   final TtsPlayer? _tts;
   final ReceiptStore _receipts;
+  final CitizenSessionStore _sessions;
   final LocationCapture _location;
   final ImageCapture _images;
 
@@ -59,7 +63,10 @@ class IntakeController extends ChangeNotifier {
 
   Future<void> signIn(String email, String password,
       {required bool create}) async {
-    citizenEmail = await accountApi!.signIn(email, password, create: create);
+    final session =
+        await accountApi!.signIn(email, password, create: create);
+    citizenEmail = session.email;
+    await _sessions.save(session);
     notifyListeners();
   }
 
@@ -72,6 +79,39 @@ class IntakeController extends ChangeNotifier {
     trackResult = null;
     trackQuery = '';
     trackError = null;
+    await _sessions.clear();
+    notifyListeners();
+  }
+
+  /// Restores a login saved on this device. An expired or rejected token
+  /// is cleared so the next launch asks the citizen to sign in again.
+  Future<void> restoreSession() async {
+    final api = accountApi;
+    if (api == null || citizenEmail != null) return;
+    final saved = await _sessions.load();
+    if (saved == null) return;
+    final expiresAt = saved.expiresAt;
+    if (expiresAt != null && !expiresAt.isAfter(DateTime.now().toUtc())) {
+      await _sessions.clear();
+      return;
+    }
+    api.citizenToken = saved.token;
+    api.anonymousReport = false;
+    try {
+      citizenEmail = await api.currentEmail();
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        api.citizenToken = null;
+        api.anonymousReport = false;
+        citizenEmail = null;
+        await _sessions.clear();
+        return;
+      }
+      // Keep the saved login when the phone is offline.
+      citizenEmail = saved.email;
+    } catch (_) {
+      citizenEmail = saved.email;
+    }
     notifyListeners();
   }
 
@@ -158,6 +198,7 @@ class IntakeController extends ChangeNotifier {
   bool get showPrivacyShield => session?.showPrivacyShield == true;
 
   Future<void> bootstrap() async {
+    await restoreSession();
     recentReceipts = await _receipts.load();
     final fragment = Uri.splitQueryString(Uri.base.fragment);
     final verification = fragment['verify_email'];
@@ -591,7 +632,7 @@ class IntakeController extends ChangeNotifier {
           await _location.openSettings();
           break;
         case LocationCaptureError.unknown:
-          statusBanner = t('locationDenied');
+          statusBanner = t('locationTimeout');
           break;
       }
     } on ApiException catch (e) {

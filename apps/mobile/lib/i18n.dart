@@ -10,6 +10,7 @@ class Strings {
   static const Map<String, Map<String, String>> _all = {
     'en': {
       'language': "Language",
+      'about': 'About',
       'landingDistrict': "Nanded district · Citizen grievance portal",
       'landingTitle': "Report a civic issue. Track what happens next.",
       'landingIntro':
@@ -252,6 +253,7 @@ class Strings {
     },
     'hi': {
       'language': "भाषा",
+      'about': 'हमारे बारे में',
       'landingDistrict': "नांदेड़ जिला · नागरिक शिकायत पोर्टल",
       'landingTitle': "नागरिक समस्या दर्ज करें और उसकी प्रगति देखें।",
       'landingIntro':
@@ -486,6 +488,7 @@ class Strings {
     },
     'mr': {
       'language': "भाषा",
+      'about': 'आमच्याबद्दल',
       'landingDistrict': "नांदेड जिल्हा · नागरिक तक्रार पोर्टल",
       'landingTitle': "नागरी समस्या नोंदवा आणि पुढील प्रगती पाहा.",
       'landingIntro':

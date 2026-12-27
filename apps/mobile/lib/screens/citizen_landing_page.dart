@@ -13,12 +13,14 @@ class CitizenLandingPage extends StatelessWidget {
     required this.onSignIn,
     required this.onAnonymous,
     required this.onTrack,
+    this.onBack,
   });
 
   final IntakeController controller;
   final VoidCallback onSignIn;
   final VoidCallback onAnonymous;
   final VoidCallback onTrack;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +46,14 @@ class CitizenLandingPage extends StatelessWidget {
                 children: [
                   Row(
                     children: [
+                      if (onBack != null)
+                        IconButton(
+                          key: const Key('landing-back'),
+                          tooltip: MaterialLocalizations.of(context)
+                              .backButtonTooltip,
+                          onPressed: onBack,
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        ),
                       Image.asset('assets/nwcmc-emblem.png',
                           width: 32,
                           height: 44,

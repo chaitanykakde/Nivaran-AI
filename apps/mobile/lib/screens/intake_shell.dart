@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -27,6 +29,14 @@ class _IntakeShellState extends State<IntakeShell> {
   final _composerFocus = FocusNode();
   IntakeController? _controller;
   bool _entered = false;
+  bool _aboutOpen = false;
+
+  void _openAbout() => setState(() => _aboutOpen = true);
+
+  void _closeAbout() {
+    if (!_aboutOpen) return;
+    setState(() => _aboutOpen = false);
+  }
 
   @override
   void initState() {
@@ -83,37 +93,51 @@ class _IntakeShellState extends State<IntakeShell> {
         },
       );
     }
-    if (c.tab == 2 && !c.isSignedIn) {
-      return Scaffold(
-        appBar: AppBar(
-          leading: BackButton(onPressed: () {
-            setState(() => _entered = false);
-            c.selectTab(0);
-          }),
-          title: Text(c.t('appTitle')),
-        ),
-        body: CitizenAccountPage(
-          controller: c,
-          onAnonymous: () {
-            c.setAnonymousReport(true);
-            setState(() => _entered = true);
-            c.selectTab(0);
-          },
-        ),
-      );
-    }
     return Scaffold(
       backgroundColor: AppColors.canvas,
       drawer: Drawer(
         width: 300,
-        child: SafeArea(child: _Sidebar(controller: c)),
+        child: SafeArea(
+            child: _Sidebar(controller: c, onAbout: _openAbout)),
       ),
-      bottomNavigationBar: _CitizenNav(controller: c),
-      body: Row(
+      bottomNavigationBar: _CitizenNav(
+        controller: c,
+        onNavigate: _closeAbout,
+      ),
+      body: _aboutOpen
+          ? CitizenLandingPage(
+              controller: c,
+              onBack: _closeAbout,
+              onSignIn: () {
+                _closeAbout();
+                setState(() => _entered = true);
+                c.selectTab(2);
+              },
+              onAnonymous: () {
+                c.setAnonymousReport(true);
+                _closeAbout();
+                setState(() => _entered = true);
+                c.selectTab(0);
+              },
+              onTrack: () {
+                _closeAbout();
+                setState(() => _entered = true);
+                c.openTracking();
+              },
+            )
+          : Row(
         children: [
           Expanded(
             child: c.tab == 2
-                ? CitizenAccountPage(controller: c)
+                ? CitizenAccountPage(
+                    controller: c,
+                    onAbout: _openAbout,
+                    onAnonymous: () {
+                      c.setAnonymousReport(true);
+                      setState(() => _entered = true);
+                      c.selectTab(0);
+                    },
+                  )
                 : c.tab == 1
                     ? TrackPage(controller: c, query: c.trackQuery)
                     : Column(
@@ -122,23 +146,6 @@ class _IntakeShellState extends State<IntakeShell> {
                             controller: c,
                             showMenu: true,
                           ),
-                          if (c.accountApi != null &&
-                              c.isSignedIn &&
-                              c.draftId == null)
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 20),
-                              child: SwitchListTile(
-                                title: Text(
-                                  c.t('anonymousReport'),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                value: c.isAnonymousReport,
-                                onChanged: c.busy ? null : c.setAnonymousReport,
-                                contentPadding: EdgeInsets.zero,
-                                dense: true,
-                              ),
-                            ),
                           Expanded(
                             child: Align(
                               alignment: Alignment.topCenter,
@@ -241,8 +248,9 @@ class _TopBar extends StatelessWidget {
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.controller});
+  const _Sidebar({required this.controller, required this.onAbout});
   final IntakeController controller;
+  final VoidCallback onAbout;
 
   @override
   Widget build(BuildContext context) {
@@ -287,7 +295,32 @@ class _Sidebar extends StatelessWidget {
               minimumSize: const Size.fromHeight(48),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const Key('sidebar-about'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () {
+                Navigator.of(context).pop();
+                onAbout();
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline, color: AppColors.indigoDeep),
+                    const SizedBox(width: 12),
+                    Text(controller.t('about'),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.ink)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           Text(controller.t('quickTrack'),
               style: const TextStyle(color: AppColors.muted, fontSize: 12)),
           const SizedBox(height: 6),
@@ -702,11 +735,7 @@ class _Bubble extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.border),
           ),
-          child: const SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          child: const _TypingDots(),
         ),
       );
     }
@@ -1080,43 +1109,6 @@ class _ComposerBar extends StatelessWidget {
                         focusedBorder: InputBorder.none,
                       ),
                     ),
-                  if (controller.voiceSession || opening || dictating || finishing)
-                    Container(
-                      key: const Key('dictation-strip'),
-                      padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-                      child: Row(
-                        children: [
-                          if (dictating)
-                            _ListeningWave(
-                              level: controller.audioLevel,
-                              label: controller.hearing
-                                  ? controller.t('agentHearing')
-                                  : controller.t('voiceSpeakNow'),
-                            )
-                          else ...[
-                            const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                controller.agentSpeaking
-                                    ? controller.t('agentSpeaking')
-                                    : controller.t(opening
-                                        ? 'openingMic'
-                                        : 'finishingDictation'),
-                                style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.indigoDeep),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
                   if (!controller.voiceSession &&
                       controller.dictationReview &&
                       controller.detectedSpeechLang != null)
@@ -1150,7 +1142,48 @@ class _ComposerBar extends StatelessWidget {
                             ? Icons.pause_rounded
                             : Icons.mic_none),
                       ),
-                      if (!controller.voiceSession)
+                      if (controller.voiceSession ||
+                          opening ||
+                          dictating ||
+                          finishing) ...[
+                        const SizedBox(width: 8),
+                        if (dictating)
+                          _ListeningWave(
+                            key: const Key('dictation-strip'),
+                            level: controller.audioLevel,
+                            label: controller.hearing
+                                ? controller.t('agentHearing')
+                                : controller.t('voiceSpeakNow'),
+                          )
+                        else
+                          Expanded(
+                            child: Row(
+                              key: const Key('dictation-strip'),
+                              children: [
+                                if (controller.agentSpeaking)
+                                  const _SpeakingWave()
+                                else
+                                  const _TypingDots(),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    controller.agentSpeaking
+                                        ? controller.t('agentSpeaking')
+                                        : controller.t(opening
+                                            ? 'openingMic'
+                                            : 'finishingDictation'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.indigoDeep),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ] else ...[
                         IconButton(
                           key: const Key('composer-attach'),
                           tooltip: controller.t('attachPhoto'),
@@ -1167,8 +1200,7 @@ class _ComposerBar extends StatelessWidget {
                           icon: const Icon(Icons.add_a_photo_outlined,
                               color: AppColors.indigo),
                         ),
-                      const Spacer(),
-                      if (!controller.voiceSession)
+                        const Spacer(),
                         IconButton.filled(
                           key: const Key('send-button'),
                           tooltip: controller.t('send'),
@@ -1187,6 +1219,7 @@ class _ComposerBar extends StatelessWidget {
                           ),
                           icon: const Icon(Icons.arrow_upward_rounded),
                         ),
+                      ],
                     ],
                   ),
                 ],
@@ -1208,8 +1241,9 @@ class _ComposerBar extends StatelessWidget {
 }
 
 class _CitizenNav extends StatelessWidget {
-  const _CitizenNav({required this.controller});
+  const _CitizenNav({required this.controller, this.onNavigate});
   final IntakeController controller;
+  final VoidCallback? onNavigate;
 
   @override
   Widget build(BuildContext context) {
@@ -1277,7 +1311,10 @@ class _CitizenNav extends StatelessWidget {
                             : item.icon,
                         label: item.label,
                         selected: controller.tab == item.tab,
-                        onTap: () => controller.selectTab(item.tab),
+                        onTap: () {
+                          onNavigate?.call();
+                          controller.selectTab(item.tab);
+                        },
                       ),
                     ),
                 ],
@@ -1358,25 +1395,58 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-class _ListeningWave extends StatelessWidget {
-  const _ListeningWave({required this.level, required this.label});
+class _ListeningWave extends StatefulWidget {
+  const _ListeningWave({super.key, required this.level, required this.label});
 
   final double level;
   final String label;
 
   @override
+  State<_ListeningWave> createState() => _ListeningWaveState();
+}
+
+class _ListeningWaveState extends State<_ListeningWave>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Expanded(
       child: Row(
         children: [
-          for (var i = 0; i < 7; i++) ...[
-            _WaveBar(level: level, index: i),
-            if (i != 6) const SizedBox(width: 3),
-          ],
+          SizedBox(
+            height: 28,
+            child: AnimatedBuilder(
+              animation: _motion,
+              builder: (context, _) {
+                final voice = widget.level.clamp(0.0, 1.0);
+                final energy = voice < 0.08 ? 0.34 : 0.42 + voice * 0.58;
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    for (var i = 0; i < 9; i++) ...[
+                      _bar(i, energy, reduceMotion),
+                      if (i != 8) const SizedBox(width: 3),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              label,
+              widget.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -1390,26 +1460,148 @@ class _ListeningWave extends StatelessWidget {
       ),
     );
   }
-}
 
-class _WaveBar extends StatelessWidget {
-  const _WaveBar({required this.level, required this.index});
-
-  final double level;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) {
-    final wobble = 0.55 + (0.45 * (((index % 3) + 1) / 3));
-    final shown = level < 0.08 ? 0.08 : level;
-    final height = 8.0 + (18.0 * shown * wobble);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 90),
+  Widget _bar(int index, double energy, bool reduceMotion) {
+    final wave = reduceMotion
+        ? 0.55
+        : 0.5 +
+            0.5 *
+                math.sin((_motion.value * math.pi * 2) + index * 0.72);
+    final height = 6.0 + 20.0 * energy * (0.35 + 0.65 * wave);
+    return Container(
       width: 3.5,
       height: height,
       decoration: BoxDecoration(
-        color: AppColors.indigo.withValues(alpha: 0.45 + (0.55 * shown)),
+        color: AppColors.indigo.withValues(alpha: 0.45 + 0.55 * energy),
         borderRadius: BorderRadius.circular(4),
+      ),
+    );
+  }
+}
+
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return SizedBox(
+      key: const Key('typing-dots'),
+      height: 16,
+      child: AnimatedBuilder(
+        animation: _motion,
+        builder: (context, _) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                _dot(i, reduceMotion),
+                if (i != 2) const SizedBox(width: 5),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _dot(int index, bool reduceMotion) {
+    final phase = reduceMotion ? 1.0 : _bounce((_motion.value + index * 0.18) % 1);
+    return Transform.translate(
+      offset: Offset(0, -3.5 * phase),
+      child: Opacity(
+        opacity: 0.35 + 0.65 * phase,
+        child: Container(
+          width: 7,
+          height: 7,
+          decoration: const BoxDecoration(
+            color: AppColors.indigo,
+            shape: BoxShape.circle,
+          ),
+        ),
+      ),
+    );
+  }
+
+  double _bounce(double phase) {
+    if (phase < 0.45) return Curves.easeOut.transform(phase / 0.45);
+    if (phase < 0.9) {
+      return 1 - Curves.easeIn.transform((phase - 0.45) / 0.45);
+    }
+    return 0;
+  }
+}
+
+class _SpeakingWave extends StatefulWidget {
+  const _SpeakingWave();
+
+  @override
+  State<_SpeakingWave> createState() => _SpeakingWaveState();
+}
+
+class _SpeakingWaveState extends State<_SpeakingWave>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return SizedBox(
+      height: 18,
+      child: AnimatedBuilder(
+        animation: _motion,
+        builder: (context, _) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              for (var i = 0; i < 4; i++) ...[
+                Container(
+                  width: 3,
+                  height: reduceMotion
+                      ? 10
+                      : 6 +
+                          10 *
+                              (0.5 +
+                                  0.5 *
+                                      math.sin((_motion.value * math.pi * 2) +
+                                          i * 0.9)),
+                  decoration: BoxDecoration(
+                    color: AppColors.indigo,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                if (i != 3) const SizedBox(width: 3),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
