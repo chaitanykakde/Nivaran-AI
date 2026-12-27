@@ -1,13 +1,22 @@
+# Never ship secrets, local venvs, keys, state, or git history into the image.
 .git
-.github
+.gitignore
+.venv/
+.local/
+vishal-docs/
+.env
+.env.*
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+infra/terraform/**/.terraform/
+infra/terraform/**/*.tfstate
+infra/terraform/**/*.tfstate.*
+apps/mobile/build/
+*.log
+
+# Integration runtime secrets may exist in nested service directories.
 **/.env
 **/.env.*
-!**/.env.example
-**/.terraform
-**/*.tfstate*
-**/__pycache__
-**/.next
-**/build
-**/node_modules
-**/.dart_tool
-docs
+releases/
+municipal-grievance-mcp/.env

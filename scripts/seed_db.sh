@@ -4,6 +4,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "Seed stub: load packages/seed-data/csv and packages/seed-data/sql into local Postgres."
-echo "DDL must store stream_token and receipt_token as SHA-256 hashes only."
-echo "DDL must not create storage for raw Web/App audio."
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+fi
+
+PYTHON="${PYTHON:-python3}"
+if [[ -x "$ROOT/.venv/bin/python" ]]; then
+  PYTHON="$ROOT/.venv/bin/python"
+fi
+
+"$PYTHON" packages/seed-data/seed.py --apply-ddl "$@"

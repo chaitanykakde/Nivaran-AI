@@ -14,13 +14,29 @@ on:
       - ".github/workflows/ci-clients.yml"
 
 jobs:
-  clients:
+  admin:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin
     steps:
       - uses: actions/checkout@v4
-      - name: Placeholder
-        run: |
-          echo "Client CI stub for apps/web (Next.js PWA) and apps/mobile (Flutter)."
-          echo "Clients must not upload raw Web/App audio."
-          test -d apps/web
-          test -d apps/mobile
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+
+  flutter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test

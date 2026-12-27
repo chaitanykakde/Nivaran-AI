@@ -1,8 +1,56 @@
-from fastapi import FastAPI
+"""Nivaran AI Part 1 API.
 
-app = FastAPI(title="Nivaran AI API", version="0.0.0")
+Front door for Web/App-first grievance intake. Wires the intake-session lifecycle
+and public grievance routes; WhatsApp, LangGraph, SSE, SQS workers and officer
+RBAC are parked for Part 2+.
+"""
+
+import os
+
+import catalog_path  # noqa: F401
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from domain.draft_service import DraftServiceError
+from guards.ratelimit import RateLimitMiddleware
+from routers import admin, agent, attachments, citizen, grievances, intake, officer, reference, speech
+
+app = FastAPI(title="Nivaran AI API", version="0.1.0")
+
+# Per-IP rate limiting (protects the public LLM endpoints / credits).
+app.add_middleware(RateLimitMiddleware)
+
+# CORS: allow browser clients (apps/mobile Flutter web) to call the API. Auth is header/query
+# token based (no cookies), so a wildcard origin is safe here. Restrict in prod
+# by setting CORS_ALLOW_ORIGINS to a comma-separated list of allowed origins.
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "api", "part": 1}
+
+
+@app.exception_handler(DraftServiceError)
+async def _draft_service_error_handler(request: Request, exc: DraftServiceError):
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+
+app.include_router(intake.router)
+app.include_router(intake.alias_router)
+app.include_router(attachments.router)
+app.include_router(grievances.router)
+app.include_router(citizen.router)
+app.include_router(agent.router)
+app.include_router(admin.router)
+app.include_router(officer.router)
+app.include_router(reference.router)
+app.include_router(speech.router)

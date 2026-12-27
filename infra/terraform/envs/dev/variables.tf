@@ -21,3 +21,26 @@ variable "enable_compute_ec2" {
   type        = bool
   default     = false
 }
+
+variable "allowed_cidr" {
+  description = "CIDR allowed to reach RDS. Set to the current dev/runner public IP as /32."
+  type        = string
+}
+
+variable "rds_publicly_accessible" {
+  description = "Dev-only public RDS endpoint so seeding works without a NAT Gateway."
+  type        = bool
+  default     = true
+}
+
+variable "db_instance_class" {
+  description = "RDS instance class."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_engine_version" {
+  description = "PostgreSQL engine version."
+  type        = string
+  default     = "16.11"
+}

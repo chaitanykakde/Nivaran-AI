@@ -1,0 +1,9 @@
+{
+  "name": "Nivaran Super Admin",
+  "short_name": "SuperAdmin",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0B3A6E",
+  "theme_color": "#0B3A6E",
+  "description": "Read-only Super Admin analytics wired to live Nivaran APIs."
+}

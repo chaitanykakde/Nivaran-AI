@@ -1,0 +1,757 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/api_client.dart';
+import '../api/models.dart';
+import '../config.dart';
+import '../i18n.dart';
+import '../location/location_capture.dart';
+import '../media/image_capture.dart';
+import '../speech/speech_capture.dart';
+import 'receipt_store.dart';
+
+const int _maxPhotoBytes = 5 * 1024 * 1024;
+const int _maxPhotos = 3;
+
+/// Session controller for citizen intake chat.
+///
+/// Dictation fills the composer and never auto-sends. The citizen reviews
+/// the transcript and taps Send.
+class IntakeController extends ChangeNotifier {
+  IntakeController({
+    required NivaranApi api,
+    required SpeechCapture speech,
+    required ReceiptStore receipts,
+    LocationCapture? locationCapture,
+    ImageCapture? imageCapture,
+    this.languageCode = 'en',
+  })  : _api = api,
+        _speech = speech,
+        _receipts = receipts,
+        _location = locationCapture ?? const GeolocatorLocationCapture(),
+        _images = imageCapture ?? ImagePickerCapture();
+
+  final NivaranApi _api;
+  final SpeechCapture _speech;
+  final ReceiptStore _receipts;
+  final LocationCapture _location;
+  final ImageCapture _images;
+
+  ApiClient? get accountApi => _api is ApiClient ? _api : null;
+  String? citizenEmail;
+  bool get isSignedIn => citizenEmail != null;
+  bool get isAnonymousReport => accountApi?.anonymousReport ?? true;
+  final Set<String> ownedCaseIds = {};
+  String? _emailCaseId;
+
+  void openEmailCaseIfOwned() {
+    final id = _emailCaseId;
+    if (tab != 2 || id == null || !ownedCaseIds.contains(id)) return;
+    _emailCaseId = null;
+    openTracking(id);
+  }
+  bool _draftIsAccountLinked = false;
+
+  Future<void> signIn(String email, String password,
+      {required bool create}) async {
+    citizenEmail = await accountApi!.signIn(email, password, create: create);
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    if (busy || locating || uploadingPhotos || trackBusy) return;
+    if (_draftIsAccountLinked) await resetSession();
+    accountApi?.citizenToken = null;
+    citizenEmail = null;
+    ownedCaseIds.clear();
+    trackResult = null;
+    trackQuery = '';
+    trackError = null;
+    notifyListeners();
+  }
+
+  void setAnonymousReport(bool value) {
+    if (draftId != null || busy) return;
+    accountApi?.anonymousReport = value;
+    notifyListeners();
+  }
+
+  String languageCode;
+  String? _speechLanguageHint;
+  String composerText = '';
+  String? micBanner;
+  String? statusBanner;
+  String? errorBanner;
+  bool retryable = false;
+  bool busy = false;
+  bool locating = false;
+  bool uploadingPhotos = false;
+  String? uploadProgressText;
+  bool dictating = false;
+
+  /// Stop was pressed and the last words are still being converted.
+  bool openingMic = false;
+  bool finishingDictation = false;
+  bool dictationReview = false;
+  bool sidebarCollapsed = true;
+  bool privacyRequested = false;
+  double audioLevel = 0;
+  Duration dictationElapsed = Duration.zero;
+
+  /// Language heard in the current composer text; null when it was typed.
+  String? detectedSpeechLang;
+  String _beforeDictation = '';
+
+  String? draftId;
+  String? streamToken;
+  DraftSessionResponse? session;
+  ConfirmCommitResponse? submitted;
+  final List<ChatTurn> turns = [];
+  List<SavedReceipt> recentReceipts = [];
+  Map<String, String> departments =
+      Map<String, String>.from(AppConfig.departmentNames);
+
+  /// 0 = complaint chat, 1 = tracking.
+  int tab = 0;
+  String trackQuery = '';
+  GrievanceStatus? trackResult;
+  String? trackError;
+  bool trackBusy = false;
+
+  Timer? _dictationTimer;
+  String? _pendingRetryText;
+
+  String t(String key) => Strings.of(languageCode, key);
+
+  bool get canSend =>
+      composerText.trim().isNotEmpty &&
+      !busy &&
+      !openingMic &&
+      !dictating &&
+      !finishingDictation;
+  bool get showWelcome => turns.isEmpty && submitted == null && !dictating;
+  bool get showConfirmCard =>
+      session?.showConfirmCard == true && submitted == null;
+  bool get showPrivacyShield => session?.showPrivacyShield == true;
+
+  Future<void> bootstrap() async {
+    recentReceipts = await _receipts.load();
+    final fragment = Uri.splitQueryString(Uri.base.fragment);
+    final verification = fragment['verify_email'];
+    if (verification != null && accountApi != null) {
+      try {
+        await accountApi!.verifyEmail(verification);
+        statusBanner = t('emailVerified');
+      } on ApiException catch (error) {
+        errorBanner = error.message;
+      }
+    }
+    final accountCase = Uri.base.queryParameters['account_case'];
+    if (accountApi != null && accountCase != null && RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(accountCase)) {
+      _emailCaseId = accountCase;
+      selectTab(2);
+    }
+    final grievance = Uri.base.queryParameters['grievance_id'];
+    if (grievance != null && RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(grievance)) {
+      openTracking(grievance);
+    }
+    try {
+      final live = await _api.getDepartments();
+      if (live.isNotEmpty) departments = live;
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  void setLanguage(String code) {
+    languageCode = code;
+    _speechLanguageHint = code;
+    notifyListeners();
+  }
+
+  void setComposer(String value) {
+    composerText = value;
+    notifyListeners();
+  }
+
+  void toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    notifyListeners();
+  }
+
+  void prefillPrompt(String text, {bool privacy = false}) {
+    privacyRequested = privacy;
+    composerText = text;
+    notifyListeners();
+  }
+
+  Future<void> startDictation() async {
+    if (busy || openingMic || dictating || finishingDictation) return;
+    _beforeDictation = composerText.trim();
+    micBanner = null;
+    errorBanner = null;
+    dictationReview = false;
+    // "Listening" is shown only once audio is being captured, so the first
+    // words are not spoken into a microphone that is still opening.
+    openingMic = true;
+    dictationElapsed = Duration.zero;
+    _dictationTimer?.cancel();
+    notifyListeners();
+    try {
+      await _speech.start(
+        languageHint: _speechLanguageHint,
+        onPartial: (partial, language) {
+          composerText = _withDictation(partial);
+          detectedSpeechLang = language ?? detectedSpeechLang;
+          notifyListeners();
+        },
+        onLevel: (level) {
+          audioLevel = level.clamp(0, 1);
+          notifyListeners();
+        },
+      );
+      if (!openingMic) return; // cancelled meanwhile
+      openingMic = false;
+      dictating = true;
+      _dictationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        dictationElapsed += const Duration(seconds: 1);
+        notifyListeners();
+      });
+      notifyListeners();
+    } on SpeechCaptureException catch (e) {
+      openingMic = false;
+      micBanner = e.code == SpeechCaptureError.denied
+          ? t('micDenied')
+          : t('speechFailed');
+      notifyListeners();
+    } catch (_) {
+      openingMic = false;
+      micBanner = t('speechFailed');
+      notifyListeners();
+    }
+  }
+
+  /// Stops dictation capture and keeps the transcript editable. Does not send.
+  Future<void> stopDictation() async {
+    if (!dictating) return;
+    dictating = false;
+    finishingDictation = true;
+    _dictationTimer?.cancel();
+    notifyListeners();
+    try {
+      final result = await _speech.stop();
+      if (!finishingDictation) return; // cancelled meanwhile
+      if (result.transcript.trim().isNotEmpty) {
+        composerText = _withDictation(result.transcript);
+        detectedSpeechLang = result.language ?? detectedSpeechLang;
+      }
+      dictationReview = composerText.trim().isNotEmpty;
+    } on SpeechCaptureException catch (e) {
+      if (composerText.trim().isEmpty) {
+        micBanner = e.code == SpeechCaptureError.denied
+            ? t('micDenied')
+            : t('speechFailed');
+      } else {
+        dictationReview = true;
+      }
+    } catch (_) {
+      if (composerText.trim().isNotEmpty) {
+        dictationReview = true;
+      } else {
+        micBanner = t('speechFailed');
+      }
+    }
+    finishingDictation = false;
+    notifyListeners();
+  }
+
+  /// Dictation is added after anything already typed.
+  String _withDictation(String spoken) =>
+      '$_beforeDictation ${spoken.trim()}'.trim();
+
+  Future<void> cancelDictation() async {
+    openingMic = false;
+    dictating = false;
+    finishingDictation = false;
+    dictationReview = false;
+    composerText = _beforeDictation;
+    detectedSpeechLang = null;
+    _dictationTimer?.cancel();
+    await _speech.cancel();
+    notifyListeners();
+  }
+
+  Future<void> sendComposer() async {
+    // Sending is always a separate step: the citizen presses Stop first.
+    final text = composerText.trim();
+    if (!canSend) return;
+    composerText = '';
+    dictationReview = false;
+    await sendText(text);
+  }
+
+  Future<void> sendText(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || busy) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    micBanner = null;
+    retryable = false;
+    _pendingRetryText = trimmed;
+    turns.add(ChatTurn(text: trimmed, fromUser: true));
+    turns.add(ChatTurn(text: '', fromUser: false, pending: true));
+    notifyListeners();
+
+    try {
+      final DraftSessionResponse resp;
+      if (draftId == null || streamToken == null) {
+        final accountLinked = isSignedIn && !isAnonymousReport;
+        resp = await _api.startSession(
+          text: trimmed,
+          languageCode: detectedSpeechLang ?? languageCode,
+          privacyRequested: privacyRequested,
+        );
+        _draftIsAccountLinked = accountLinked;
+        draftId = resp.draftId;
+        streamToken = resp.streamToken ?? streamToken;
+      } else {
+        resp = await _api.reply(
+          draftId: draftId!,
+          streamToken: streamToken!,
+          text: trimmed,
+        );
+      }
+      _applySession(resp);
+      _pendingRetryText = null;
+      detectedSpeechLang = null;
+    } on ApiException catch (e) {
+      _failTurn(e.isRateLimited ? t('rateLimited') : e.message, retry: true);
+    } catch (_) {
+      _failTurn(t('networkError'), retry: true);
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> retryLast() async {
+    final text = _pendingRetryText;
+    if (text == null || busy) return;
+    if (turns.isNotEmpty && turns.last.pending) {
+      turns.removeLast();
+    }
+    if (turns.isNotEmpty && turns.last.fromUser && turns.last.text == text) {
+      turns.removeLast();
+    }
+    composerText = text;
+    await sendText(text);
+  }
+
+  Future<void> editDetails(String correction) async {
+    if (busy || submitted != null || draftId == null ||
+        streamToken == null || correction.trim().isEmpty) {
+      return;
+    }
+    await sendText(correction);
+  }
+
+  Future<void> shareCurrentLocation() async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    locating = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final position = await _location.capture();
+      final resp = await _api.shareLocation(
+        draftId: draftId!,
+        streamToken: streamToken!,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracyMeters: position.accuracyMeters,
+      );
+      turns.add(ChatTurn(
+        text:
+            '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
+        fromUser: true,
+      ));
+      _applySession(resp);
+    } on LocationCaptureException catch (e) {
+      switch (e.code) {
+        case LocationCaptureError.serviceDisabled:
+          statusBanner = t('locationDisabled');
+          break;
+        case LocationCaptureError.timeout:
+          statusBanner = t('locationTimeout');
+          break;
+        case LocationCaptureError.insecureContext:
+          statusBanner = t('locationInsecure');
+          break;
+        case LocationCaptureError.permissionDenied:
+        case LocationCaptureError.permissionDeniedForever:
+        case LocationCaptureError.unknown:
+          statusBanner = t('locationDenied');
+          break;
+      }
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      statusBanner = t('locationDenied');
+    } finally {
+      locating = false;
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void focusManualLocation() {
+    notifyListeners();
+  }
+
+  Future<void> attachPhoto({bool camera = false}) =>
+      attachPhotos(camera: camera);
+
+  Future<void> attachPhotos({bool camera = false}) async {
+    if (busy || draftId == null || streamToken == null) return;
+    final currentCount = session?.attachments.length ?? 0;
+    final remaining = _maxPhotos - currentCount;
+    if (remaining <= 0) {
+      statusBanner = t('maxPhotosReached');
+      notifyListeners();
+      return;
+    }
+
+    errorBanner = null;
+    statusBanner = null;
+    List<PickedPhoto> picked = const [];
+    try {
+      if (camera) {
+        final one = await _images.pickCamera();
+        if (one != null) picked = [one];
+      } else {
+        picked = await _images.pickGallery(maxCount: remaining);
+      }
+    } catch (_) {
+      statusBanner = t('networkError');
+      notifyListeners();
+      return;
+    }
+    if (picked.isEmpty) return;
+
+    final valid = <PickedPhoto>[];
+    var skippedTooLarge = false;
+    for (final photo in picked.take(remaining)) {
+      if (photo.bytes.length > _maxPhotoBytes) {
+        skippedTooLarge = true;
+      } else {
+        valid.add(photo);
+      }
+    }
+    if (skippedTooLarge) {
+      statusBanner = t('photoTooLarge');
+    }
+    if (valid.isEmpty) {
+      notifyListeners();
+      return;
+    }
+
+    busy = true;
+    uploadingPhotos = true;
+    notifyListeners();
+    try {
+      for (var i = 0; i < valid.length; i++) {
+        final photo = valid[i];
+        uploadProgressText = '${t('uploadingPhoto')} ${i + 1}/${valid.length}…';
+        notifyListeners();
+        final resp = await _api.uploadAttachment(
+          draftId: draftId!,
+          streamToken: streamToken!,
+          bytes: photo.bytes,
+          filename: photo.filename,
+          mimeType: photo.mimeType,
+        );
+        // Keep thumbnails synced without repeating the agent bubble on every upload.
+        session = resp;
+        notifyListeners();
+      }
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      uploadingPhotos = false;
+      uploadProgressText = null;
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> removeAttachment(String attachmentId) async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final resp = await _api.deleteAttachment(
+        draftId: draftId!,
+        streamToken: streamToken!,
+        attachmentId: attachmentId,
+      );
+      session = resp;
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> finishPhotos() async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final count = session?.attachments.length ?? 0;
+      final resp = await _api.finishAttachments(
+        draftId: draftId!,
+        streamToken: streamToken!,
+      );
+      if (count > 0) {
+        turns.add(ChatTurn(
+          text: '${t('photosCount')}: $count/$_maxPhotos',
+          fromUser: true,
+        ));
+      }
+      _applySession(resp);
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> skipPhotos() async {
+    if (busy || draftId == null || streamToken == null) return;
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final resp = await _api.skipAttachments(
+        draftId: draftId!,
+        streamToken: streamToken!,
+      );
+      turns.add(ChatTurn(text: t('skipPhoto'), fromUser: true));
+      _applySession(resp);
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  String previewUrl(DraftAttachment attachment) {
+    return _api.attachmentUrl(attachment.previewUrl, streamToken: streamToken);
+  }
+
+  Future<void> confirmDraft() async {
+    if (busy || draftId == null || streamToken == null || submitted != null) {
+      return;
+    }
+    busy = true;
+    notifyListeners();
+    try {
+      final result =
+          await _api.confirm(draftId: draftId!, streamToken: streamToken!);
+      submitted = result;
+      if (_draftIsAccountLinked) {
+        ownedCaseIds.add(result.grievanceId);
+      } else {
+        await _receipts.upsert(
+          SavedReceipt(
+            grievanceId: result.grievanceId,
+            receiptToken: result.receiptToken,
+            categoryLabel: session?.draftCard.categoryLabel,
+            status: result.status,
+            privacyMode: result.privacyMode ?? session?.effectivePrivacy,
+            anonRelayToken: session?.draftCard.anonRelayToken,
+          ),
+        );
+        recentReceipts = await _receipts.load();
+      }
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+      retryable = true;
+    } catch (_) {
+      errorBanner = t('networkError');
+      retryable = true;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void selectTab(int index) {
+    if (tab == index) return;
+    if (dictating) unawaited(stopDictation());
+    tab = index;
+    notifyListeners();
+  }
+
+  /// Opens the tracking page, looking up [grievanceId] when given.
+  void openTracking([String grievanceId = '']) {
+    selectTab(1);
+    if (grievanceId.isNotEmpty) unawaited(lookup(grievanceId));
+  }
+
+  /// Quiet refresh of the case on screen; failures keep what is shown.
+  Future<void> refreshTrack() async {
+    final shown = trackResult;
+    if (shown == null || trackBusy) return;
+    try {
+      final latest = await _api.getGrievance(shown.grievanceId);
+      if (trackBusy || trackResult?.grievanceId != latest.grievanceId) return;
+      trackResult = latest;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> lookup(String rawId) async {
+    trackQuery = rawId.trim();
+    trackBusy = true;
+    trackError = null;
+    trackResult = null;
+    notifyListeners();
+    if (rawId.trim().isEmpty) {
+      trackBusy = false;
+      trackError = t('emptyTrack');
+      notifyListeners();
+      return;
+    }
+    try {
+      trackResult = await _api.getGrievance(rawId);
+    } on ApiException catch (e) {
+      trackError = e.message;
+    } catch (_) {
+      trackError = t('networkError');
+    } finally {
+      trackBusy = false;
+      notifyListeners();
+    }
+  }
+
+  String? receiptTokenFor(String grievanceId) {
+    for (final item in recentReceipts) {
+      if (item.grievanceId == grievanceId && item.receiptToken.isNotEmpty) {
+        return item.receiptToken;
+      }
+    }
+    if (submitted?.grievanceId == grievanceId &&
+        (submitted?.receiptToken.isNotEmpty ?? false)) {
+      return submitted!.receiptToken;
+    }
+    return null;
+  }
+
+  Future<void> sendTrackFeedback(String decision,
+      {String? overrideReceiptToken}) async {
+    final status = trackResult;
+    if (status == null) return;
+    final token =
+        (overrideReceiptToken != null && overrideReceiptToken.trim().isNotEmpty)
+            ? overrideReceiptToken.trim()
+            : receiptTokenFor(status.grievanceId);
+    if ((token == null || token.isEmpty) &&
+        !ownedCaseIds.contains(status.grievanceId)) {
+      trackError = t('receiptRequired');
+      notifyListeners();
+      return;
+    }
+    trackBusy = true;
+    trackError = null;
+    notifyListeners();
+    try {
+      await _api.sendFeedback(
+        grievanceId: status.grievanceId,
+        decision: decision,
+        receiptToken: token ?? '',
+      );
+      trackResult = await _api.getGrievance(status.grievanceId);
+    } on ApiException catch (e) {
+      trackError = e.message;
+    } catch (_) {
+      trackError = t('networkError');
+    } finally {
+      trackBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> resetSession() async {
+    tab = 0;
+    await _speech.cancel();
+    draftId = null;
+    _draftIsAccountLinked = false;
+    streamToken = null;
+    session = null;
+    submitted = null;
+    turns.clear();
+    composerText = '';
+    privacyRequested = false;
+    dictating = false;
+    finishingDictation = false;
+    detectedSpeechLang = null;
+    _dictationTimer?.cancel();
+    dictationReview = false;
+    locating = false;
+    uploadingPhotos = false;
+    uploadProgressText = null;
+    errorBanner = null;
+    statusBanner = null;
+    micBanner = null;
+    notifyListeners();
+  }
+
+  void _applySession(DraftSessionResponse resp) {
+    session = resp;
+    turns.removeWhere((t) => t.pending);
+    final text = resp.agentText;
+    if (text.isNotEmpty) {
+      turns.add(ChatTurn(
+        text: text,
+        fromUser: false,
+        languageBadge: resp.languageBadge,
+      ));
+    }
+  }
+
+  void _failTurn(String message, {required bool retry}) {
+    turns.removeWhere((t) => t.pending);
+    errorBanner = message;
+    retryable = retry;
+    if (_pendingRetryText != null) {
+      composerText = _pendingRetryText!;
+    }
+  }
+
+  @override
+  void dispose() {
+    _dictationTimer?.cancel();
+    unawaited(_speech.dispose());
+    _api.close();
+    super.dispose();
+  }
+}

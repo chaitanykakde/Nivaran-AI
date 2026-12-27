@@ -1,6 +1,6 @@
 # Nivaran AI
 
-Nivaran AI is a grievance-intake platform. **Part 1** is Web/App-first: citizens file a grievance from a Next.js PWA or Flutter app, the backend runs a short clarification loop, and the system stores transcript plus metadata. WhatsApp is reserved as a later channel.
+Nivaran AI is a grievance-intake platform. **Part 1** is Web/App-first: citizens file a grievance from the Flutter intake app (`apps/mobile`, also served as the CloudFront web UI), the backend runs a short clarification loop, and the system stores transcript plus metadata. WhatsApp is reserved as a later channel.
 
 This repository is a monorepo. Business logic is still thin: the folder layout, local stack, shared contracts, and low-credit AWS bootstrap are in place so later work can land in the right place.
 
@@ -12,8 +12,9 @@ This repository is a monorepo. Business logic is still thin: the folder layout, 
 | --- | --- |
 | Monorepo layout (`apps/`, `services/`, `packages/`, `infra/`) | Ready |
 | Local Docker stack (Postgres 16 + pgvector, API placeholder, worker placeholder) | Ready |
-| AWS bootstrap (S3 media bucket, SQS `grievance-submitted`, SQS `grievance-dlq`) | Ready to apply |
-| FastAPI intake endpoints, LangGraph agent, Next.js PWA, Flutter app | Scaffold only |
+| AWS bootstrap (S3 media bucket, SQS `grievance-submitted`, SQS `grievance-dlq`) | Applied in `nivaran-dev` |
+| Dev RDS Postgres 16 + pgvector, schema, and S3 seed | Applied in `nivaran-dev` |
+| FastAPI intake endpoints, LangGraph agent, Flutter citizen intake | Live on CloudFront |
 | WhatsApp adapter | Parked for Part 2+ |
 
 ## Repository layout
@@ -21,8 +22,7 @@ This repository is a monorepo. Business logic is still thin: the folder layout, 
 ```
 Nivaran-AI/
 ├── apps/
-│   ├── web/                     # Next.js PWA
-│   └── mobile/                  # Flutter app
+│   └── mobile/                  # Flutter citizen intake (web + Android)
 ├── services/
 │   ├── api/                     # FastAPI intake API
 │   ├── intake-agent/            # LangGraph intake agent
@@ -109,6 +109,8 @@ Do not commit `.env`, `*.tfvars`, `*.tfstate*`, `tfplan`, or `.terraform/`.
 
 Full runbook: [docs/aws-bootstrap.md](docs/aws-bootstrap.md) and [infra/terraform/bootstrap/README.md](infra/terraform/bootstrap/README.md).
 
+Dev RDS, secret retrieval, and S3 seed: [docs/aws-rds.md](docs/aws-rds.md).
+
 ## Documentation
 
 | Document | Contents |
@@ -116,6 +118,7 @@ Full runbook: [docs/aws-bootstrap.md](docs/aws-bootstrap.md) and [infra/terrafor
 | [docs/architecture/part1-overview.md](docs/architecture/part1-overview.md) | Part 1 system shape and data flow |
 | [docs/local-development.md](docs/local-development.md) | Local setup, ports, and Compose |
 | [docs/aws-bootstrap.md](docs/aws-bootstrap.md) | AWS profile, plan, apply, verify, destroy |
+| [docs/aws-rds.md](docs/aws-rds.md) | Dev RDS, secret retrieval, and S3 seed |
 | [docs/security-and-privacy.md](docs/security-and-privacy.md) | Audio, tokens, PII, and secrets |
 | [docs/api/README.md](docs/api/README.md) | Planned Part 1 API surface |
 | [docs/adr/0001-part1-web-app-first.md](docs/adr/0001-part1-web-app-first.md) | Why Part 1 is Web/App-first |
@@ -135,5 +138,9 @@ WhatsApp adapter changes must not be required for Part 1 CI to pass.
 
 - API, worker, web, and mobile apps are placeholders.
 - Intake endpoints, token guards, and the LangGraph loop are not implemented yet.
-- `infra/terraform/envs/dev` and the Terraform modules are stubs.
-- RDS, KMS, EC2, and NAT are intentionally out of the bootstrap stack.
+- Dev RDS is public and CIDR-scoped; there is no NAT Gateway or bastion.
+- EC2 remains optional and off. NAT stays out of the low-credit stack.
+
+## Municipal MCP integration
+
+The independent [municipal-grievance-mcp](municipal-grievance-mcp/README.md) service reuses the existing citizen REST APIs and account authentication. See its [workflow audit](municipal-grievance-mcp/WORKFLOW_AUDIT.md), [testing report](municipal-grievance-mcp/TESTING_REPORT.md), and separate ChatGPT/Gemini connection guides. Fresh-start deployments must set `SEED_INCLUDE_HISTORY=0`. Status email uses server-side Brevo configuration and verified citizen email addresses.

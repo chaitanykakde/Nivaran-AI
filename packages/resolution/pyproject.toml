@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nivaran-resolution"
+version = "0.1.0"
+description = "Post-classification grievance resolution layer: playbook, department tasks, AI/human solver tools, pluggable notifier."
+requires-python = ">=3.11,<3.13"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["nivaran_resolution*"]

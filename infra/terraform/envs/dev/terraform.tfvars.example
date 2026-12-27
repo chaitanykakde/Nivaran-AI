@@ -1,4 +1,9 @@
-aws_region         = "ap-south-1"
-project            = "nivaran-ai"
-environment        = "dev"
-enable_compute_ec2 = false
+aws_region               = "ap-south-1"
+project                  = "nivaran-ai"
+environment              = "dev"
+enable_compute_ec2       = false
+rds_publicly_accessible  = true
+db_instance_class        = "db.t4g.micro"
+db_engine_version        = "16.11"
+# Replace with your current public IP. Do not commit terraform.tfvars.
+allowed_cidr             = "203.0.113.10/32"

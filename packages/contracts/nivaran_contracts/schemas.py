@@ -1,0 +1,220 @@
+"""FastAPI request/response contracts for the Part 1 intake lifecycle.
+
+Mirrors the blueprint's DraftSessionResponse and ConfirmCommitResponse. All
+citizen-facing fields are PII-scrubbed; system IDs are inferred, never entered.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .enums import (
+    CategoryCode,
+    Channel,
+    DepartmentCode,
+    DraftStatus,
+    FeedbackDecision,
+    GrievanceStatus,
+    PrivacyMode,
+    TranscriptSource,
+    Urgency,
+)
+
+
+# --- Draft card (editable summary shown to the citizen) -------------------
+
+
+class DraftCard(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: CategoryCode | None = None
+    category_label: str | None = None
+    responsible_department_id: DepartmentCode | None = None
+    broad_location_taluka: str | None = None
+    broad_location_locality: str | None = None
+    address: str | None = None
+    nearby_landmark: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    location_source: str | None = None
+    urgency: Urgency = Urgency.MEDIUM
+    privacy_mode: PrivacyMode = PrivacyMode.ANONYMOUS
+    anon_relay_token: str | None = None  # ANON-xxx when masked/sensitive
+    scrubbed_summary: str | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    is_compound: bool = False
+    secondary_category_ids: list[str] = Field(default_factory=list)
+
+
+# --- /start, /reply, /edit requests ---------------------------------------
+
+
+class StartSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel: Channel
+    message_id: str = Field(..., description="Client message id for idempotency.")
+    text: str
+    transcript_source: TranscriptSource = TranscriptSource.CLIENT_STT
+    language_code: str | None = None
+    privacy_requested: bool = False
+    is_authenticated: bool = False
+
+
+class ReplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: str = Field(..., description="Client message id for idempotency.")
+    text: str
+
+
+class EditRequest(BaseModel):
+    """Citizen edits to the draft card before confirming."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: CategoryCode | None = None
+    broad_location_locality: str | None = None
+    urgency: Urgency | None = None
+    scrubbed_summary: str | None = None
+
+
+# --- Responses ------------------------------------------------------------
+
+
+class DraftSessionResponse(BaseModel):
+    """Returned on /start, /reply, /edit (and future SSE events)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: str
+    status: DraftStatus
+    loop_round: int = Field(default=0, ge=0, le=3)
+    stream_token: str | None = Field(
+        default=None, description="Raw token returned ONLY on /start; client stores in memory."
+    )
+    draft_card: DraftCard = Field(default_factory=DraftCard)
+    questions: list[str] = Field(default_factory=list, description="2-3 grouped questions when NEEDS_INFO.")
+    missing_required_fields: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    privacy_mode: PrivacyMode | None = None
+    needs_location_triage: bool = False
+    is_compound: bool = False
+    intent: str | None = None
+    citizen_message: str | None = None
+    fallback_reason: str | None = None
+    langfuse_trace_url: str | None = None
+    ui_actions: list[dict] = Field(default_factory=list)
+    attachments: list[dict] = Field(default_factory=list)
+
+
+class ConfirmCommitResponse(BaseModel):
+    """Returned ONLY when the citizen confirms the draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str = Field(..., description="Human-readable ticket, e.g. GRV-2026-000104.")
+    status: GrievanceStatus = GrievanceStatus.SUBMITTED
+    receipt_token: str = Field(..., description="Shown ONCE; needed for guest Confirm/Dispute.")
+    langfuse_trace_url: str | None = None
+    submitted_at: datetime
+    privacy_mode: PrivacyMode | None = None
+    detected_language: str | None = None
+    intake_confidence: str | None = None
+    location_confidence: str | None = None
+    citizen_message: str | None = None
+    needs_location_triage: bool = False
+    is_compound: bool = False
+    fallback_reason: str | None = None
+
+
+class ResolutionPhotoSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    preview_url: str
+    mime_type: str
+    size_bytes: int
+    caption: str | None = None
+    uploaded_at: datetime | None = None
+
+
+class CaseStage(BaseModel):
+    """One step of a case. ``at`` is when it finished, or started if current."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    state: str = Field(pattern="^(done|current|pending)$")
+    at: datetime | None = None
+    due_at: datetime | None = None
+    detail: str | None = None
+
+
+class GrievanceStatusResponse(BaseModel):
+    """Public, read-only lookup by #GRV. No identity is exposed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str
+    status: GrievanceStatus
+    category_id: CategoryCode | None = None
+    category_label: str | None = None
+    responsible_department_id: DepartmentCode | None = None
+    broad_location_taluka: str | None = None
+    priority: Urgency | None = None
+    scrubbed_summary: str | None = None
+    submitted_at: datetime | None = None
+    resolution_text: str | None = None
+    dispute_count: int = 0
+    proof_photo_required: bool = False
+    routing_lane: str | None = None
+    solver_path: str | None = None
+    incident_code: str | None = None
+    resolution_photos: list[ResolutionPhotoSummary] = Field(default_factory=list)
+    current_stage: str | None = None
+    stages: list[CaseStage] = Field(default_factory=list)
+    expected_by: datetime | None = None
+    last_update_at: datetime | None = None
+    handled_by: str | None = None
+    handling_reason_code: str | None = None
+    department_reason_code: str | None = None
+
+
+class FeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: FeedbackDecision
+    receipt_token: str | None = Field(
+        default=None, description="Required for Confirm/Dispute. Query-string login bypass is removed."
+    )
+    note: str | None = None
+
+
+class FeedbackResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_id: str
+    status: GrievanceStatus
+    accepted: bool = True
+
+
+__all__ = [
+    "DraftCard",
+    "StartSessionRequest",
+    "ReplyRequest",
+    "EditRequest",
+    "DraftSessionResponse",
+    "ConfirmCommitResponse",
+    "ResolutionPhotoSummary",
+    "GrievanceStatusResponse",
+    "FeedbackRequest",
+    "FeedbackResponse",
+]

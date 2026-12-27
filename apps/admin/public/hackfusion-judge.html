@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Verified synthetic grievance workflow and AI audit evidence for HackFusion judges.">
+  <title>Nivaran AI · HackFusion evidence</title>
+  <style>
+    :root { color-scheme: light; --ink:#142e28; --muted:#4d645b; --line:#dce5dc; --cream:#f6f7f1; --accent:#17664d; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--cream); color:var(--ink); font:16px/1.55 system-ui,sans-serif; }
+    a { color:var(--accent); text-underline-offset:.22em; }
+    a:focus-visible { outline:3px solid #ac6430; outline-offset:4px; }
+    .wrap { width:min(1150px,calc(100% - 48px)); margin-inline:auto; }
+    header { background:#fff; border-bottom:1px solid var(--line); }
+    header .wrap { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px; }
+    .brand { display:flex; align-items:center; gap:11px; font-weight:760; }
+    .brand img { width:32px; height:32px; object-fit:contain; }
+    .hero { background:#12382e; color:white; padding:52px 0; }
+    .hero .wrap { display:grid; grid-template-columns:minmax(0,1fr) minmax(210px,auto); gap:30px; align-items:end; }
+    .hero a { color:#f7f9ef; }
+    .eyebrow { margin:0; color:#a9d8bf; font-size:.79rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase; }
+    h1,h2,h3,p { margin-top:0; }
+    h1 { margin:.25rem 0 .65rem; font:500 clamp(2.4rem,6vw,4.4rem)/1.05 Georgia,serif; letter-spacing:-.045em; }
+    h2 { margin-bottom:16px; font:500 1.95rem/1.12 Georgia,serif; letter-spacing:-.025em; }
+    h3 { margin-bottom:4px; font-size:1rem; }
+    .hero p:last-child { margin-bottom:0; color:#d8e9df; max-width:58ch; }
+    .case { padding:16px 19px; border:1px solid #6e9e8a; border-radius:12px; }
+    .case strong,.case a { display:block; }
+    .case a { margin-top:8px; font-size:.9rem; }
+    main { padding:34px 0 48px; }
+    .grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:24px; align-items:start; }
+    .panel { background:#fff; border:1px solid var(--line); border-radius:14px; padding:25px; }
+    .steps { list-style:none; margin:0; padding:0; }
+    .steps li { border-top:1px solid var(--line); padding:13px 0; display:grid; grid-template-columns:100px 1fr; gap:12px; }
+    .steps li:last-child { padding-bottom:0; }
+    .stage { color:var(--accent); font-weight:700; font-size:.82rem; }
+    .steps p,.fine { color:var(--muted); margin:0; font-size:.91rem; }
+    .steps a { display:inline-block; font-size:.85rem; margin-top:3px; }
+    dl { margin:0; }
+    dl div { display:grid; grid-template-columns:98px 1fr; gap:10px; border-top:1px solid var(--line); padding:10px 0; }
+    dt { font-weight:700; font-size:.88rem; }
+    dd { margin:0; overflow-wrap:anywhere; }
+    code { font-size:.86rem; overflow-wrap:anywhere; }
+    .examples { margin-top:24px; }
+    .example-grid { display:grid; grid-template-columns:1fr 1fr; gap:15px; }
+    .example { border:1px solid var(--line); border-radius:9px; padding:14px; }
+    footer { border-top:1px solid var(--line); padding:16px 0; }
+    @media(max-width:800px) { .grid,.hero .wrap { grid-template-columns:minmax(0,1fr); } .grid section[aria-labelledby="audit"] { grid-row:1; } .hero { padding:36px 0; } }
+    @media(max-width:480px) { .wrap { width:calc(100% - 28px); } .panel { padding:17px; } .steps li { grid-template-columns:1fr; gap:3px; } .example-grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header><div class="wrap"><div class="brand"><img src="/nivaran-mark.png" alt="">Nivaran AI</div><span>HackFusion 4</span></div></header>
+  <section class="hero">
+    <div class="wrap">
+      <div><p class="eyebrow">Public judge dashboard</p><h1>Grievance resolution evidence</h1><p>Follow a live synthetic case from citizen intake through policy review, a verified backend action, and citizen confirmation.</p></div>
+      <div class="case"><strong>GRV-2026-000012</strong><span>Closed after citizen confirmation</span><a href="#audit">Jump to the five-field audit</a><a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/f312ff8d0fd1cdabd75546a560c7a074">Open the full Langfuse trace</a></div>
+    </div>
+  </section>
+  <main class="wrap">
+    <div class="grid">
+      <section class="panel" aria-labelledby="workflow">
+        <h2 id="workflow">What happened</h2>
+        <ol class="steps">
+          <li><span class="stage">Intake agent</span><div><h3>Citizen confirmed the draft</h3><p>The agent structured the synthetic complaint before filing.</p></div></li>
+          <li><span class="stage">Vector retrieval</span><div><h3>Retrieved two precedents</h3><p>The enrichment worker linked the case to an active incident and attached historical evidence.</p><a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/f312ff8d0fd1cdabd75546a560c7a074?observation=36cc5da52e63ff7c&amp;mobileTab=info">View retrieval observation</a></div></li>
+          <li><span class="stage">Policy decision</span><div><h3>Human queue, then authorized AI lane</h3><p>The Category Master gate and routing rules initially held the case for human action. After the synthetic action was authorized, the router recorded <code>ELIGIBLE_AUTO</code>.</p><a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/f312ff8d0fd1cdabd75546a560c7a074?observation=9dde151bbe1b22dd&amp;mobileTab=info">View routing decision</a></div></li>
+          <li><span class="stage">AI resolver</span><div><h3>Updated and verified the mock directory</h3><p>The executor applied the authorized correction and read the entry back to verify it. The citizen then confirmed the result.</p><a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/f312ff8d0fd1cdabd75546a560c7a074?observation=0e19d491ffed12a0&amp;mobileTab=info">View action result</a></div></li>
+        </ol>
+      </section>
+      <section class="panel" aria-labelledby="audit">
+        <h2 id="audit">AI action audit</h2>
+        <dl>
+          <div><dt>Actor</dt><dd><code>AI_SYSTEM</code></dd></div>
+          <div><dt>Model</dt><dd><code>synthetic-directory-executor</code></dd></div>
+          <div><dt>Confidence</dt><dd><code>null</code><p class="fine">The executor performed a deterministic action and produced no model confidence score.</p></dd></div>
+          <div><dt>Timestamp</dt><dd><time datetime="2026-12-26T16:28:02.987567Z"><code>2026-12-26T16:28:02.987567Z</code></time></dd></div>
+          <div><dt>Reasoning</dt><dd>The authorized synthetic directory correction was written and verified by read-back.</dd></div>
+        </dl>
+        <a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/f312ff8d0fd1cdabd75546a560c7a074?observation=f8a9e0bdc90a7f99&amp;mobileTab=info">Open the original five-field audit</a>
+      </section>
+    </div>
+    <section class="panel examples" aria-labelledby="examples">
+      <h2 id="examples">Other verified scenarios</h2>
+      <div class="example-grid">
+        <article class="example"><h3>Sensitive case held for human review</h3><p class="fine">The policy gate prevented automatic handling. No department work order was created.</p><a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/85892396161a35d58a0cdb83bb755c68">View synthetic review evidence</a></article>
+        <article class="example"><h3>SLA warning before the deadline</h3><p class="fine">The case showed one at-risk alert after two scans, while the deadline was still in the future.</p><a href="https://us.cloud.langfuse.com/project/cmy4lgxg8002oad0eawlhkpfz/traces/de5d9447165dd5dfee181903ad2b085b">View synthetic SLA evidence</a></article>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap"><p class="fine">Synthetic demonstration data only. The original trace contains the observed workflow and backend audit record.</p></div></footer>
+</body>
+</html>
