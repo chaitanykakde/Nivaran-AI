@@ -117,13 +117,14 @@ class DraftService:
     def _now() -> datetime:
         return datetime.now(timezone.utc)
 
-    def _audit(self, action: str, *, draft_id=None, grievance_id=None, scrubbed_input=None) -> None:
+    def _audit(self, action: str, *, draft_id=None, grievance_id=None, scrubbed_input=None, model_meta=None) -> None:
         payload = AiSystemAuditPayload(
             actor=AI_SYSTEM_ACTOR,
             action=action,
             draft_id=draft_id,
             grievance_id=grievance_id,
             scrubbed_input=scrubbed_input,
+            model_meta=model_meta or {},
         )
         self._repo.add_audit(
             AuditRecord(
@@ -135,6 +136,22 @@ class DraftService:
                 model_meta=payload.model_meta,
                 created_at=payload.created_at,
             )
+        )
+
+    def _audit_intake_turn(self, action: str, draft: DraftRecord) -> None:
+        # Model replies can echo identifying details. Only explicitly reviewed
+        # generic text can be copied into the anonymous transparency projection.
+        approved_replies = {
+            "Please share a little more detail.",
+            "Please describe the civic issue in Nanded district so I can help.",
+            "Please share the missing details so I can prepare the complaint.",
+        }
+        reply = draft.pending_questions[0] if draft.pending_questions else None
+        self._audit(
+            action, draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary,
+            model_meta={"intake_decision":str(draft.status.value),
+                        "public_reply":reply if reply in approved_replies else None,
+                        "public_explanation":draft.ext_metadata.pop("public_intake_explanation",[]) },
         )
 
     @staticmethod
@@ -480,7 +497,7 @@ class DraftService:
             self._recompute_slots(draft, latest_text=req.text)
 
         self._repo.create_draft(draft)
-        self._audit("draft.started", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
+        self._audit_intake_turn("draft.started", draft)
         return self._to_response(draft, stream_token=raw_token)
 
     def reply(self, draft: DraftRecord, req: ReplyRequest) -> DraftSessionResponse:
@@ -508,7 +525,7 @@ class DraftService:
             self._recompute_slots(draft, latest_text=req.text)
 
         self._repo.save_draft(draft)
-        self._audit("draft.clarified", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
+        self._audit_intake_turn("draft.clarified", draft)
         return self._to_response(draft)
 
     def edit(self, draft: DraftRecord, req: EditRequest) -> DraftSessionResponse:
@@ -750,16 +767,41 @@ class DraftService:
             data = strip_image_metadata(data, mime)
         except ValueError as exc:
             raise DraftServiceError(str(exc), 415) from exc
-        from domain.photo_relevance import rejection_for_photo
+        from domain.photo_relevance import assess_photo, rejection_for_photo
+        from os import getenv
 
-        rejection = rejection_for_photo(
-            image=data,
-            mime=mime,
-            category_label=draft.category_label
-            or (label_for(draft.category_id) if draft.category_id else None),
+        photo_inputs = dict(
+            image=data, mime=mime,
+            category_label=draft.category_label or (label_for(draft.category_id) if draft.category_id else None),
             scrubbed_summary=draft.scrubbed_summary or draft.scrubbed_text,
             language=draft.detected_language or draft.language_code,
         )
+        image_metadata = None
+        protected_photo = draft.sensitive or draft.identity_hiding or draft.privacy_mode == PrivacyMode.MASKED_RELAY
+        if getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+            from agents.judge.evidence import fingerprints
+            from security import scrub_text
+            from nivaran_contracts.verification import IntakeImageSummary
+
+            try:
+                image_hash, pixel_hash = fingerprints(data)
+            except (OSError, ValueError) as exc:
+                raise DraftServiceError("Upload a readable photo", 415) from exc
+            rejection, verdict = (None,None) if protected_photo else assess_photo(**photo_inputs)
+            seen = str((verdict or {}).get("seen") or "")
+            quality = (verdict or {}).get("quality_ok")
+            cues = (verdict or {}).get("landmark_cues")
+            summary = IntakeImageSummary(
+                image_hash=image_hash, issue_visible=False if verdict and verdict.get("matches") is False else None,
+                scene_summary=scrub_text(seen)[:500], quality_ok=quality if isinstance(quality,bool) else None,
+                landmark_cues=[scrub_text(str(cue))[:48] for cue in cues[:8] if scrub_text(str(cue)).strip()]
+                if isinstance(cues,list) else [],
+            )
+            image_metadata = (summary.model_dump(),pixel_hash,
+                              "ASSESSED" if verdict and summary.quality_ok is True else "INCONCLUSIVE" if verdict else "UNAVAILABLE",
+                              verdict.get("model") if verdict else None)
+        else:
+            rejection = None if protected_photo else rejection_for_photo(**photo_inputs)
         if rejection:
             raise DraftServiceError(rejection, 422)
         store = get_attachment_store()
@@ -777,6 +819,8 @@ class DraftService:
         if not callable(adder):
             raise DraftServiceError("Attachment storage is unavailable", 500)
         adder(record)
+        if image_metadata and hasattr(self._repo,"save_image_summary"):
+            self._repo.save_image_summary(record.id,*image_metadata)
         draft.images_prompted = True
         draft.images_skipped = False
         draft.ext_metadata["images_prompted"] = True
@@ -1025,10 +1069,14 @@ class DraftService:
             return FeedbackResponse(grievance_id=grievance_id, status=g.status)
         if g.status not in _DISPUTE_ALLOWED and not (dispute and g.status == GrievanceStatus.CLOSED):
             raise DraftServiceError("Only resolved cases can receive resolution feedback", 409)
-        if dispute and g.dispute_count and self._repo.has_resolution_proof(grievance_id):
+        from domain.incident_desk import enabled as incident_desks_enabled
+
+        if not incident_desks_enabled() and dispute and g.dispute_count and self._repo.has_resolution_proof(grievance_id):
             raise DraftServiceError("The department has supplied photo proof. This case cannot be reopened again.", 409)
+        if incident_desks_enabled() and g.status == GrievanceStatus.PARTIALLY_RESOLVED:
+            raise DraftServiceError("Work is still in progress", 409)
         status = GrievanceStatus.DISPUTED if dispute else GrievanceStatus.CLOSED
-        if not self._repo.apply_feedback(g, status):
+        if not self._repo.apply_feedback(g, status, note=req.note):
             raise DraftServiceError("The case changed. Refresh and try again.", 409)
         return FeedbackResponse(grievance_id=grievance_id, status=status, accepted=True)
 

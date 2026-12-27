@@ -71,6 +71,7 @@ def post_deepseek_chat(
     model: str | None = None,
     json_mode: bool = True,
     max_tokens: int = 1024,
+    images: tuple[str, ...] = (),
 ):
     """POST a JSON chat completion, rotating keys on quota/auth failure."""
     import httpx
@@ -87,7 +88,11 @@ def post_deepseek_chat(
                 "role": "system",
                 "content": "Return a single JSON object only. Do not wrap it in markdown.",
             },
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": (
+                [{"type":"text","text":prompt}, *[
+                    {"type":"image_url","image_url":{"url":image}} for image in images
+                ]] if images else prompt
+            )},
         ],
         "stream": False,
         "max_tokens": max_tokens,

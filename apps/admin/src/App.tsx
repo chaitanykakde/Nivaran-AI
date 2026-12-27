@@ -1,7 +1,8 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { ActionToast } from './components/common'
 import { useAuth } from './lib/auth'
+import { LOCAL_DEMO } from './lib/config'
 import { useLiveUpdates } from './lib/live'
 import { useI18n } from './i18n'
 import Login from './pages/Login'
@@ -12,6 +13,8 @@ import Incidents from './pages/Incidents'
 import Cases from './pages/Cases'
 import Logs from './pages/Logs'
 import Settings from './pages/Settings'
+import IncidentDesks from './pages/IncidentDesks'
+import PublicAILogs from './pages/PublicAILogs'
 
 /** Full-screen boot splash shown while auto sign-in is in flight. */
 function BootSplash() {
@@ -29,9 +32,15 @@ function BootSplash() {
 export default function App() {
   const { status, session, isSuperAdmin } = useAuth()
   useLiveUpdates(session?.token)
+  const location = useLocation()
+  if (/^\/public\/ai-logs(?:\/|$)/.test(location.pathname)) return <Routes><Route path="/public/ai-logs/:code?" element={<PublicAILogs />} /></Routes>
 
   if (status === 'booting') return <BootSplash />
   if (status === 'anon' || !session) return <Login />
+  const incidentDesks = LOCAL_DEMO || import.meta.env.VITE_INCIDENT_DESKS === 'true'
+  if (incidentDesks && (session.role === 'RESOLVING_OFFICER' || session.role === 'OFFICER')) {
+    return <IncidentDesks central={session.role === 'RESOLVING_OFFICER'} />
+  }
 
   // Super Admin lands on analytics; officers land on the incident queue.
   const home = isSuperAdmin ? '/dashboard' : '/incidents'

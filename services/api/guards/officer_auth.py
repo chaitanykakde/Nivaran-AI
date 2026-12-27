@@ -38,8 +38,14 @@ class OfficerPrincipal:
         return self.role == "SUPER_ADMIN_READONLY"
 
 
+def _legacy_allowed() -> bool:
+    return os.getenv("NIVARAN_ALLOW_LEGACY_OFFICER_TOKEN") == "1" or bool(os.getenv("PYTEST_CURRENT_TEST"))
+
+
 def _secret() -> bytes:
-    raw = os.environ.get("OFFICER_JWT_SECRET") or os.environ.get("OFFICER_API_TOKEN") or ""
+    raw = os.environ.get("OFFICER_JWT_SECRET")
+    if not raw and _legacy_allowed():
+        raw = os.environ.get("OFFICER_API_TOKEN")
     if not raw:
         raise HTTPException(status_code=503, detail="Officer auth is not configured")
     return raw.encode("utf-8")
@@ -118,7 +124,7 @@ def authenticate(username: str, password: str) -> OfficerPrincipal:
 
     # Offline/dev fallback: shared token username is unused; password must match OFFICER_API_TOKEN.
     expected = os.environ.get("OFFICER_API_TOKEN")
-    if not expected or password != expected:
+    if not _legacy_allowed() or not expected or not hmac.compare_digest(password, expected):
         raise HTTPException(status_code=403, detail="invalid officer credentials")
     if username == "superadmin":
         return OfficerPrincipal("offline-super", username, "SUPER_ADMIN", None, None, False)
@@ -143,6 +149,8 @@ def require_officer(authorization: str | None = Header(default=None)) -> Officer
     raw = authorization[7:].strip()
     # Backward-compatible shared token for existing tests.
     if token_env and raw == token_env:
+        if not _legacy_allowed():
+            raise HTTPException(status_code=403, detail="Shared officer token is disabled")
         return OfficerPrincipal("shared-officer", "shared-officer", "OFFICER", None, None, True)
     if token_env and "." not in raw:
         raise HTTPException(status_code=403, detail="invalid officer token")

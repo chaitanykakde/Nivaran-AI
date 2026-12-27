@@ -129,6 +129,8 @@ class AttachmentRecord:
     kind: str = "citizen"
     uploaded_by: str | None = None
     caption: str | None = None
+    incident_id: str | None = None
+    work_order_id: str | None = None
 
 
 @dataclass

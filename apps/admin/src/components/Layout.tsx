@@ -95,7 +95,7 @@ function UserCard() {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3 w-3" />
-            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Resolving Officer' : t.live.officer}
+            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Addressal Officer (Central Desk)' : t.live.officer}
           </div>
         </div>
       </div>

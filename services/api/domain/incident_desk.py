@@ -1,0 +1,255 @@
+"""Transactional incident desk operations. Callers keep one transaction per request."""
+from __future__ import annotations
+
+import os
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+
+from guards.officer_auth import OfficerPrincipal, require_officer_write
+from security import scrub_text
+
+
+def enabled() -> bool:
+    return os.getenv("NIVARAN_INCIDENT_DESKS", "0") == "1"
+
+
+def reject_legacy_workflow() -> None:
+    if enabled():
+        raise HTTPException(403, "Use the incident desk for assignment and resolution")
+
+
+def central(principal: OfficerPrincipal, *, write: bool = False) -> None:
+    if not (principal.is_resolving_officer or principal.is_super_admin):
+        raise HTTPException(403, "Addressal Officer access required")
+    if write:
+        require_officer_write(principal)
+
+
+def department(principal: OfficerPrincipal) -> None:
+    if principal.role != "OFFICER" or not principal.department_id:
+        raise HTTPException(403, "Department Resolver Officer access required")
+
+
+def incident(db, code: str, *, lock: bool = False):
+    row = db.execute(
+        "SELECT * FROM incidents WHERE incident_code=%s" + (" FOR UPDATE" if lock else ""), (code,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Incident not found")
+    return row
+
+
+def protected(db, row) -> bool:
+    return bool(row["is_private_isolated"] or db.execute(
+        "SELECT 1 FROM grievances WHERE incident_id=%s AND (sensitive OR identity_hiding) LIMIT 1",
+        (row["incident_id"],),
+    ).fetchone())
+
+
+def central_incident(db, code: str, principal: OfficerPrincipal, *, write: bool = False):
+    central(principal, write=write)
+    row = incident(db, code, lock=write)
+    if protected(db, row) and not principal.can_view_sensitive:
+        raise HTTPException(403, "Protected incident access required")
+    return row
+
+
+def order(db, order_id: UUID, principal: OfficerPrincipal, *, lock: bool = False):
+    department(principal)
+    # Lock the parent before its orders, matching central approval and transfers.
+    row = db.execute(
+        """SELECT w.*, i.incident_code, i.work_round AS current_round
+           FROM incident_work_orders w JOIN incidents i USING (incident_id) WHERE w.id=%s""",
+        (order_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Work order not found")
+    if row["department_id"] != principal.department_id or (
+        principal.taluka_scope and row["taluka_id"] != principal.taluka_scope
+    ):
+        raise HTTPException(403, "Outside work-order scope")
+    if lock:
+        incident(db, row["incident_code"], lock=True)
+        row = db.execute(
+            """SELECT w.*, i.incident_code, i.work_round AS current_round
+               FROM incident_work_orders w JOIN incidents i USING (incident_id)
+               WHERE w.id=%s FOR UPDATE OF w""", (order_id,),
+        ).fetchone()
+        if row["department_id"] != principal.department_id or (
+            principal.taluka_scope and row["taluka_id"] != principal.taluka_scope
+        ):
+            raise HTTPException(403, "Outside work-order scope")
+    if row["status"] == "RETURNED" or row["work_round"] != row["current_round"]:
+        raise HTTPException(403, "Work order is no longer assigned")
+    return row
+
+
+def audit(db, row, principal: OfficerPrincipal, action: str, **metadata) -> None:
+    db.execute(
+        """INSERT INTO audit_logs(actor,actor_type,actor_id,incident_id,action,reason_code,metadata)
+           VALUES (%s,'HUMAN_OFFICER',%s,%s,%s,%s,%s)""",
+        (principal.username, principal.user_id, row["incident_id"], f"officer.{action}",
+         action.upper(), Jsonb(metadata)),
+    )
+
+
+def work_orders(db, incident_id, round_number):
+    return db.execute(
+        "SELECT * FROM incident_work_orders WHERE incident_id=%s AND work_round=%s ORDER BY created_at,id",
+        (incident_id, round_number),
+    ).fetchall()
+
+
+def add_orders(db, row, principal, departments, instructions, redacted, proof_required=True, *, automated=False):
+    if row["routing_lane"] != ("AI_LANE" if automated else "HUMAN_QUEUE") or row["status"] not in ("OPEN", "IN_REVIEW", "REOPENED"):
+        raise HTTPException(409, "Incident must be in central human review")
+    if work_orders(db, row["incident_id"], row["work_round"]):
+        raise HTTPException(409, "This incident already has work orders for this review")
+    found = db.execute("SELECT department_id FROM department_directory WHERE department_id=ANY(%s)", (departments,)).fetchall()
+    if len(found) != len(departments):
+        raise HTTPException(422, "Unknown department")
+    joint_id = None
+    if len(departments) > 1:
+        joint_id = db.execute(
+            """INSERT INTO joint_work_orders(incident_id,created_by) VALUES (%s,%s)
+               ON CONFLICT (incident_id) DO UPDATE SET status='ACTIVE',updated_at=now() RETURNING id""",
+            (row["incident_id"], principal.username),
+        ).fetchone()["id"]
+    for dept in departments:
+        db.execute(
+            """INSERT INTO incident_work_orders(incident_id,joint_work_order_id,work_round,department_id,
+                   taluka_id,instructions,is_redacted,due_at,proof_required)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (row["incident_id"], joint_id, row["work_round"], dept, row["taluka_id"],
+             scrub_text(instructions), redacted or protected(db, row), row["sla_deadline"], proof_required),
+        )
+    db.execute(
+        "UPDATE incidents SET status='WAITING_ON_DEPT', department_id=%s, joint_work_order=%s, updated_at=now() WHERE incident_id=%s",
+        ("D020" if joint_id else departments[0], bool(joint_id), row["incident_id"]),
+    )
+    # Keep the old assignment gate closed. Only the incident work-order scope grants access.
+    db.execute(
+        """UPDATE grievances SET status='WAITING_ON_DEPT',routing_lane=%s,
+           solver_path=%s, updated_at=now() WHERE incident_id=%s AND NOT is_historical""",
+        ("AI_LANE" if automated else "HUMAN_QUEUE", "AI" if automated else "HUMAN", row["incident_id"]),
+    )
+    if not automated:
+        audit(db, row, principal, "incident_dispatch", departments=departments, joint=bool(joint_id))
+    if not automated and os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+        brief = {"expected_solution":scrub_text(instructions),"requires_visual_proof":proof_required,
+                 "department_checklists":{dept:[{"id":"assigned-work","requirement":scrub_text(instructions),
+                     "evidence_kind":"VISUAL" if proof_required else "DOCUMENTED"}] for dept in departments}}
+        db.execute(
+            """INSERT INTO incident_agent_memory(incident_id,work_round,brief_version,verification_brief)
+               VALUES (%s,%s,1,%s) ON CONFLICT DO NOTHING""",
+            (row["incident_id"],row["work_round"],Jsonb(brief)),
+        )
+    return work_orders(db, row["incident_id"], row["work_round"])
+
+
+def transfer(db, row, principal, reason, department_id=None):
+    if row["status"] in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK"):
+        raise HTTPException(409, "Resolved incident cannot be transferred")
+    count = row["transfer_count"] + 1
+    dest = "D020" if count >= 2 else department_id or row["department_id"]
+    if not db.execute("SELECT 1 FROM department_directory WHERE department_id=%s", (dest,)).fetchone():
+        raise HTTPException(422, "Unknown department")
+    db.execute(
+        """UPDATE incident_work_orders SET status='RETURNED',updated_at=now()
+           WHERE incident_id=%s AND work_round=%s AND status IN ('ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED')""",
+        (row["incident_id"], row["work_round"]),
+    )
+    db.execute("UPDATE joint_work_orders SET status='SUPERSEDED',updated_at=now() WHERE incident_id=%s", (row["incident_id"],))
+    db.execute(
+        """UPDATE incidents SET transfer_count=%s, department_id=%s, work_round=work_round+1,
+           status='IN_REVIEW', routing_lane='HUMAN_QUEUE', joint_work_order=false, updated_at=now() WHERE incident_id=%s""",
+        (count, dest, row["incident_id"]),
+    )
+    db.execute(
+        """UPDATE grievances SET status='IN_REVIEW',routing_lane='HUMAN_QUEUE',solver_path='HUMAN',
+           routing_reason_code=%s,updated_at=now() WHERE incident_id=%s AND NOT is_historical""",
+        ("D020_TRANSFER_ESCALATION" if count >= 2 else "CENTRAL_TRANSFER_REVIEW", row["incident_id"]),
+    )
+    audit(db, row, principal, "incident_transfer", reason=scrub_text(reason), department_id=dest, transfer_count=count)
+    return {"transfer_count": count, "department_id": dest, "status": "IN_REVIEW"}
+
+
+def approve(db, row, principal, note):
+    orders = work_orders(db, row["incident_id"], row["work_round"])
+    if row["status"] not in ("WAITING_ON_DEPT", "WORK_COMPLETED", "READY_FOR_CENTRAL_APPROVAL") or not orders or any(
+        w["status"] not in ("WORK_COMPLETED", "WAIVED", "VERIFIED_PASS") for w in orders
+    ):
+        raise HTTPException(409, "Complete or waive all current work orders before approval")
+    members = db.execute(
+        """SELECT grievance_id, disputed_at, status FROM grievances
+           WHERE incident_id=%s AND NOT is_historical FOR UPDATE""", (row["incident_id"],),
+    ).fetchall()
+    if not members:
+        raise HTTPException(409, "Incident has no active citizen records")
+    # A mixed protected cluster must be corrected before a whole-incident approval.
+    if len(members) > 1 and protected(db, row):
+        raise HTTPException(409, "Split protected grievances before approval")
+    for member in members:
+        if member["disputed_at"] and not db.execute(
+            """SELECT 1 FROM grievance_attachments a JOIN incident_work_orders w ON w.id=a.work_order_id
+               WHERE a.incident_id=%s AND w.work_round=%s AND w.status IN ('WORK_COMPLETED','VERIFIED_PASS')
+                 AND a.kind='resolution_proof' AND a.uploaded_at > %s""",
+            (row["incident_id"], row["work_round"], member["disputed_at"]),
+        ).fetchone():
+            raise HTTPException(409, "Fresh re-inspection proof is required")
+    if any("human_verification_disposition" in order for order in orders):
+        db.execute(
+            """UPDATE incident_work_orders SET human_verification_disposition=%s
+               WHERE incident_id=%s AND work_round=%s AND status='WORK_COMPLETED'""",
+            (scrub_text(note),row["incident_id"],row["work_round"]),
+        )
+    db.execute(
+        "UPDATE incidents SET status='RESOLVED_PENDING_ACK',resolved_at=now(),updated_at=now() WHERE incident_id=%s",
+        (row["incident_id"],),
+    )
+    db.execute("UPDATE joint_work_orders SET status='COMPLETED',updated_at=now() WHERE incident_id=%s AND status='ACTIVE'", (row["incident_id"],))
+    db.execute(
+        """UPDATE grievances SET status='RESOLVED_PENDING_ACK',resolution_text=%s,
+           resolution_actor='HUMAN_OFFICER',resolved_at=now(),updated_at=now()
+           WHERE incident_id=%s AND NOT is_historical""",
+        (scrub_text(note), row["incident_id"]),
+    )
+    for member in members:
+        gid = member["grievance_id"]
+        db.execute(
+            """INSERT INTO outbox_events (idempotency_key,event_type,aggregate_type,aggregate_id,payload)
+               VALUES (%s,'CITIZEN_NOTIFY','GRIEVANCE',%s,%s) ON CONFLICT DO NOTHING""",
+            (f"incident-approval:{row['incident_id']}:{row['work_round']}:{gid}", gid,
+             Jsonb({"grievance_id": gid, "template": "CONFIRMATION_REQUEST"})),
+        )
+    audit(db, row, principal, "incident_approve_resolution", receipts=[m["grievance_id"] for m in members])
+    return {"status":"RESOLVED_PENDING_ACK","grievance_ids":[m["grievance_id"] for m in members]}
+
+
+def split_member(db, row, member, *, dispute=False):
+    new_id = db.execute(
+        "SELECT incident_desk_allocate(g,%s) AS id FROM grievances g WHERE grievance_id=%s",
+        (row["incident_id"], member["grievance_id"]),
+    ).fetchone()["id"]
+    code = db.execute("SELECT incident_code FROM incidents WHERE incident_id=%s", (new_id,)).fetchone()["incident_code"]
+    if not dispute:
+        db.execute("UPDATE incidents SET status='IN_REVIEW' WHERE incident_id=%s", (new_id,))
+    db.execute(
+        """UPDATE grievances SET incident_id=%s,duplicate_cluster_id=%s,routing_lane='HUMAN_QUEUE',
+           routing_reason_code=%s,solver_path='HUMAN',updated_at=now(),
+           ext_metadata=jsonb_set(ext_metadata,'{department_assignment_pending}','true')
+           WHERE grievance_id=%s""",
+        (new_id, code, "DISPUTE_REOPEN" if dispute else "CENTRAL_SPLIT", member["grievance_id"]),
+    )
+    db.execute(
+        """UPDATE incidents SET member_count=(SELECT count(*) FROM grievances WHERE incident_id=%s)
+           WHERE incident_id=%s""",
+        (row["incident_id"], row["incident_id"]),
+    )
+    return {"incident_id": new_id, "incident_code": code}
+
+
+def safe_alias() -> str:
+    return f"ANON-{uuid4().hex[:12].upper()}"

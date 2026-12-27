@@ -79,6 +79,29 @@ def _route_rows(conn, rows) -> int:
         if record is None:
             cols = [d.name for d in conn.execute("SELECT * FROM grievances LIMIT 0").description]
             record = dict(zip(cols, grievance))
+        incident_mode = os.getenv("NIVARAN_INCIDENT_DESKS") == "1"
+        incident = None
+        if incident_mode and record.get("incident_id"):
+            incident = conn.execute(
+                """SELECT routing_lane,ai_taken_over_at FROM incidents
+                   WHERE incident_id=%s FOR UPDATE""", (record["incident_id"],),
+            ).fetchone()
+            record = conn.execute("SELECT * FROM grievances WHERE grievance_id=%s FOR UPDATE",(gid,)).fetchone()
+            if not isinstance(record, dict):
+                cols = [d.name for d in conn.execute("SELECT * FROM grievances LIMIT 0").description]
+                record = dict(zip(cols, record))
+        if incident_mode and record.get("incident_id") and os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+            from psycopg.rows import dict_row
+            from services.tools.policy import route
+
+            with conn.cursor(row_factory=dict_row) as cursor:
+                parent = cursor.execute(
+                    "SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE", (record["incident_id"],),
+                ).fetchone()
+                if parent and parent["status"] in ("OPEN", "IN_REVIEW", "REOPENED") and route(cursor, parent):
+                    cursor.execute("UPDATE outbox_events SET status='SENT',sent_at=now() WHERE event_id=%s", (event_id,))
+                    processed += 1
+            continue
         disputed = record.get("status") in {"DISPUTED", "REOPENED"}
         if record.get("routing_lane") and not disputed:
             conn.execute(
@@ -154,6 +177,37 @@ def _route_rows(conn, rows) -> int:
             """,
             (lane, reason, gid),
         )
+        if incident_mode and incident:
+            parent_lane, taken_over = (
+                (incident["routing_lane"],incident["ai_taken_over_at"])
+                if isinstance(incident,dict) else incident
+            )
+            if parent_lane=="HUMAN_QUEUE" or taken_over:
+                lane,reason="HUMAN_QUEUE","INCIDENT_HUMAN_REVIEW"
+            sibling_state=conn.execute(
+                """SELECT bool_or(routing_lane='HUMAN_QUEUE' OR sensitive OR identity_hiding
+                           OR needs_location_triage OR status IN ('DISPUTED','REOPENED')) AS human,
+                          bool_and(routing_lane IS NOT DISTINCT FROM 'AI_LANE') AS all_ai,count(*) AS n
+                   FROM grievances WHERE incident_id=%s AND NOT is_historical""",(record["incident_id"],),
+            ).fetchone()
+            human,all_ai,count = tuple(sibling_state.values()) if isinstance(sibling_state,dict) else sibling_state
+            if human or lane=="HUMAN_QUEUE" or count>1:
+                if lane!="HUMAN_QUEUE":
+                    reason="INCIDENT_HUMAN_REVIEW"
+                lane="HUMAN_QUEUE"
+                conn.execute(
+                    """UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true,
+                       routing_reason_code=COALESCE(routing_reason_code,%s),
+                       status=CASE WHEN status='SUBMITTED' THEN 'IN_REVIEW' ELSE status END
+                       WHERE incident_id=%s AND NOT is_historical""",(reason,record["incident_id"]),
+                )
+                conn.execute("UPDATE grievances SET routing_reason_code=%s WHERE grievance_id=%s",(reason,gid))
+            elif not all_ai:
+                lane=None
+            conn.execute(
+                "UPDATE incidents SET routing_lane=%s,provisional=false,updated_at=now() WHERE incident_id=%s",
+                (lane,record["incident_id"]),
+            )
         conn.execute(
             """
             INSERT INTO audit_logs (actor, actor_type, actor_id, action, grievance_id, reason_code, metadata)

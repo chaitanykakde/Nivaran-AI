@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -66,6 +67,10 @@ class EnrichmentPipeline:
     def __init__(self, *, embedding_provider=None, catalog: CatalogProvider | None = None) -> None:
         self.embeddings = embedding_provider or get_embedding_provider()
         self.catalog = catalog
+        self._embed_cached = lru_cache(maxsize=256)(self._embed)
+
+    def _embed(self, version: str, text: str) -> tuple[float, ...]:
+        return tuple(self.embeddings.embed(text))
 
     def process_event(self, conn, event, *, message_id: str, worker_name: str = "enrichment-worker") -> EnrichmentResult:
         if conn is None:
@@ -138,7 +143,8 @@ class EnrichmentPipeline:
             vector = _parse_vector(record.get("embedding"))
         else:
             try:
-                vector = self.embeddings.embed(embed_input)
+                vector = (list(self._embed_cached(EMBEDDING_VERSION, embed_input))
+                          if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1" else self.embeddings.embed(embed_input))
             except Exception:
                 logger.exception("embedding failed grievance_id=%s", gid)
                 conn.execute(
@@ -147,6 +153,12 @@ class EnrichmentPipeline:
                 )
                 raise
 
+        metrics = None
+        if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+            from incident_metrics import start_metrics
+
+            metrics = start_metrics(decision.category_id, taluka_id, decision.department_id,
+                                    to_pgvector_literal(vector) if vector else None, EMBEDDING_VERSION)
         rag = retrieve_tiered(
             conn,
             vector,
@@ -177,6 +189,7 @@ class EnrichmentPipeline:
         occurred_at = record.get("submitted_at") or datetime.now(timezone.utc)
 
         advisory_xact_lock(conn, cluster_taluka, decision.category_id)
+        original_incident = record.get("incident_id")
         incident_code, link_type, incident_uuid, cluster_meta = self._match_or_create_incident(
             conn,
             grievance_id=gid,
@@ -249,6 +262,20 @@ class EnrichmentPipeline:
                 gid,
             ),
         )
+        if original_incident and str(original_incident) != str(incident_uuid):
+            conn.execute(
+                """UPDATE incidents SET member_count=0 WHERE incident_id=%s AND provisional
+                   AND NOT EXISTS (SELECT 1 FROM grievances WHERE incident_id=%s)""",
+                (original_incident, original_incident),
+            )
+        if metrics:
+            recurrence, workload = (future.result(timeout=2) for future in metrics)
+            snapshot = {**recurrence, **workload, "sla_days": decision.sla_days}
+            conn.execute(
+                """UPDATE incidents SET recurrence_count=%s,is_chronic_hotspot=%s,
+                   enrichment_snapshot=%s::jsonb,enriched_at=now() WHERE incident_id=%s""",
+                (recurrence["recurrence_count"],recurrence["recurrence_count"]>=3,json.dumps(snapshot),incident_uuid),
+            )
         payload = {
             "schema_version": "1.0",
             "idempotency_key": f"route:{gid}:v1",
@@ -363,6 +390,9 @@ class EnrichmentPipeline:
                    ) AS complaint_text
             FROM incidents i
             WHERE i.taluka_id = %s AND i.category_id = %s
+              AND NOT i.provisional AND i.ai_taken_over_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM incident_work_orders w
+                              WHERE w.incident_id=i.incident_id AND w.work_round=i.work_round)
               AND i.status IN ('OPEN', 'IN_REVIEW', 'PARTIALLY_RESOLVED', 'REOPENED')
             """,
             (taluka_id, category_id),
@@ -423,23 +453,33 @@ class EnrichmentPipeline:
         }
         if decision.action == "ATTACH_ACTIVE" and decision.incident_id:
             row = conn.execute(
-                "SELECT member_count, centroid_embedding FROM incidents WHERE incident_id = %s FOR UPDATE",
+                """SELECT i.member_count, i.centroid_embedding FROM incidents i
+                   WHERE i.incident_id=%s AND i.status IN ('OPEN','IN_REVIEW','PARTIALLY_RESOLVED','REOPENED')
+                     AND i.ai_taken_over_at IS NULL AND NOT EXISTS (
+                         SELECT 1 FROM incident_work_orders w WHERE w.incident_id=i.incident_id AND w.work_round=i.work_round
+                     ) FOR UPDATE""",
                 (decision.incident_id,),
             ).fetchone()
-            count = row[0] if not isinstance(row, dict) else row["member_count"]
-            centroid = _parse_vector(row[1] if not isinstance(row, dict) else row["centroid_embedding"])
-            new_centroid = update_centroid(centroid, vector, count) if vector else centroid
-            conn.execute(
-                """
-                UPDATE incidents
-                SET member_count = member_count + 1,
-                    centroid_embedding = CASE WHEN %s THEN %s::vector ELSE centroid_embedding END,
-                    updated_at = NOW()
-                WHERE incident_id = %s
-                """,
-                (bool(new_centroid), to_pgvector_literal(new_centroid) if new_centroid else None, decision.incident_id),
-            )
-            return decision.incident_code or "", decision.reason_code, decision.incident_id, meta
+            if row:
+                count = row[0] if not isinstance(row, dict) else row["member_count"]
+                centroid = _parse_vector(row[1] if not isinstance(row, dict) else row["centroid_embedding"])
+                new_centroid = update_centroid(centroid, vector, count) if vector else centroid
+                conn.execute(
+                    """
+                    UPDATE incidents
+                    SET member_count = member_count + 1,
+                        centroid_embedding = CASE WHEN %s THEN %s::vector ELSE centroid_embedding END,
+                        updated_at = NOW()
+                    WHERE incident_id = %s
+                    """,
+                    (bool(new_centroid), to_pgvector_literal(new_centroid) if new_centroid else None, decision.incident_id),
+                )
+                if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+                    conn.execute(
+                        "UPDATE incidents SET workflow_version=workflow_version+1 WHERE incident_id=%s",
+                        (decision.incident_id,),
+                    )
+                return decision.incident_code or "", decision.reason_code, decision.incident_id, meta
 
         seq_row = conn.execute("SELECT nextval('incident_code_seq') AS seq").fetchone()
         seq = seq_row["seq"] if isinstance(seq_row, dict) else seq_row[0]

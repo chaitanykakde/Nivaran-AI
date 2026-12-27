@@ -348,7 +348,58 @@ class PostgresRepository(Repository):
     def has_resolution_proof(self, grievance_id: str) -> bool:
         return any(a.kind == "resolution_proof" for a in self.list_attachments_for_grievance(grievance_id))
 
-    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus) -> bool:
+    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus, *, note: str | None = None) -> bool:
+        from domain.incident_desk import enabled, split_member
+        from security import scrub_text
+
+        if enabled():
+            gid = grievance.grievance_id
+            disputed = status == GrievanceStatus.DISPUTED
+            with self._conn() as c, c.transaction():
+                incident = c.execute(
+                    """SELECT i.* FROM incidents i JOIN grievances g USING (incident_id)
+                       WHERE g.grievance_id=%s FOR UPDATE OF i""", (gid,),
+                ).fetchone()
+                if not incident:
+                    return False
+                row = c.execute(
+                    """UPDATE grievances SET status=%s, citizen_feedback=%s,
+                       updated_at=now(), dispute_count=dispute_count+%s,
+                       dispute_reason=CASE WHEN %s THEN %s ELSE dispute_reason END,
+                       disputed_at=CASE WHEN %s THEN now() ELSE disputed_at END
+                       WHERE grievance_id=%s AND status=%s AND dispute_count=%s AND incident_id=%s
+                       RETURNING grievance_id""",
+                    (_s(status), "NOT_SATISFIED" if disputed else "SATISFIED", int(disputed),
+                     disputed, scrub_text((note or "Citizen disputed the reported resolution.")[:1500]), disputed,
+                     gid,_s(grievance.status),grievance.dispute_count,incident["incident_id"]),
+                ).fetchone()
+                if not row:
+                    return False
+                if disputed and incident["member_count"] > 1:
+                    split_member(c, incident, row, dispute=True)
+                    if not c.execute("""SELECT 1 FROM grievances WHERE incident_id=%s
+                                        AND NOT is_historical AND status<>'CLOSED'""",
+                                     (incident["incident_id"],)).fetchone():
+                        c.execute("UPDATE incidents SET status='CLOSED',updated_at=now() WHERE incident_id=%s",
+                                  (incident["incident_id"],))
+                elif disputed:
+                    c.execute("""UPDATE incidents SET status='REOPENED',routing_lane='HUMAN_QUEUE',
+                                  work_round=work_round+1,resolved_at=NULL,joint_work_order=false,updated_at=now()
+                                  WHERE incident_id=%s""",(incident["incident_id"],))
+                    c.execute("UPDATE joint_work_orders SET status='SUPERSEDED' WHERE incident_id=%s",
+                              (incident["incident_id"],))
+                    c.execute("""UPDATE grievances SET routing_lane='HUMAN_QUEUE',routing_reason_code='DISPUTE_REOPEN',
+                                  solver_path='HUMAN',human_review=true,resolved_at=NULL WHERE grievance_id=%s""",(gid,))
+                elif not c.execute("""SELECT 1 FROM grievances WHERE incident_id=%s
+                                       AND NOT is_historical AND status<>'CLOSED'""",(incident["incident_id"],)).fetchone():
+                    c.execute("UPDATE incidents SET status='CLOSED',updated_at=now() WHERE incident_id=%s",
+                              (incident["incident_id"],))
+                c.execute("""INSERT INTO audit_logs(actor,actor_type,action,grievance_id,incident_id)
+                             SELECT 'CITIZEN','SYSTEM_WORKER',%s,grievance_id,incident_id
+                             FROM grievances WHERE grievance_id=%s""",
+                          ("grievance.feedback.dispute" if disputed else "grievance.feedback.confirm",gid))
+                return True
+
         gid = grievance.grievance_id
         dispute = status == GrievanceStatus.DISPUTED
         with self._conn() as c, c.transaction():
@@ -473,6 +524,15 @@ class PostgresRepository(Repository):
             )
         return record
 
+    def save_image_summary(self, attachment_id, summary, pixel_hash, status, model):
+        with self._conn() as conn:
+            conn.execute(
+                """UPDATE grievance_attachments SET intake_image_summary=%s,image_sha256=%s,
+                   normalized_pixel_sha256=%s,image_summary_status=%s,image_summary_model=%s,image_summary_version=1
+                   WHERE id=%s AND kind='citizen'""",
+                (Json(summary),summary["image_hash"],pixel_hash,status,model,attachment_id),
+            )
+
     def _row_to_attachment(self, r: dict) -> AttachmentRecord:
         return AttachmentRecord(
             id=str(r["id"]),
@@ -485,6 +545,8 @@ class PostgresRepository(Repository):
             kind=r.get("kind") or "citizen",
             uploaded_by=r.get("uploaded_by"),
             caption=r.get("caption"),
+            incident_id=str(r["incident_id"]) if r.get("incident_id") else None,
+            work_order_id=str(r["work_order_id"]) if r.get("work_order_id") else None,
         )
 
     def get_attachment(self, attachment_id: str) -> AttachmentRecord | None:
@@ -501,6 +563,17 @@ class PostgresRepository(Repository):
         return [self._row_to_attachment(r) for r in rows]
 
     def list_attachments_for_grievance(self, grievance_id: str) -> list[AttachmentRecord]:
+        from domain.incident_desk import enabled
+
+        if enabled():
+            with self._conn() as c:
+                rows = c.execute(
+                    """SELECT a.* FROM grievance_attachments a JOIN grievances g ON g.grievance_id=%s
+                       WHERE a.grievance_id=g.grievance_id AND a.incident_id IS NULL
+                          OR a.kind='resolution_proof' AND a.incident_id=g.incident_id
+                       ORDER BY a.uploaded_at""", (grievance_id,),
+                ).fetchall()
+            return [self._row_to_attachment(row) for row in rows]
         with self._conn() as c:
             rows = c.execute(
                 "SELECT * FROM grievance_attachments WHERE grievance_id=%s ORDER BY uploaded_at",

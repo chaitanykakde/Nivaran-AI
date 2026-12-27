@@ -39,6 +39,9 @@ def reopen(
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     """Reopen a DISPUTED grievance back to human review (IN_REVIEW)."""
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     require_officer_write(principal)
     _require_case_scope(grievance_id, principal)
     g = get_service().officer_reopen(grievance_id)

@@ -37,7 +37,7 @@ for _extra in (
 
 from pg_store import PgResolutionStore, connect  # noqa: E402
 
-from nivaran_resolution.notifier import AuditNotifier  # noqa: E402
+from nivaran_resolution.notifier import AuditNotifier, SLA_NEAR_BREACH  # noqa: E402
 from nivaran_resolution.solver import ResolutionSolver  # noqa: E402
 
 from nivaran_catalog.tracing import record_span  # noqa: E402
@@ -106,17 +106,34 @@ def resolve_authorized_demo_case(conn, solver: ResolutionSolver, grievance: dict
 
 def resolve_grievance(grievance_id: str, *, force: bool = False) -> dict[str, Any] | None:
     """Solve one grievance. Returns the SolveOutcome dict, or None if skipped."""
+    if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+        return None
     with connect() as conn:
         store = PgResolutionStore(conn)
         grievance = store.get_grievance(grievance_id)
         if grievance is None:
             logger.warning("resolve: grievance %s not found", grievance_id)
             return None
+        incident_mode = os.getenv("NIVARAN_INCIDENT_DESKS") == "1"
+        incident_id = grievance.get("incident_id")
+        if incident_mode:
+            if not incident_id:
+                return None
+            parent = conn.execute(
+                """SELECT routing_lane,ai_taken_over_at,status,member_count FROM incidents
+                   WHERE incident_id=%s FOR UPDATE""",(incident_id,),
+            ).fetchone()
+            if (not parent or parent["routing_lane"]!="AI_LANE" or parent["ai_taken_over_at"]
+                or parent["status"] not in ("OPEN","IN_REVIEW") or parent["member_count"]!=1):
+                return None
+            grievance = conn.execute("SELECT * FROM grievances WHERE grievance_id=%s FOR UPDATE",(grievance_id,)).fetchone()
+            if not grievance or grievance["incident_id"]!=incident_id or grievance["routing_lane"]!="AI_LANE":
+                return None
         if grievance.get("solver_path") and not force:
             logger.info("resolve: grievance %s already has solver_path; skipping", grievance_id)
             return None
         solver = _build_solver(conn)
-        if (grievance.get("ext_metadata") or {}).get("department_assignment_pending"):
+        if incident_mode or (grievance.get("ext_metadata") or {}).get("department_assignment_pending"):
             if grievance.get("routing_lane") != "AI_LANE":
                 return None
             grievance = conn.execute(
@@ -131,6 +148,11 @@ def resolve_grievance(grievance_id: str, *, force: bool = False) -> dict[str, An
                 logger.exception("Synthetic action failed for %s", grievance_id)
                 solver.send_to_human_review(grievance_id, reason_code="ACTION_VERIFICATION_FAILED")
                 result = {"lane": "HUMAN_QUEUE", "verified": False}
+            if incident_mode:
+                conn.execute(
+                    "UPDATE incidents SET routing_lane=%s,status=%s,updated_at=now() WHERE incident_id=%s",
+                    (result["lane"], "RESOLVED_PENDING_ACK" if result["verified"] else "IN_REVIEW", incident_id),
+                )
             conn.commit()
             record_span(
                 str(grievance.get("draft_id") or grievance_id), "resolution.agent_result",
@@ -180,23 +202,46 @@ def sweep_sla(*, now: datetime | None = None, limit: int = 200) -> list[str]:
     now = now or datetime.now(timezone.utc)
     escalated: list[str] = []
     with connect() as conn:
-        store = PgResolutionStore(conn)
         rows = conn.execute(
             """
-            SELECT grievance_id FROM grievances
+            SELECT grievance_id, incident_id FROM grievances
             WHERE sla_due_at IS NOT NULL
               AND sla_due_at < %s
               AND sla_breached = FALSE
               AND status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK', 'DISPUTED')
-            ORDER BY sla_due_at ASC
+            ORDER BY incident_id, sla_due_at ASC
             LIMIT %s
             """,
             (now, limit),
         ).fetchall()
         solver = _build_solver(conn)
+        incident_mode = os.getenv("NIVARAN_INCIDENT_DESKS") == "1"
         for row in rows:
-            gid = row["grievance_id"] if isinstance(row, dict) else row[0]
-            solver.on_sla_breach(gid)
+            gid = row["grievance_id"]
+            if not incident_mode or row["incident_id"] is None:
+                solver.on_sla_breach(gid)
+                escalated.append(gid)
+                continue
+            incident_id = row["incident_id"]
+            parent = conn.execute(
+                "SELECT status FROM incidents WHERE incident_id=%s FOR UPDATE", (incident_id,),
+            ).fetchone()
+            if parent is None or parent["status"] in ("RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"):
+                continue
+            if not conn.execute(
+                """UPDATE grievances SET sla_breached=true WHERE grievance_id=%s AND incident_id=%s
+                   AND NOT sla_breached AND status NOT IN ('RESOLVED','CLOSED','RESOLVED_PENDING_ACK','DISPUTED')
+                   RETURNING grievance_id""",
+                (gid, incident_id),
+            ).fetchone():
+                continue
+            conn.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',updated_at=now() WHERE incident_id=%s", (incident_id,))
+            conn.execute(
+                """UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true,
+                   routing_reason_code='SLA_BREACH' WHERE incident_id=%s""", (incident_id,),
+            )
+            solver.notify_citizen(gid, SLA_NEAR_BREACH)
+            solver.write_audit_log("resolution.sla_escalate", grievance_id=gid, reason_code="SLA_BREACH")
             escalated.append(gid)
         conn.commit()
     return escalated

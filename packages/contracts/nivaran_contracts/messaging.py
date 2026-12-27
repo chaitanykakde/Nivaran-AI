@@ -9,6 +9,8 @@ the Part 2 policy gate.
 from __future__ import annotations
 
 import secrets
+from typing import Literal
+from uuid import UUID
 from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,3 +56,23 @@ __all__ = [
     "GrievanceSubmittedPayload",
     "GrievanceSubmittedEvent",
 ]
+
+
+class IncidentWorkflowEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1] = 1
+    incident_id: UUID
+    work_round: int = Field(ge=1)
+    workflow_version: int = Field(ge=1)
+
+
+class WorkOrderSubmitted(IncidentWorkflowEvent):
+    work_order_id: UUID
+    submission_version: int = Field(ge=1)
+
+
+class SlaWorkflowEvent(IncidentWorkflowEvent):
+    work_order_id: UUID
+    deadline_version: int = Field(ge=1)
+    tier: Literal["WATCH", "HIGH_RISK", "CRITICAL", "BREACHED"]
+    audience_key: str

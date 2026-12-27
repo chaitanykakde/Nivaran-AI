@@ -45,7 +45,7 @@ class Repository(ABC):
     @abstractmethod
     def has_resolution_proof(self, grievance_id: str) -> bool: ...
     @abstractmethod
-    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus) -> bool: ...
+    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus, *, note: str | None = None) -> bool: ...
     @abstractmethod
     def save_grievance(self, grievance: GrievanceRecord) -> GrievanceRecord: ...
 
@@ -149,7 +149,7 @@ class InMemoryRepository(Repository):
     def has_resolution_proof(self, grievance_id: str) -> bool:
         return any(a.kind == "resolution_proof" for a in self.list_attachments_for_grievance(grievance_id))
 
-    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus) -> bool:
+    def apply_feedback(self, grievance: GrievanceRecord, status: GrievanceStatus, *, note: str | None = None) -> bool:
         grievance.status = status
         if status == GrievanceStatus.DISPUTED:
             grievance.dispute_count += 1

@@ -144,6 +144,8 @@ def _connect(*, readonly: bool = False):
 
 
 def _scope_sql(principal: OfficerPrincipal, *, include_historical: bool = False) -> tuple[str, list[Any]]:
+    from domain.incident_desk import enabled
+
     clauses = ["TRUE" if include_historical else "g.is_historical = FALSE"]
     params: list[Any] = []
     if not principal.is_super_admin:
@@ -155,6 +157,7 @@ def _scope_sql(principal: OfficerPrincipal, *, include_historical: bool = False)
         if principal.taluka_scope:
             clauses.append("g.taluka_id = %s")
             params.append(principal.taluka_scope)
+    if enabled() or not principal.is_super_admin:
         if not principal.can_view_sensitive:
             clauses.append("g.sensitive = FALSE AND g.identity_hiding = FALSE")
     return " AND ".join(clauses), params
@@ -406,6 +409,9 @@ def edit_case(
 ) -> dict:
     """Super admin correction of what the citizen reported. Text is PII-scrubbed."""
     require_super_admin_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     from nivaran_catalog.provider import CatalogProvider
 
     from security import new_relay_alias, scrub_text
@@ -478,6 +484,9 @@ def resolve_one(
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         row = conn.execute(
             "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE FOR UPDATE",
@@ -534,6 +543,9 @@ def close_incident(
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     skipped: list[str] = []
     closed: list[str] = []
     with _connect() as conn:
@@ -751,6 +763,10 @@ def _enforce_proof_if_required(conn, record: dict) -> None:
 
 
 def _scope_grievance(principal: OfficerPrincipal, row: dict) -> None:
+    from domain.incident_desk import enabled
+
+    if enabled() and not principal.can_view_sensitive and (row.get("sensitive") or row.get("identity_hiding")):
+        raise HTTPException(status_code=403, detail="sensitive ticket hidden")
     if principal.is_super_admin:
         return
     if not principal.is_resolving_officer and (row.get("ext_metadata") or {}).get("department_assignment_pending"):
@@ -986,6 +1002,9 @@ def assign_one(
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     officer = req.officer_username or principal.username
     with _connect() as conn:
         row = conn.execute(
@@ -1017,6 +1036,9 @@ def reopen_one(
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         row = conn.execute(
             "SELECT * FROM grievances WHERE grievance_id = %s AND is_historical = FALSE",
@@ -1057,6 +1079,9 @@ def reopen_ai_review(
     grievance_id: str, req: AiReviewRequest, principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     if not (principal.is_resolving_officer or principal.is_super_admin):
         raise HTTPException(status_code=403, detail="central review required")
     with _connect() as conn:
@@ -1137,6 +1162,9 @@ def dispatch_field_team(
 ) -> dict:
     """dispatch_field_team: create/record a department work order (task)."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     from datetime import datetime, timedelta, timezone
 
     with _connect() as conn:
@@ -1207,6 +1235,9 @@ def set_task_status(
     """Department officer transitions a task. status=done triggers the AI
     confirmation step (request_citizen_confirmation / human-close for locked)."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         solver, store = _resolution_solver(conn)
         task = store.get_task(task_id)
@@ -1253,6 +1284,9 @@ def reroute_department(
 ) -> dict:
     """assign_department / reroute_department: set responsible_department_id + audit."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
         if (record.get("ext_metadata") or {}).get("department_assignment_pending"):
@@ -1329,6 +1363,9 @@ def start_protected_review(
 ) -> dict:
     """start_protected_review: open the human-only protected flow for a locked case."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
         if not (record.get("sensitive") or record.get("identity_hiding")):
@@ -1375,6 +1412,9 @@ def request_evidence(
 ) -> dict:
     """request_evidence: record an evidence request (audit only; no PII stored)."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         _load_scoped_grievance(conn, principal, grievance_id)
         _, store = _resolution_solver(conn)
@@ -1423,6 +1463,9 @@ def escalate_to_authority(
 ) -> dict:
     """escalate_to_authority: record an escalation + audit."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         _load_scoped_grievance(conn, principal, grievance_id)
         conn.execute(
@@ -1459,6 +1502,9 @@ async def upload_resolution_proof(
     Strictly unlocked only after the citizen has disputed the grievance once.
     """
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     from domain.attachment_store import MAX_BYTES, get_attachment_store, sniff_image_mime, strip_image_metadata
 
     data = await file.read(MAX_BYTES + 1)
@@ -1536,6 +1582,9 @@ def human_close(
     """write_resolution + close_ticket (human). Records resolution_text and
     resolution_actor=HUMAN_OFFICER. The only close path for locked cases."""
     require_officer_write(principal)
+    from domain.incident_desk import reject_legacy_workflow
+
+    reject_legacy_workflow()
     with _connect() as conn:
         record = _load_scoped_grievance(conn, principal, grievance_id)
         _enforce_proof_if_required(conn, record)

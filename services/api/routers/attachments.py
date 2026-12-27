@@ -10,6 +10,7 @@ from domain.attachment_store import get_attachment_store
 from domain.citizen_auth import optional_citizen
 from guards.auth import extract_stream_token, require_stream_token
 from guards.officer_auth import require_officer
+from domain import incident_desk as desk
 
 router = APIRouter(tags=["attachments"])
 
@@ -49,6 +50,51 @@ def _authorize_grievance_attachment(
         raise HTTPException(status_code=403, detail="sensitive attachment hidden")
 
 
+def _authorize_incident_attachment(record, request: Request, token: str | None, receipt: str | None):
+    from .officer import _connect
+
+    owner = optional_citizen(request)
+    with _connect() as db:
+        i = db.execute(
+            """SELECT i.* FROM incidents i WHERE i.incident_id=COALESCE(%s::uuid,
+               (SELECT g.incident_id FROM grievances g WHERE g.grievance_id=%s))""",
+            (record.incident_id, record.grievance_id),
+        ).fetchone()
+        if not i:
+            raise HTTPException(404, "Incident not found")
+        # Citizen before photos are visible only to their own submitter.
+        # Incident proof is visible to each citizen attached to that incident.
+        members = db.execute(
+            """SELECT grievance_id,citizen_id FROM grievances WHERE incident_id=%s
+               AND (%s OR grievance_id=%s)""",
+            (i["incident_id"], record.kind == "resolution_proof" and bool(record.incident_id), record.grievance_id),
+        ).fetchall()
+        repo = get_repo()
+        if owner and any(str(m["citizen_id"]) == owner.citizen_id for m in members):
+            return
+        if receipt and any(repo.verify_receipt(m["grievance_id"],receipt) for m in members):
+            return
+        header = request.headers.get("authorization") or (f"Bearer {token}" if token else None)
+        principal = require_officer(header)
+        if principal.is_super_admin or principal.is_resolving_officer:
+            if desk.protected(db,i) and not principal.can_view_sensitive:
+                raise HTTPException(403,"Protected incident access required")
+            return
+        desk.department(principal)
+        if record.work_order_id:
+            desk.order(db,record.work_order_id,principal)
+            return
+        if desk.protected(db,i) and not principal.can_view_sensitive:
+            raise HTTPException(403,"Protected incident access required")
+        permitted=db.execute(
+            """SELECT 1 FROM incident_work_orders WHERE incident_id=%s AND work_round=%s AND department_id=%s
+               AND (%s::text IS NULL OR taluka_id=%s) AND status<>'RETURNED' AND NOT is_redacted""",
+            (i["incident_id"],i["work_round"],principal.department_id,principal.taluka_scope,principal.taluka_scope),
+        ).fetchone()
+        if not permitted:
+            raise HTTPException(403,"Outside work-order attachment scope")
+
+
 def _serve(
     attachment_id: str,
     request: Request,
@@ -65,6 +111,8 @@ def _serve(
             raise HTTPException(status_code=404, detail="attachment not found")
         tok = extract_stream_token(request, stream_token)
         require_stream_token(repo, record.draft_id, tok)
+    elif desk.enabled():
+        _authorize_incident_attachment(record, request, token, receipt_token or request.headers.get("X-Case-Receipt"))
     else:
         _authorize_grievance_attachment(
             repo,

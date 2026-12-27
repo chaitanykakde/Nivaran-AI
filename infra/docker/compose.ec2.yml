@@ -135,3 +135,31 @@ services:
     depends_on:
       api:
         condition: service_started
+
+  planner:
+    profiles: ["incident-agents"]
+    image: nivaran-backend:latest
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
+    environment:
+      PYTHONPATH: /app:/app/services/api:/app/services/intake-agent/app
+    command: ["python", "services/planner-worker/worker.py"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  judge:
+    profiles: ["incident-agents"]
+    image: nivaran-backend:latest
+    restart: unless-stopped
+    env_file:
+      - /opt/nivaran/.env
+      - /opt/nivaran/.env.docker
+    environment:
+      PYTHONPATH: /app:/app/services/api:/app/services/intake-agent/app
+    command: ["python", "services/judge-worker/worker.py"]
+    depends_on:
+      api:
+        condition: service_healthy

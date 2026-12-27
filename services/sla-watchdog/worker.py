@@ -89,6 +89,13 @@ def flag_at_risk(conn, limit: int = 100, *, grievance_id: str | None = None) -> 
 
 
 def scan_once() -> int:
+    if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+        from psycopg.rows import dict_row
+        from services.tools.sla import scan_orders
+
+        with connect() as conn:
+            conn.row_factory = dict_row
+            return scan_orders(conn)
     marked = 0
     with connect() as conn:
         at_risk = flag_at_risk(conn)

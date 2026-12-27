@@ -38,9 +38,21 @@ def private_status(grievance_id: str, req: ReceiptStatusRequest) -> GrievanceSta
 
 
 @router.get("/{grievance_id}", response_model=GrievanceStatusResponse)
-def get_status(grievance_id: str) -> GrievanceStatusResponse:
-    """Public, read-only lookup by #GRV. No token, no identity exposed."""
-    return get_service().get_status(grievance_id)
+def get_status(grievance_id: str, request: Request) -> GrievanceStatusResponse:
+    """Public projection. Owners and private receipt holders can see protected details."""
+    result = get_service().get_status(grievance_id)
+    repo = get_repo()
+    record = repo.get_grievance(grievance_id)
+    if not (record and (record.sensitive or record.identity_hiding)):
+        return result
+    owner = optional_citizen(request)
+    receipt = request.headers.get("X-Case-Receipt")
+    if (owner and owner.citizen_id == record.citizen_id) or (receipt and repo.verify_receipt(grievance_id, receipt)):
+        return result
+    return GrievanceStatusResponse(
+        grievance_id=grievance_id, status=result.status,
+        submitted_at=result.submitted_at, last_update_at=result.last_update_at,
+    )
 
 
 @router.post("/{grievance_id}/feedback", response_model=FeedbackResponse)
