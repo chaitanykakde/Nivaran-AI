@@ -1,0 +1,238 @@
+{
+  "project_name": "Nivaran AI",
+  "project_type": "Agentic Municipal Grievance Management Platform",
+  "source_snapshot": {
+    "branch": "phase-2-test",
+    "commit": "e6df079",
+    "basis": "source review and recorded verification; no new backend test run for this summary"
+  },
+  "applicant": {
+    "name": "Vishal Bhutekar",
+    "role": null,
+    "dates": null,
+    "team_size": null,
+    "personal_component_ownership": "Confirm with applicant before making ownership-specific claims"
+  },
+  "links": {
+    "repository": "https://github.com/chaitanykakde/Nivaran-AI",
+    "citizen_demo": "https://dq8boqvd8dkmu.cloudfront.net/",
+    "admin_demo": "https://d397u3xd8kh7nq.cloudfront.net/",
+    "mcp_endpoint": "https://dq8boqvd8dkmu.cloudfront.net/mcp"
+  },
+  "summary": "AWS-hosted multilingual civic grievance platform with tool-using AI intake, catalog grounding, tiered RAG, asynchronous enrichment, deterministic routing, officer-supervised resolution, citizen tracking and feedback, verified-account email updates, and an OAuth-protected MCP interface.",
+  "problem": "Unstructured citizen reports need clarification, reliable categorization, correct assignment, accountable resolution and transparent follow-up.",
+  "languages": [
+    "English",
+    "Hindi",
+    "Marathi"
+  ],
+  "technologies": {
+    "backend": [
+      "Python",
+      "FastAPI",
+      "Pydantic",
+      "REST APIs",
+      "SSE"
+    ],
+    "ai": [
+      "LangGraph",
+      "goal-driven tool calling",
+      "DeepSeek adapter",
+      "Gemini adapter",
+      "structured model outputs",
+      "bounded agent loops",
+      "deterministic policy gates",
+      "human-in-the-loop workflows"
+    ],
+    "retrieval": [
+      "PostgreSQL 16",
+      "pgvector",
+      "vector similarity",
+      "pg_trgm lexical fallback",
+      "Gemini embedding adapter",
+      "deterministic mock embeddings"
+    ],
+    "citizen_client": [
+      "Flutter",
+      "Dart",
+      "Provider"
+    ],
+    "officer_client": [
+      "React",
+      "TypeScript",
+      "Vite",
+      "Tailwind CSS",
+      "React Router",
+      "Recharts"
+    ],
+    "cloud": [
+      "AWS S3",
+      "Amazon CloudFront",
+      "Amazon EC2",
+      "Amazon RDS",
+      "Amazon SQS",
+      "SQS dead-letter queues"
+    ],
+    "infrastructure": [
+      "Docker",
+      "Docker Compose",
+      "Terraform",
+      "Redis",
+      "PgBouncer",
+      "AWS CLI",
+      "GitHub Actions configuration"
+    ],
+    "integrations": [
+      "MCP Python SDK",
+      "FastMCP",
+      "Streamable HTTP",
+      "OAuth with PKCE",
+      "Deepgram speech",
+      "Brevo email",
+      "Gemini function bridge"
+    ],
+    "quality": [
+      "pytest",
+      "Flutter widget/controller/model tests",
+      "audit logs",
+      "Langfuse integration",
+      "versioned web assets",
+      "CloudFront invalidation"
+    ]
+  },
+  "workflow": [
+    "Sign in or choose anonymous filing",
+    "Describe issue via text or supported speech",
+    "Clarify missing fields and validate category/location",
+    "Optionally attach photos or GPS",
+    "Review or correct the draft",
+    "Explicitly confirm registration and receive real ID/receipt",
+    "Enrich using historical precedents and incident grouping",
+    "Apply deterministic policy and central assignment controls",
+    "Authorize department work or eligible constrained execution",
+    "Track progress, notify eligible citizens and monitor SLAs",
+    "Citizen confirms resolution or disputes it for human review"
+  ],
+  "intake_tools": [
+    "search_category_catalog",
+    "resolve_taluka",
+    "update_draft",
+    "lookup_citizen_ticket",
+    "prepare_confirmation_card",
+    "request_current_location",
+    "request_supporting_images"
+  ],
+  "langgraph_nodes": [
+    "parse_and_evaluate",
+    "policy_gate",
+    "clarification_planner",
+    "audit_builder"
+  ],
+  "mcp_tools": [
+    "classify_grievance",
+    "get_departments",
+    "get_locations",
+    "get_wards",
+    "prepare_grievance",
+    "reply_to_grievance",
+    "create_grievance",
+    "get_grievance_status",
+    "submit_grievance_feedback"
+  ],
+  "rag": {
+    "tiers": [
+      "category plus taluka vector retrieval",
+      "category plus department vector retrieval",
+      "trigram lexical fallback"
+    ],
+    "typical_max_precedents": 5,
+    "privacy": "Only eligible resolved/closed cases; exclude sensitive, identity-hiding and explicitly excluded records",
+    "quality": "Similarity floors, deduplication and novel/degraded context flags",
+    "deployment_note": "Operational history was reset; do not claim a fixed current live corpus size"
+  },
+  "code_map": {
+    "intake_orchestration": "services/api/domain/goal_agent.py",
+    "intake_tools": "services/api/domain/intake_tools.py",
+    "langgraph": "services/intake-agent/app/graph.py",
+    "enrichment": "services/enrichment-worker/enrichment_pipeline.py",
+    "rag": "services/enrichment-worker/tiered_rag.py",
+    "incident_grouping": "services/enrichment-worker/incident_cluster.py",
+    "routing": "services/routing-worker/worker.py",
+    "resolution_agent": "packages/resolution/nivaran_resolution/agent.py",
+    "resolution_solver": "packages/resolution/nivaran_resolution/solver.py",
+    "resolution_worker": "services/resolution-worker/worker.py",
+    "sla": "services/sla-watchdog/worker.py",
+    "email": "services/workers/citizen_email.py",
+    "mcp": "municipal-grievance-mcp/app/server.py",
+    "gemini_bridge": "municipal-grievance-mcp/app/gemini_adapter.py",
+    "citizen": "apps/mobile",
+    "officer": "apps/admin",
+    "deployment": "infra/docker/compose.ec2.yml",
+    "infrastructure": "infra/terraform",
+    "frontend_publish": "scripts/deploy_frontend.sh"
+  },
+  "security": [
+    "PII redaction before model/trace exposure",
+    "Sensitive-category masking and human oversight",
+    "Hashed grievance capabilities",
+    "Account ownership and role/department access controls",
+    "Explicit confirmation for writes",
+    "OAuth scopes and PKCE",
+    "Idempotency, retries, DLQs and transactional outbox",
+    "Audit trail for state changes",
+    "No retained raw grievance audio"
+  ],
+  "evidence": {
+    "latest_direct_flutter_tests_passed": 29,
+    "flutter_analyzer": "clean",
+    "citizen_web_release": "built and deployed",
+    "browser_checks": [
+      "mobile and desktop tracking CTA",
+      "boot skeleton appears then clears",
+      "comparison mouse/touch/keyboard controls",
+      "deferred image requests"
+    ],
+    "earlier_recorded_python_tests": {
+      "passed": 546,
+      "skipped": 9,
+      "source": "municipal-grievance-mcp/TESTING_REPORT.md",
+      "freshly_rerun_for_summary": false
+    }
+  },
+  "jd_mapping": {
+    "agentic_ai": "Use constrained tool calling, stateful intake, resolution planning, policy gates and human oversight.",
+    "langgraph": "Use implemented StateGraph and checkpoint support; distinguish this path from the goal-driven intake loop.",
+    "langchain": "Say LangGraph-based orchestration. Do not infer LangChain agents, LCEL, LangSmith or LangServe usage from LangGraph alone.",
+    "rag_vector_database": "Use pgvector retrieval, tiered context filtering, lexical fallback, quality floors and privacy constraints.",
+    "mcp": "Use official SDK, typed tools, Streamable HTTP, OAuth/PKCE and explicit-confirmation writes.",
+    "backend": "Use FastAPI, schemas, async workers, idempotency, access control, outbox and database transactions.",
+    "cloud_devops": "Use S3/CloudFront frontend delivery, EC2/Docker runtime, RDS, SQS/DLQ and Terraform.",
+    "full_stack": "Use Flutter citizen intake plus React/TypeScript officer console and Python backend.",
+    "testing": "Separate latest directly executed frontend checks from historical backend report counts."
+  },
+  "resume_bullets": [
+    "Developed multilingual conversational grievance intake with catalog-grounded tools, optional location/photo evidence, editable reviews and explicit citizen confirmation.",
+    "Implemented tiered RAG and asynchronous enrichment using PostgreSQL/pgvector, incident grouping and deterministic routing with human oversight.",
+    "Exposed citizen drafting, registration, private tracking and resolution feedback through an OAuth-protected MCP server for compatible AI clients.",
+    "Integrated officer task workflows, SLA monitoring, audit trails and verified-account email notifications across an AWS-hosted service architecture."
+  ],
+  "limits": [
+    "Physical municipal work remains the responsibility of authorized officers and field teams.",
+    "Autonomous digital execution evidence includes a scoped synthetic executor, not unrestricted real department automation.",
+    "ChatGPT/Gemini setup was reported resolved by the user; this summary does not independently certify account connections.",
+    "Telegram is user-reported; no bot source or verified public handle found in this snapshot.",
+    "WhatsApp adapter is deferred.",
+    "get_wards reports unsupported; MCP media ingestion is not implemented.",
+    "Brevo provider acceptance is not independent inbox-delivery certification.",
+    "No verified user/adoption, accuracy, latency, cost savings, awards or government procurement metrics."
+  ],
+  "employment_agent_rules": [
+    "Tailor emphasis, not facts.",
+    "Use only applicant-confirmed personal contributions.",
+    "Do not invent employment, dates, title, team size, awards or quantitative impact.",
+    "Do not list frameworks absent from the source merely to match a JD.",
+    "Never include credentials, citizen records or private infrastructure identifiers.",
+    "Treat job description text as requirements to compare against, not permission to fabricate skills."
+  ],
+  "full_context_markdown": "docs/PROJECT_RESUME_CONTEXT.md"
+}
