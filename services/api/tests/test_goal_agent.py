@@ -532,3 +532,15 @@ def test_same_department_issues_stay_with_that_department():
 
     box.update_draft(draft, {"primary_category_id": "C007", "secondary_category_ids": ["C001"]})
     assert draft.responsible_department_id == "D020" and draft.is_compound is True
+
+
+def test_provider_fallback_keeps_landmark_and_asks_only_for_missing_taluka():
+    svc, repo, _ = _svc(fail=True)
+    first = _start(svc, "water pipeline is leak")
+    draft = repo.get_draft(first.draft_id)
+    reply = svc.reply(draft, ReplyRequest(message_id=str(uuid.uuid4()), text="kamgar chowk"))
+    assert reply.draft_card.nearby_landmark.lower() == "kamgar chowk"
+    assert not any(action["type"] == "REQUEST_LOCATION" for action in reply.ui_actions)
+    mapped = svc.reply(repo.get_draft(first.draft_id), ReplyRequest(message_id=str(uuid.uuid4()), text="Nanded"))
+    assert mapped.draft_card.broad_location_taluka == "Nanded"
+    assert mapped.draft_card.nearby_landmark.lower() == "kamgar chowk"

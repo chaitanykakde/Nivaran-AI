@@ -4,6 +4,9 @@ analyzer:
     - android/**
     - ios/**
     - web/**
+    - windows/**
+    - macos/**
+    - linux/**
   errors:
     # Flutter 3.50 marks material.dart deprecated in favor of material_ui,
     # but the rest of this repo still uses the standard Flutter import.

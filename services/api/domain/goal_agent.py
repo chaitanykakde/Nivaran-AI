@@ -15,6 +15,7 @@ from typing import Any
 
 from nivaran_catalog.sentiment import normalize_sentiment
 
+from nivaran_contracts.i18n import tr
 from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify_all, compound_from_hits, extract_exact_place
 from domain.goal_llm import AgentLLMError, GoalLLM, LiveGoalLLM
 from domain.intent import detect_intent, wants_file_anyway
@@ -217,7 +218,7 @@ class GoalIntakeAgent:
         if location.get("taluka_id"):
             patch["taluka_id"] = location["taluka_id"]
         name = location.get("canonical_name") or draft.broad_location_taluka
-        spot = extract_exact_place(text, name)
+        spot = extract_exact_place(text, name, landmark_reply=bool(draft.category_id and "location_spot" in draft.missing_fields))
         if spot and not draft.images_skipped:
             patch["nearby_landmark"] = spot
         if not name and wants_file_anyway(text):
@@ -226,7 +227,7 @@ class GoalIntakeAgent:
             toolbox.call("update_draft", {"patch": patch}, draft)
         if not (draft.taluka_id or draft.broad_location_taluka or draft.needs_location_triage):
             if draft.nearby_landmark or draft.address:
-                return finish("NEW_GRIEVANCE", "Which Nanded taluka is this in? If you’re unsure, say so.", "taluka_id")
+                return finish("NEW_GRIEVANCE", tr("taluka", draft.detected_language), "taluka_id")
         return finish("NEW_GRIEVANCE")
 
     def _llm_loop(self, draft: DraftRecord, scrubbed_turn: str, toolbox: IntakeToolbox) -> AgentTurn:

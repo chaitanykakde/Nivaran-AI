@@ -415,7 +415,7 @@ def _clean_place_phrase(phrase: str, taluka: str | None) -> str | None:
     return text[:80]
 
 
-def extract_exact_place(text: str | None, taluka: str | None = None) -> str | None:
+def extract_exact_place(text: str | None, taluka: str | None = None, *, landmark_reply: bool = False) -> str | None:
     """Capture the incident landmark/road/block. Required before confirm.
 
     Prefers a structured UI reply, then a clause-bounded landmark in EN/HI/MR.
@@ -486,6 +486,14 @@ def extract_exact_place(text: str | None, taluka: str | None = None) -> str | No
             place = _clean_place_phrase(candidate, taluka)
             if place:
                 return place
+    if landmark_reply:
+        # A direct answer to a location prompt can be a landmark without a taluka.
+        # Strip jurisdiction names before bounding clauses such as "Nanded, Kamgar Chowk".
+        candidate = _strip_taluka_names(latest, taluka).strip(" ,.-")
+        words = candidate.split()
+        if (2 <= len(words) <= 8 and re.fullmatch(r"[\w\s,.'’-]+", candidate)
+            and _PLACE_CUE_RE.search(candidate) and not _COMPLAINTISH_RE.search(candidate)):
+            return _clean_place_phrase(candidate, taluka)
     return None
 
 
