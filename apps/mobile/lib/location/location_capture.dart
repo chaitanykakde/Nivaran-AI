@@ -39,6 +39,7 @@ class LocationCaptureResult {
 
 abstract class LocationCapture {
   Future<LocationCaptureResult> capture();
+  Future<void> openSettings() async {}
 }
 
 class GeolocatorLocationCapture implements LocationCapture {
@@ -47,6 +48,9 @@ class GeolocatorLocationCapture implements LocationCapture {
   });
 
   final Duration timeout;
+
+  @override
+  Future<void> openSettings() => Geolocator.openAppSettings();
 
   @override
   Future<LocationCaptureResult> capture() async {

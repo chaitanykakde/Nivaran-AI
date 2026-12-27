@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 /// Wrap little-endian PCM16 mono samples as a WAV blob for `/api/speech/stt`.
@@ -46,4 +47,13 @@ double pcm16Rms(Uint8List pcm) {
     sum += s * s;
   }
   return (sum / samples).clamp(0.0, 1.0);
+}
+
+/// 0–1 loudness for the voice orb. Speech near the old −34 dB gate lands near 0.38.
+double pcm16VoiceLevel(Uint8List pcm) {
+  final meanSquare = pcm16Rms(pcm);
+  if (meanSquare <= 0) return 0;
+  final rms = math.sqrt(meanSquare);
+  final db = 20 * math.log(rms.clamp(1e-7, 1.0)) / math.ln10;
+  return ((db + 50) / 42).clamp(0.0, 1.0);
 }

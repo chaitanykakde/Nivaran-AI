@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'api/api_client.dart';
 import 'screens/intake_shell.dart';
 import 'speech/live_speech_service.dart';
+import 'speech/tts_player.dart';
 import 'state/intake_controller.dart';
 import 'state/receipt_store.dart';
 import 'theme.dart';
@@ -29,6 +30,7 @@ class NivaranApp extends StatelessWidget {
         return IntakeController(
           api: api,
           speech: LiveSpeechService(api),
+          tts: AudioTtsPlayer(),
           receipts: PrefsReceiptStore(),
         );
       },

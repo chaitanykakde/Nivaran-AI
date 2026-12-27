@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
+import 'equal_height_grid.dart';
 import 'impact_content.dart';
 import 'lazy_asset_image.dart';
 
@@ -76,44 +77,47 @@ class _CitizenRoles extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final columns = box.maxWidth >= 760 ? 3 : 1;
-        final width = (box.maxWidth - (columns - 1) * 14) / columns;
-        return Wrap(spacing: 14, runSpacing: 14, children: [
-          for (final (icon, title, body, number) in [
-            (Icons.location_on_outlined, 'notice', 'noticeBody', '01'),
-            (Icons.favorite_border_rounded, 'care', 'careBody', '02'),
-            (Icons.fact_check_outlined, 'verify', 'verifyBody', '03'),
-          ])
-            SizedBox(
-                width: width,
-                child: Material(
-                  color: AppColors.surface,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                      side: const BorderSide(color: AppColors.border)),
-                  child: Padding(
-                      padding: const EdgeInsets.all(22),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(children: [
-                            Icon(icon, color: AppColors.indigo, size: 25),
-                            const Spacer(),
-                            Text(number,
-                                style: const TextStyle(
-                                    color: AppColors.muted, fontSize: 12)),
-                          ]),
-                          const SizedBox(height: 18),
-                          Text(_word(title, language),
+        return EqualHeightGrid(
+          columns: columns,
+          spacing: 14,
+          runSpacing: 14,
+          children: [
+            for (final (icon, title, body, number) in [
+              (Icons.location_on_outlined, 'notice', 'noticeBody', '01'),
+              (Icons.favorite_border_rounded, 'care', 'careBody', '02'),
+              (Icons.fact_check_outlined, 'verify', 'verifyBody', '03'),
+            ])
+              Material(
+                key: ValueKey('role-card-$number'),
+                color: AppColors.surface,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: const BorderSide(color: AppColors.border)),
+                child: Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Icon(icon, color: AppColors.indigo, size: 25),
+                          const Spacer(),
+                          Text(number,
                               style: const TextStyle(
-                                  fontWeight: FontWeight.w800, fontSize: 17)),
-                          const SizedBox(height: 8),
-                          Text(_word(body, language),
-                              style: const TextStyle(
-                                  color: AppColors.muted, height: 1.5)),
-                        ],
-                      )),
-                )),
-        ]);
+                                  color: AppColors.muted, fontSize: 12)),
+                        ]),
+                        const SizedBox(height: 18),
+                        Text(_word(title, language),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 17)),
+                        const SizedBox(height: 8),
+                        Text(_word(body, language),
+                            style: const TextStyle(
+                                color: AppColors.muted, height: 1.5)),
+                      ],
+                    )),
+              ),
+          ],
+        );
       });
 }
 

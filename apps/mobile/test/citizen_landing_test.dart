@@ -55,6 +55,8 @@ void main() {
 
   for (final (width, language) in [
     (390.0, 'en'),
+    (960.0, 'en'),
+    (1100.0, 'en'),
     (1280.0, 'en'),
     (390.0, 'mr'),
     (320.0, 'hi')
@@ -81,6 +83,25 @@ void main() {
       await tester.pumpAndSettle();
       await capture(tester, 'landing-${width.toInt()}-$language-top');
       expect(find.byType(BeforeAfterComparison), findsNWidgets(5));
+      if (width >= 1100) {
+        final heights = [
+          for (var i = 0; i < 5; i++)
+            tester.getSize(find.byKey(ValueKey('journey-card-$i'))).height
+        ];
+        expect(heights.toSet(), hasLength(1));
+        final roleHeights = [
+          for (final number in ['01', '02', '03'])
+            tester.getSize(find.byKey(ValueKey('role-card-$number'))).height
+        ];
+        expect(roleHeights.toSet(), hasLength(1));
+      } else if (width >= 900) {
+        expect(
+            tester.getSize(find.byKey(const ValueKey('journey-card-0'))).height,
+            tester.getSize(find.byKey(const ValueKey('journey-card-1'))).height);
+        expect(
+            tester.getSize(find.byKey(const ValueKey('journey-card-2'))).height,
+            tester.getSize(find.byKey(const ValueKey('journey-card-3'))).height);
+      }
       expect(find.text('ChatGPT'), findsOneWidget);
       expect(find.textContaining('Nivaran-AI'), findsNothing);
       expect(find.text('Nanded City Municipal Corporation'), findsOneWidget);

@@ -179,7 +179,12 @@ class FakeApi implements NivaranApi {
   }
 
   @override
-  Future<Uint8List> synthesize(String text, String language) async => Uint8List(0);
+  Future<Uint8List> synthesize(String text, String language) async {
+    lastSpoken = text;
+    return Uint8List.fromList(const [1, 2, 3]);
+  }
+
+  String? lastSpoken;
 
   @override
   Uri liveSpeechUri({String? languageHint}) => Uri.parse('wss://example.test/api/speech/stt/live');
@@ -231,6 +236,9 @@ class FakeLocationCapture implements LocationCapture {
 
   LocationCaptureResult? result;
   LocationCaptureException? error;
+
+  @override
+  Future<void> openSettings() async {}
 
   @override
   Future<LocationCaptureResult> capture() async {
@@ -308,8 +316,19 @@ class FakeSpeech implements SpeechCapture {
 }
 
 class FakeTts implements TtsPlayer {
+  int speakCalls = 0;
+  String? lastText;
+
   @override
-  Future<void> speak(Uint8List mpegBytes) async {}
+  Future<void> speak(Uint8List mpegBytes) async {
+    speakCalls++;
+  }
+
+  @override
+  Future<void> speakText(String text, String language) async {
+    speakCalls++;
+    lastText = text;
+  }
 
   @override
   Future<void> stop() async {}

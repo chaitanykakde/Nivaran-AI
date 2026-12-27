@@ -16,8 +16,8 @@ const int _maxPhotos = 3;
 
 /// Session controller for citizen intake chat.
 ///
-/// Dictation fills the composer and never auto-sends. The citizen reviews
-/// the transcript and taps Send.
+/// The mic starts a voice chat. A pause after speech sends the turn, the
+/// agent reply is spoken, and listening starts again until the mic is tapped.
 class IntakeController extends ChangeNotifier {
   IntakeController({
     required NivaranApi api,
@@ -25,15 +25,18 @@ class IntakeController extends ChangeNotifier {
     required ReceiptStore receipts,
     LocationCapture? locationCapture,
     ImageCapture? imageCapture,
+    TtsPlayer? tts,
     this.languageCode = 'en',
   })  : _api = api,
         _speech = speech,
+        _tts = tts,
         _receipts = receipts,
         _location = locationCapture ?? const GeolocatorLocationCapture(),
         _images = imageCapture ?? ImagePickerCapture();
 
   final NivaranApi _api;
   final SpeechCapture _speech;
+  final TtsPlayer? _tts;
   final ReceiptStore _receipts;
   final LocationCapture _location;
   final ImageCapture _images;
@@ -51,6 +54,7 @@ class IntakeController extends ChangeNotifier {
     _emailCaseId = null;
     openTracking(id);
   }
+
   bool _draftIsAccountLinked = false;
 
   Future<void> signIn(String email, String password,
@@ -89,6 +93,16 @@ class IntakeController extends ChangeNotifier {
   bool uploadingPhotos = false;
   String? uploadProgressText;
   bool dictating = false;
+  bool agentSpeaking = false;
+  bool voiceSession = false;
+  bool _holdListenForPhoto = false;
+  bool get hearing => voiceSession && _heardSpeech;
+  bool _heardSpeech = false;
+  bool _finishingVoiceTurn = false;
+  int _listenMs = 0;
+  int _quietMs = 0;
+  int _wordsQuietMs = 0;
+  String _lastPartial = '';
 
   /// Stop was pressed and the last words are still being converted.
   bool openingMic = false;
@@ -120,6 +134,9 @@ class IntakeController extends ChangeNotifier {
   bool trackBusy = false;
 
   Timer? _dictationTimer;
+  Timer? _voiceWatch;
+  Timer? _resumeTimer;
+  Completer<void>? _resumeWait;
   String? _pendingRetryText;
 
   String t(String key) => Strings.of(languageCode, key);
@@ -130,7 +147,12 @@ class IntakeController extends ChangeNotifier {
       !openingMic &&
       !dictating &&
       !finishingDictation;
-  bool get showWelcome => turns.isEmpty && submitted == null && !dictating;
+  bool get showWelcome =>
+      turns.isEmpty &&
+      submitted == null &&
+      !dictating &&
+      !openingMic &&
+      !voiceSession;
   bool get showConfirmCard =>
       session?.showConfirmCard == true && submitted == null;
   bool get showPrivacyShield => session?.showPrivacyShield == true;
@@ -148,7 +170,9 @@ class IntakeController extends ChangeNotifier {
       }
     }
     final accountCase = Uri.base.queryParameters['account_case'];
-    if (accountApi != null && accountCase != null && RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(accountCase)) {
+    if (accountApi != null &&
+        accountCase != null &&
+        RegExp(r'^GRV-\d{4}-\d{6}$').hasMatch(accountCase)) {
       _emailCaseId = accountCase;
       selectTab(2);
     }
@@ -185,11 +209,51 @@ class IntakeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A topic tap starts the agent conversation instead of only filling the box.
+  Future<void> startTopic(String text, {bool privacy = false}) async {
+    if (busy || openingMic || finishingDictation || agentSpeaking) return;
+    if (dictating) await _pauseVoiceListen();
+    privacyRequested = privacy;
+    await sendText(text);
+    await _resumeVoiceListen();
+  }
+
+  /// Mic starts a voice chat: listen, send after a pause, let the agent speak,
+  /// then listen again. Tapping the mic during a session ends it.
+  Future<void> toggleVoiceChat() async {
+    if (voiceSession || dictating || openingMic) {
+      await endVoiceSession();
+      return;
+    }
+    if (agentSpeaking) {
+      await _tts?.stop();
+      agentSpeaking = false;
+    }
+    if (busy || submitted != null) return;
+    voiceSession = true;
+    micBanner = null;
+    notifyListeners();
+    if (turns.isEmpty) {
+      await _speakAgent(t('voiceWelcome'), languageCode);
+      if (!voiceSession) return;
+    }
+    await _beginVoiceListen();
+  }
+
+  Future<void> endVoiceSession() async {
+    voiceSession = false;
+    _finishingVoiceTurn = false;
+    _cancelResumeWait();
+    _stopVoiceWatch();
+    await _tts?.stop();
+    agentSpeaking = false;
+    await cancelDictation();
+  }
+
   Future<void> startDictation() async {
     if (busy || openingMic || dictating || finishingDictation) return;
     _beforeDictation = composerText.trim();
     micBanner = null;
-    errorBanner = null;
     dictationReview = false;
     // "Listening" is shown only once audio is being captured, so the first
     // words are not spoken into a microphone that is still opening.
@@ -203,10 +267,22 @@ class IntakeController extends ChangeNotifier {
         onPartial: (partial, language) {
           composerText = _withDictation(partial);
           detectedSpeechLang = language ?? detectedSpeechLang;
+          final spoken = partial.trim();
+          // The same words can arrive again while the mic is still open.
+          // Only new words mean the citizen is still speaking.
+          if (voiceSession && spoken.isNotEmpty && spoken != _lastPartial) {
+            _lastPartial = spoken;
+            _wordsQuietMs = 0;
+            _markSpeechHeard();
+          }
           notifyListeners();
         },
         onLevel: (level) {
           audioLevel = level.clamp(0, 1);
+          // Same gate as the old voice chat: louder than about −34 dB.
+          if (voiceSession && audioLevel >= 0.38) {
+            _markSpeechHeard();
+          }
           notifyListeners();
         },
       );
@@ -217,6 +293,11 @@ class IntakeController extends ChangeNotifier {
         dictationElapsed += const Duration(seconds: 1);
         notifyListeners();
       });
+      if (voiceSession) {
+        final heard = _heardSpeech;
+        _startVoiceWatch();
+        if (heard) _markSpeechHeard();
+      }
       notifyListeners();
     } on SpeechCaptureException catch (e) {
       openingMic = false;
@@ -274,15 +355,124 @@ class IntakeController extends ChangeNotifier {
     dictating = false;
     finishingDictation = false;
     dictationReview = false;
-    composerText = _beforeDictation;
+    composerText = voiceSession ? '' : _beforeDictation;
     detectedSpeechLang = null;
     _dictationTimer?.cancel();
+    _stopVoiceWatch();
     await _speech.cancel();
     notifyListeners();
   }
 
+  Future<void> _beginVoiceListen() async {
+    if (!voiceSession || busy || agentSpeaking || submitted != null) return;
+    _beforeDictation = '';
+    composerText = '';
+    await startDictation();
+  }
+
+  Future<void> _pauseVoiceListen() async {
+    _stopVoiceWatch();
+    if (dictating || openingMic) {
+      openingMic = false;
+      dictating = false;
+      await _speech.cancel();
+    }
+  }
+
+  Future<void> _resumeVoiceListen() async {
+    if (!voiceSession ||
+        busy ||
+        agentSpeaking ||
+        submitted != null ||
+        _holdListenForPhoto) {
+      return;
+    }
+    final waiter = Completer<void>();
+    _resumeWait = waiter;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!waiter.isCompleted) waiter.complete();
+    });
+    await waiter.future;
+    if (!voiceSession || dictating || busy || agentSpeaking) return;
+    await _beginVoiceListen();
+  }
+
+  void _cancelResumeWait() {
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    final waiter = _resumeWait;
+    _resumeWait = null;
+    if (waiter != null && !waiter.isCompleted) waiter.complete();
+  }
+
+  void _markSpeechHeard() {
+    _heardSpeech = true;
+    _quietMs = 0;
+  }
+
+  void _startVoiceWatch() {
+    _stopVoiceWatch();
+    _heardSpeech = false;
+    _listenMs = 0;
+    _quietMs = 0;
+    _wordsQuietMs = 0;
+    _lastPartial = composerText.trim();
+    _voiceWatch = Timer.periodic(const Duration(milliseconds: 160), (_) {
+      if (!voiceSession || !dictating || _finishingVoiceTurn) return;
+      _listenMs += 160;
+      if (_heardSpeech) {
+        _quietMs += 160;
+        _wordsQuietMs += 160;
+      }
+      if (!_heardSpeech && _listenMs >= 10000) {
+        micBanner = t('voiceNoSpeech');
+        unawaited(endVoiceSession());
+        return;
+      }
+      // Stop 3 seconds after the last new words, even if the mic level flickers.
+      final spokeRecently = composerText.trim().isNotEmpty;
+      final silenceDone = _quietMs >= 3000 || _wordsQuietMs >= 3000;
+      if (_heardSpeech && spokeRecently && silenceDone) {
+        unawaited(_finishVoiceTurn());
+        return;
+      }
+      if (_listenMs >= 45000) {
+        unawaited(_finishVoiceTurn());
+      }
+    });
+  }
+
+  void _stopVoiceWatch() {
+    _voiceWatch?.cancel();
+    _voiceWatch = null;
+  }
+
+  Future<void> _finishVoiceTurn() async {
+    if (!voiceSession || _finishingVoiceTurn || !dictating) return;
+    _finishingVoiceTurn = true;
+    _stopVoiceWatch();
+    await stopDictation();
+    final text = composerText.trim();
+    composerText = '';
+    dictationReview = false;
+    if (text.isEmpty) {
+      micBanner = t('voiceNoSpeech');
+      _finishingVoiceTurn = false;
+      notifyListeners();
+      await _resumeVoiceListen();
+      return;
+    }
+    await sendText(text);
+    _finishingVoiceTurn = false;
+    if (!voiceSession) return;
+    if (errorBanner != null) {
+      await _speakAgent(errorBanner!, languageCode);
+    }
+    await _resumeVoiceListen();
+  }
+
   Future<void> sendComposer() async {
-    // Sending is always a separate step: the citizen presses Stop first.
     final text = composerText.trim();
     if (!canSend) return;
     composerText = '';
@@ -322,7 +512,7 @@ class IntakeController extends ChangeNotifier {
           text: trimmed,
         );
       }
-      _applySession(resp);
+      await _applySession(resp);
       _pendingRetryText = null;
       detectedSpeechLang = null;
     } on ApiException catch (e) {
@@ -349,15 +539,21 @@ class IntakeController extends ChangeNotifier {
   }
 
   Future<void> editDetails(String correction) async {
-    if (busy || submitted != null || draftId == null ||
-        streamToken == null || correction.trim().isEmpty) {
+    if (busy ||
+        submitted != null ||
+        draftId == null ||
+        streamToken == null ||
+        correction.trim().isEmpty) {
       return;
     }
+    if (voiceSession) await _pauseVoiceListen();
     await sendText(correction);
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
   }
 
   Future<void> shareCurrentLocation() async {
     if (busy || draftId == null || streamToken == null) return;
+    if (voiceSession) await _pauseVoiceListen();
     busy = true;
     locating = true;
     errorBanner = null;
@@ -377,7 +573,7 @@ class IntakeController extends ChangeNotifier {
             '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
         fromUser: true,
       ));
-      _applySession(resp);
+      await _applySession(resp);
     } on LocationCaptureException catch (e) {
       switch (e.code) {
         case LocationCaptureError.serviceDisabled:
@@ -391,6 +587,9 @@ class IntakeController extends ChangeNotifier {
           break;
         case LocationCaptureError.permissionDenied:
         case LocationCaptureError.permissionDeniedForever:
+          statusBanner = t('locationDenied');
+          await _location.openSettings();
+          break;
         case LocationCaptureError.unknown:
           statusBanner = t('locationDenied');
           break;
@@ -404,6 +603,7 @@ class IntakeController extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
   }
 
   void focusManualLocation() {
@@ -415,11 +615,13 @@ class IntakeController extends ChangeNotifier {
 
   Future<void> attachPhotos({bool camera = false}) async {
     if (busy || draftId == null || streamToken == null) return;
+    if (voiceSession) await _pauseVoiceListen();
     final currentCount = session?.attachments.length ?? 0;
     final remaining = _maxPhotos - currentCount;
     if (remaining <= 0) {
       statusBanner = t('maxPhotosReached');
       notifyListeners();
+      if (voiceSession) await _resumeVoiceListen();
       return;
     }
 
@@ -436,9 +638,13 @@ class IntakeController extends ChangeNotifier {
     } catch (_) {
       statusBanner = t('networkError');
       notifyListeners();
+      if (voiceSession) await _resumeVoiceListen();
       return;
     }
-    if (picked.isEmpty) return;
+    if (picked.isEmpty) {
+      if (voiceSession) await _resumeVoiceListen();
+      return;
+    }
 
     final valid = <PickedPhoto>[];
     var skippedTooLarge = false;
@@ -454,6 +660,7 @@ class IntakeController extends ChangeNotifier {
     }
     if (valid.isEmpty) {
       notifyListeners();
+      if (voiceSession) await _resumeVoiceListen();
       return;
     }
 
@@ -479,13 +686,15 @@ class IntakeController extends ChangeNotifier {
     } on ApiException catch (e) {
       errorBanner = e.message;
     } catch (_) {
-      errorBanner = t('networkError');
+      errorBanner = t('photoUploadFailed');
     } finally {
       uploadingPhotos = false;
       uploadProgressText = null;
       busy = false;
       notifyListeners();
     }
+    _holdListenForPhoto = false;
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
   }
 
   Future<void> removeAttachment(String attachmentId) async {
@@ -513,6 +722,7 @@ class IntakeController extends ChangeNotifier {
 
   Future<void> finishPhotos() async {
     if (busy || draftId == null || streamToken == null) return;
+    if (voiceSession) await _pauseVoiceListen();
     busy = true;
     errorBanner = null;
     statusBanner = null;
@@ -529,7 +739,7 @@ class IntakeController extends ChangeNotifier {
           fromUser: true,
         ));
       }
-      _applySession(resp);
+      await _applySession(resp);
     } on ApiException catch (e) {
       errorBanner = e.message;
     } catch (_) {
@@ -538,10 +748,13 @@ class IntakeController extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+    _holdListenForPhoto = false;
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
   }
 
   Future<void> skipPhotos() async {
     if (busy || draftId == null || streamToken == null) return;
+    if (voiceSession) await _pauseVoiceListen();
     busy = true;
     errorBanner = null;
     statusBanner = null;
@@ -552,7 +765,7 @@ class IntakeController extends ChangeNotifier {
         streamToken: streamToken!,
       );
       turns.add(ChatTurn(text: t('skipPhoto'), fromUser: true));
-      _applySession(resp);
+      await _applySession(resp);
     } on ApiException catch (e) {
       errorBanner = e.message;
     } catch (_) {
@@ -561,6 +774,8 @@ class IntakeController extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+    _holdListenForPhoto = false;
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
   }
 
   String previewUrl(DraftAttachment attachment) {
@@ -571,6 +786,7 @@ class IntakeController extends ChangeNotifier {
     if (busy || draftId == null || streamToken == null || submitted != null) {
       return;
     }
+    if (voiceSession) await _pauseVoiceListen();
     busy = true;
     notifyListeners();
     try {
@@ -602,11 +818,21 @@ class IntakeController extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+    final filed = submitted;
+    if (filed != null && voiceSession) {
+      await _speakAgent(
+        '${t('submitted')}. ${filed.grievanceId}',
+        languageCode,
+      );
+      await endVoiceSession();
+    } else if (voiceSession) {
+      await _resumeVoiceListen();
+    }
   }
 
   void selectTab(int index) {
     if (tab == index) return;
-    if (dictating) unawaited(stopDictation());
+    if (voiceSession || dictating) unawaited(endVoiceSession());
     tab = index;
     notifyListeners();
   }
@@ -702,7 +928,12 @@ class IntakeController extends ChangeNotifier {
 
   Future<void> resetSession() async {
     tab = 0;
+    voiceSession = false;
+    _cancelResumeWait();
+    _stopVoiceWatch();
     await _speech.cancel();
+    await _tts?.stop();
+    agentSpeaking = false;
     draftId = null;
     _draftIsAccountLinked = false;
     streamToken = null;
@@ -722,10 +953,11 @@ class IntakeController extends ChangeNotifier {
     errorBanner = null;
     statusBanner = null;
     micBanner = null;
+    _holdListenForPhoto = false;
     notifyListeners();
   }
 
-  void _applySession(DraftSessionResponse resp) {
+  Future<void> _applySession(DraftSessionResponse resp) async {
     session = resp;
     turns.removeWhere((t) => t.pending);
     final text = resp.agentText;
@@ -735,6 +967,32 @@ class IntakeController extends ChangeNotifier {
         fromUser: false,
         languageBadge: resp.languageBadge,
       ));
+      notifyListeners();
+      await _speakAgent(text, resp.detectedLanguage ?? languageCode);
+    }
+    if (resp.wantsImages) {
+      _holdListenForPhoto = true;
+      await _pauseVoiceListen();
+    }
+  }
+
+  Future<void> _speakAgent(String text, String language) async {
+    final tts = _tts;
+    if (tts == null || text.trim().isEmpty) return;
+    agentSpeaking = true;
+    notifyListeners();
+    try {
+      try {
+        await tts.speakText(text, language);
+      } catch (_) {
+        final bytes = await _api.synthesize(text, language);
+        if (bytes.isNotEmpty) await tts.speak(bytes);
+      }
+    } catch (_) {
+      // The written reply is already in the chat if speech playback fails.
+    } finally {
+      agentSpeaking = false;
+      notifyListeners();
     }
   }
 
@@ -750,7 +1008,10 @@ class IntakeController extends ChangeNotifier {
   @override
   void dispose() {
     _dictationTimer?.cancel();
+    _cancelResumeWait();
+    _stopVoiceWatch();
     unawaited(_speech.dispose());
+    unawaited(_tts?.dispose() ?? Future<void>.value());
     _api.close();
     super.dispose();
   }

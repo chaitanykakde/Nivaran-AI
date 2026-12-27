@@ -38,6 +38,7 @@ abstract class SpeechCapture {
 
 abstract class TtsPlayer {
   Future<void> speak(Uint8List mpegBytes);
+  Future<void> speakText(String text, String language);
   Future<void> stop();
   Future<void> dispose();
 }

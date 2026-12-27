@@ -30,6 +30,10 @@
 	     stored, or uploaded. -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nivaran uses your microphone to transcribe your spoken complaint. Audio is sent only for transcription and is never stored.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Nivaran uses your location to mark where the civic problem is.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Nivaran uses your location to mark where the civic problem is.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Speech recognition converts your spoken complaint to text on your device so it can be routed to the right department.</string>
 

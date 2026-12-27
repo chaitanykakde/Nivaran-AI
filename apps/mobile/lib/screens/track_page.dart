@@ -110,19 +110,25 @@ class _TrackPageState extends State<TrackPage> {
                 ],
               ),
               if (c.recentReceipts.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final r in c.recentReceipts.take(6))
-                      ActionChip(
-                        key: Key('recent-${r.grievanceId}'),
-                        label: Text('#${r.grievanceId}'),
-                        onPressed: () => _lookup(r.grievanceId),
-                      ),
-                  ],
-                ),
+                const SizedBox(height: 20),
+                Text(c.t('recent'),
+                    style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                for (final receipt in c.recentReceipts)
+                  Card(
+                    key: Key('recent-${receipt.grievanceId}'),
+                    elevation: 0,
+                    color: AppColors.surface,
+                    child: ListTile(
+                      leading: const Icon(Icons.receipt_long_outlined,
+                          color: AppColors.indigo),
+                      title: Text('#${receipt.grievanceId}'),
+                      subtitle:
+                          Text(receipt.categoryLabel ?? receipt.status),
+                      trailing: const Icon(Icons.arrow_forward_rounded),
+                      onTap: () => _lookup(receipt.grievanceId),
+                    ),
+                  ),
               ],
               const SizedBox(height: 16),
               if (c.trackBusy && result == null) const LinearProgressIndicator(),
