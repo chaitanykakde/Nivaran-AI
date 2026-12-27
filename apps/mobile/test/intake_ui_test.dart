@@ -14,7 +14,7 @@ IntakeController controllerFor(FakeApi api, {FakeSpeech? speech}) {
     api: api,
     speech: speech ?? FakeSpeech(),
     receipts: memoryStore(),
-  );
+  )..setLanguage('en');
 }
 
 Future<void> pumpApp(WidgetTester tester, IntakeController controller) async {
@@ -22,7 +22,8 @@ Future<void> pumpApp(WidgetTester tester, IntakeController controller) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   await tester
-      .pumpWidget(NivaranApp(controller: controller, useGoogleFonts: false));
+      .pumpWidget(NivaranApp(
+          controller: controller, useGoogleFonts: false, showSplash: false));
   await tester.pumpAndSettle();
 }
 
@@ -70,7 +71,7 @@ void main() {
       speech: speech,
       receipts: memoryStore(),
       tts: tts,
-    );
+    )..setLanguage('en');
     await pumpApp(tester, controller);
 
     await tester.tap(find.byKey(const Key('mic-button')));
@@ -124,7 +125,7 @@ void main() {
       speech: FakeSpeech(),
       receipts: memoryStore(),
       tts: tts,
-    );
+    )..setLanguage('en');
     await pumpApp(tester, controller);
     await tester.tap(find.byKey(const Key('prompt-Water / Pipeline Issue')));
     await tester.pumpAndSettle();
@@ -266,7 +267,7 @@ void main() {
       api: FakeApi(),
       speech: FakeSpeech(),
       receipts: receipts,
-    );
+    )..setLanguage('en');
     await pumpApp(tester, controller);
     expect(find.text('Recent Receipts'), findsNothing);
     expect(find.text('#GRV-2026-000017'), findsNothing);

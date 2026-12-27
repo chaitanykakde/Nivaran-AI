@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import '../config.dart';
+import '../state/citizen_session_store.dart';
 import 'models.dart';
 
 class ApiException implements Exception {
@@ -103,13 +104,23 @@ class ApiClient implements NivaranApi {
         if (citizenToken case final token?) 'Authorization': 'Bearer $token',
       };
 
-  Future<String> signIn(String email, String password,
+  Future<CitizenSession> signIn(String email, String password,
       {required bool create}) async {
     final credentials = {'email': email, 'password': password};
     if (create) await _postJson('/api/citizen/signup', credentials);
     final response = await _postJson('/api/citizen/login', credentials);
     citizenToken = response['token'] as String;
     anonymousReport = false;
+    return CitizenSession(
+      token: citizenToken!,
+      email: response['email'] as String,
+      expiresAt: DateTime.tryParse(response['expires_at']?.toString() ?? ''),
+    );
+  }
+
+  /// Confirms a saved login token and returns the account email.
+  Future<String> currentEmail() async {
+    final response = await _getJson('/api/citizen/me', authenticated: true);
     return response['email'] as String;
   }
 

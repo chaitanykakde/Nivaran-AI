@@ -44,7 +44,7 @@ abstract class LocationCapture {
 
 class GeolocatorLocationCapture implements LocationCapture {
   const GeolocatorLocationCapture({
-    this.timeout = const Duration(seconds: 12),
+    this.timeout = const Duration(seconds: 20),
   });
 
   final Duration timeout;
@@ -55,7 +55,7 @@ class GeolocatorLocationCapture implements LocationCapture {
   @override
   Future<LocationCaptureResult> capture() async {
     final settings = LocationSettings(
-      accuracy: LocationAccuracy.medium,
+      accuracy: LocationAccuracy.high,
       timeLimit: timeout,
     );
 
@@ -64,12 +64,9 @@ class GeolocatorLocationCapture implements LocationCapture {
         // On web, calling checkPermission() + requestPermission() + getCurrentPosition()
         // double-triggers browser geolocation and stalls in Safari/Chrome WebViews.
         // Calling getCurrentPosition directly prompts once cleanly.
-        final pos = await Geolocator.getCurrentPosition(locationSettings: settings);
-        return LocationCaptureResult(
-          latitude: pos.latitude,
-          longitude: pos.longitude,
-          accuracyMeters: pos.accuracy,
-        );
+        final pos = await Geolocator.getCurrentPosition(locationSettings: settings)
+            .timeout(timeout);
+        return _result(pos);
       }
 
       final enabled = await Geolocator.isLocationServiceEnabled();
@@ -78,54 +75,87 @@ class GeolocatorLocationCapture implements LocationCapture {
       }
 
       var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.unableToDetermine) {
         permission = await Geolocator.requestPermission();
       }
       if (permission == LocationPermission.denied) {
         throw const LocationCaptureException(LocationCaptureError.permissionDenied);
       }
       if (permission == LocationPermission.deniedForever) {
-        throw const LocationCaptureException(LocationCaptureError.permissionDeniedForever);
+        throw const LocationCaptureException(
+            LocationCaptureError.permissionDeniedForever);
       }
 
       try {
-        final pos = await Geolocator.getCurrentPosition(locationSettings: settings);
-        return LocationCaptureResult(
-          latitude: pos.latitude,
-          longitude: pos.longitude,
-          accuracyMeters: pos.accuracy,
-        );
-      } on TimeoutException {
+        final pos = await Geolocator.getCurrentPosition(locationSettings: settings)
+            .timeout(timeout);
+        return _result(pos);
+      } catch (error) {
+        if (!_isMissingFix(error)) rethrow;
+        final streamed = await _streamFix(settings);
+        if (streamed != null) return streamed;
         final last = await Geolocator.getLastKnownPosition();
-        if (last != null) {
-          return LocationCaptureResult(
-            latitude: last.latitude,
-            longitude: last.longitude,
-            accuracyMeters: last.accuracy,
-          );
-        }
+        if (last != null) return _result(last);
         throw const LocationCaptureException(LocationCaptureError.timeout);
       }
     } on LocationCaptureException {
       rethrow;
     } on PermissionDeniedException catch (e) {
-      throw LocationCaptureException(LocationCaptureError.permissionDenied, e.message);
+      throw LocationCaptureException(
+          LocationCaptureError.permissionDenied, e.message);
     } on LocationServiceDisabledException catch (e) {
-      throw LocationCaptureException(LocationCaptureError.serviceDisabled, e.toString());
+      throw LocationCaptureException(
+          LocationCaptureError.serviceDisabled, e.toString());
     } on TimeoutException catch (e) {
       throw LocationCaptureException(LocationCaptureError.timeout, e.message);
     } catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('secure') || msg.contains('https') || msg.contains('origin')) {
-        throw LocationCaptureException(LocationCaptureError.insecureContext, e.toString());
+      if (msg.contains('secure') ||
+          msg.contains('https') ||
+          msg.contains('origin')) {
+        throw LocationCaptureException(
+            LocationCaptureError.insecureContext, e.toString());
       }
       if (msg.contains('denied') || msg.contains('permission')) {
-        throw LocationCaptureException(LocationCaptureError.permissionDenied, e.toString());
+        throw LocationCaptureException(
+            LocationCaptureError.permissionDenied, e.toString());
       }
-      if (msg.contains('timeout') || msg.contains('expired')) {
+      if (msg.contains('timeout') ||
+          msg.contains('expired') ||
+          msg.contains('locationunknown') ||
+          msg.contains('location unknown') ||
+          msg.contains('kclerrordomain')) {
         throw LocationCaptureException(LocationCaptureError.timeout, e.toString());
       }
       throw LocationCaptureException(LocationCaptureError.unknown, e.toString());
     }
   }
+
+  bool _isMissingFix(Object error) {
+    if (error is TimeoutException) return true;
+    final msg = error.toString().toLowerCase();
+    return msg.contains('timeout') ||
+        msg.contains('expired') ||
+        msg.contains('locationunknown') ||
+        msg.contains('location unknown') ||
+        msg.contains('kclerrordomain');
+  }
+
+  Future<LocationCaptureResult?> _streamFix(LocationSettings settings) async {
+    try {
+      final pos = await Geolocator.getPositionStream(locationSettings: settings)
+          .first
+          .timeout(timeout);
+      return _result(pos);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  LocationCaptureResult _result(Position pos) => LocationCaptureResult(
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracyMeters: pos.accuracy,
+      );
 }
