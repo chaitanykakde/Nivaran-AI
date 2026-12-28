@@ -67,6 +67,7 @@ class Strings {
           'Tell me what happened. I can file the complaint and help you track it.',
       'serviceHeading': 'Suggested topics',
       'agentSpeaking': 'Nivaran is speaking…',
+      'voiceChecking': 'Okay, I am checking that.',
       'waterTitle': 'Water / Pipeline Issue',
       'waterBody': 'Leaks, low pressure, or no supply',
       'roadTitle': 'Streetlight / Road Damage',
@@ -86,8 +87,7 @@ class Strings {
       'voiceSpeakNow': 'Speak now',
       'agentHearing': 'Hearing you…',
       'openingMic': 'Opening the microphone…',
-      'voiceChatHelp':
-          'Speak, then pause. I will answer, and you can reply.',
+      'voiceChatHelp': 'Speak, then pause. I will answer, and you can reply.',
       'voiceWelcome':
           'Namaskar. I am Nivaran. Tell me what happened and where. I will draft the grievance for you to confirm.',
       'voiceNoSpeech': 'I could not hear that clearly. Please try again.',
@@ -311,6 +311,7 @@ class Strings {
           'बताइए क्या हुआ। मैं शिकायत दर्ज कर सकता हूँ और उसकी स्थिति भी बता सकता हूँ।',
       'serviceHeading': 'सुझाए गए विषय',
       'agentSpeaking': 'निवारण बोल रहा है…',
+      'voiceChecking': 'ठीक है, मैं यह देख रहा हूँ।',
       'waterTitle': 'पानी / पाइपलाइन समस्या',
       'waterBody': 'रिसाव, कम दबाव या आपूर्ति बंद',
       'roadTitle': 'स्ट्रीटलाइट / सड़क क्षति',
@@ -546,6 +547,7 @@ class Strings {
           'काय झाले ते सांगा. मी तक्रार नोंदवू शकतो आणि तिची स्थितीही सांगू शकतो.',
       'serviceHeading': 'सुचवलेले विषय',
       'agentSpeaking': 'निवारण बोलत आहे…',
+      'voiceChecking': 'ठीक आहे, मी हे तपासत आहे.',
       'waterTitle': 'पाणी / पाइपलाइन समस्या',
       'waterBody': 'गळती, कमी दाब किंवा पुरवठा बंद',
       'roadTitle': 'पथदिवे / रस्ता नुकसान',
@@ -565,7 +567,8 @@ class Strings {
       'voiceSpeakNow': 'आता बोला',
       'agentHearing': 'तुमचं बोलणं ऐकत आहे…',
       'openingMic': 'मायक्रोफोन सुरू होत आहे…',
-      'voiceChatHelp': 'बोला, मग थांबा. मी उत्तर देईन, मग तुम्ही पुन्हा बोलू शकता.',
+      'voiceChatHelp':
+          'बोला, मग थांबा. मी उत्तर देईन, मग तुम्ही पुन्हा बोलू शकता.',
       'voiceWelcome':
           'नमस्कार. मी निवारण आहे. काय झाले आणि कुठे ते सांगा. मी तक्रारीचा मसुदा तयार करेन, तुम्ही पुष्टी कराल.',
       'voiceNoSpeech': 'स्पष्ट ऐकू आले नाही. पुन्हा प्रयत्न करा.',

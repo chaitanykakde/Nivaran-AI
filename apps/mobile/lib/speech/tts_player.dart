@@ -5,6 +5,12 @@ import 'package:flutter_tts/flutter_tts.dart';
 
 import 'speech_capture.dart';
 
+/// Phone speech returns 1 when the reply starts. Flutter web waits until the
+/// browser voice finishes and then returns null. Both mean the reply was spoken,
+/// so the server audio fallback must not play the same line again.
+bool deviceSpeechFinished(Object? result) =>
+    result == null || result == 1 || result == true;
+
 class AudioTtsPlayer implements TtsPlayer {
   AudioTtsPlayer() : _player = AudioPlayer();
 
@@ -30,7 +36,7 @@ class AudioTtsPlayer implements TtsPlayer {
     await _local.setSpeechRate(0.48);
     await _local.awaitSpeakCompletion(true);
     final started = await _local.speak(spoken);
-    if (started != 1) {
+    if (!deviceSpeechFinished(started)) {
       throw StateError('Device speech did not start');
     }
   }
