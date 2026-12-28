@@ -996,6 +996,19 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
     }
 
 
+@router.get("/grievances/{grievance_id}/pin-address")
+def case_pin_address(
+    grievance_id: str, response: Response, principal: OfficerPrincipal = Depends(require_officer)
+) -> dict:
+    """Readable address for a case that has only a GPS pin. Not stored."""
+    from domain.google_geocoding import describe_pin
+
+    with _connect(readonly=principal.is_super_admin) as conn:
+        record = _load_scoped_grievance(conn, principal, grievance_id, allow_historical=True)
+    response.headers["Cache-Control"] = "no-store"
+    return {"address": describe_pin(record), "source": "Google Maps"}
+
+
 @router.post("/grievances/{grievance_id}/assign")
 def assign_one(
     grievance_id: str,

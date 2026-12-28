@@ -7,14 +7,15 @@ Paths follow the blueprint's /api/intake/session/* ingress group.
 from __future__ import annotations
 
 from concurrent.futures import Future
-from contextlib import closing
 from hashlib import sha256
 import json
-from threading import Lock
+import logging
+from queue import Empty, SimpleQueue
+from threading import Lock, Thread
 from time import monotonic
 
-import httpx
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -30,8 +31,10 @@ from deps import get_repo, get_service
 from guards.auth import extract_stream_token, require_stream_token
 from domain.draft_service import DraftServiceError
 from domain.citizen_auth import optional_citizen
-from domain.reply_stream import provider_deltas
+from domain.turn_progress import listen
 from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/intake/session", tags=["intake"])
 alias_router = APIRouter(tags=["intake"])
@@ -41,7 +44,6 @@ class LocationShareRequest(BaseModel):
     latitude: float = Field(..., ge=-90, le=90)
     longitude: float = Field(..., ge=-180, le=180)
     accuracy_meters: float | None = None
-    reverse_geocoded_address: str | None = None
     draft_id: str | None = None
 
 
@@ -131,6 +133,10 @@ def _chat_turn(req: StartSessionRequest | ChatReply, request: Request):
         future.set_result(result)
         return result
     except Exception as exc:
+        if not isinstance(exc, (DraftServiceError, HTTPException)):
+            # Let the citizen's retry run again after an unexpected failure.
+            with _chat_lock:
+                _chat_turns.pop(key, None)
         future.set_exception(exc)
         raise
 
@@ -146,46 +152,60 @@ def _event(name, body):
 
 @alias_router.post("/api/intake/chat/stream")
 def chat_stream(req: StartSessionRequest | ChatReply, request: Request):
+    updates: SimpleQueue = SimpleQueue()
+
+    def work():
+        listen(lambda stage: updates.put(("progress", stage)))
+        try:
+            updates.put(("result", _chat_turn(req, request)))
+        except Exception as error:  # noqa: BLE001 - reported to the citizen below
+            updates.put(("failed", error))
+
     def events():
         yield ": connected\n\n"
-        try:
-            result = _chat_turn(req, request)
-            if isinstance(result, JSONResponse):
-                yield _event("error", {"status_code": result.status_code, **json.loads(result.body)})
-                return
-            payload = result.model_dump(mode="json")
-            text = result.citizen_message or "\n".join(result.questions or [])
-            offset = 0
-            reply_source = "validated_reply"
-            if not text.lstrip().startswith(("{", "[", "```")):
-                # A second model call may only relay the exact answer Intake
-                # finalized. Reject any divergence before a token is sent.
-                if text and payload.get("privacy_mode") != "MASKED_RELAY":
-                    try:
-                        with closing(provider_deltas(text)) as tokens:
-                            for token in tokens:
-                                if not text.startswith(token, offset):
-                                    break
-                                offset += len(token)
-                                yield _event("delta", {"text": token})
-                                if offset == len(text):
-                                    reply_source = "provider_tokens"
-                                    break
-                    except (ValueError, OSError, httpx.HTTPError):
-                        pass
-                if offset < len(text):
-                    yield _event("delta", {"text": text[offset:]})
-            yield _event("done", {**payload, "reply_text": text, "reply_source": reply_source})
-        except DraftServiceError as error:
-            yield _event("error", {"status_code": error.status_code, "detail": str(error)})
-        except HTTPException as error:
-            yield _event("error", {"status_code": error.status_code, "detail": error.detail})
-        except Exception:
-            yield _event("error", {"detail": "The intake response could not be completed."})
+        # The turn finishes and is saved even if the citizen's connection drops.
+        Thread(target=work, name="intake-turn", daemon=True).start()
+        while True:
+            try:
+                kind, value = updates.get(timeout=10)
+            except Empty:
+                yield ": waiting\n\n"
+                continue
+            if kind != "progress":
+                break
+            yield _event("progress", {"stage": value})
+        if kind == "failed":
+            if isinstance(value, DraftServiceError):
+                yield _event("error", {"status_code": value.status_code, "detail": str(value)})
+            elif isinstance(value, HTTPException):
+                yield _event("error", {"status_code": value.status_code, "detail": value.detail})
+            else:
+                logger.error("Intake chat turn failed", exc_info=value)
+                yield _event("error", {"detail": "The intake response could not be completed."})
+            return
+        if isinstance(value, JSONResponse):
+            yield _event("error", {"status_code": value.status_code, **json.loads(value.body)})
+            return
+        text = value.citizen_message or "\n".join(value.questions or [])
+        if text and not text.lstrip().startswith(("{", "[", "```")):
+            yield _event("delta", {"text": text})
+        yield _event("done", {**value.model_dump(mode="json"), "reply_text": text, "reply_source": "validated_reply"})
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={
         "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no",
     })
+
+
+@router.get("/{draft_id}", response_model=DraftSessionResponse)
+def resume(
+    draft_id: str,
+    request: Request,
+    response: Response,
+    stream_token: str | None = Query(default=None),
+) -> DraftSessionResponse:
+    """Reopen an unfinished draft after the citizen's page was reloaded."""
+    response.headers["Cache-Control"] = "no-store"
+    return get_service().resume(_authorized_draft(request, draft_id, stream_token))
 
 
 @router.patch("/{draft_id}/edit", response_model=DraftSessionResponse)
@@ -214,15 +234,16 @@ def share_location(
     draft_id: str,
     req: LocationShareRequest,
     request: Request,
+    response: Response,
     stream_token: str | None = Query(default=None),
 ) -> DraftSessionResponse:
     draft = _authorized_draft(request, draft_id, stream_token)
+    response.headers["Cache-Control"] = "no-store"
     return get_service().apply_location(
         draft,
         latitude=req.latitude,
         longitude=req.longitude,
         accuracy_meters=req.accuracy_meters,
-        reverse_geocoded_address=req.reverse_geocoded_address,
     )
 
 
@@ -238,9 +259,15 @@ async def upload_attachment(
     file: UploadFile = File(...),
     stream_token: str | None = Query(default=None),
 ) -> DraftSessionResponse:
-    draft = _authorized_draft(request, draft_id, stream_token)
     data = await file.read()
-    return get_service().add_attachment(draft, data=data, declared_mime=file.content_type)
+
+    def save():
+        draft = _authorized_draft(request, draft_id, stream_token)
+        return get_service().add_attachment(draft, data=data, declared_mime=file.content_type)
+
+    # The photo check calls a model. Keep it off the event loop so other
+    # citizens, and the other photos of this report, are not held up.
+    return await run_in_threadpool(save)
 
 
 @router.post("/{draft_id}/attachments/skip", response_model=DraftSessionResponse)
@@ -279,9 +306,10 @@ def share_location_alias(
     draft_id: str,
     req: LocationShareRequest,
     request: Request,
+    response: Response,
     stream_token: str | None = Query(default=None),
 ) -> DraftSessionResponse:
-    return share_location(draft_id, req, request, stream_token)
+    return share_location(draft_id, req, request, response, stream_token)
 
 
 @alias_router.post("/intake/{draft_id}/attachments", response_model=DraftSessionResponse)

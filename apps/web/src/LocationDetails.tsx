@@ -60,21 +60,30 @@ export default function LocationDetails({
   card,
   lang,
   busy,
+  suggestedAddress,
   onSave,
 }: {
   card: Card;
   lang: Lang;
   busy: boolean;
-  onSave: (place: PlaceDetails) => Promise<void>;
+  suggestedAddress?: string | null;
+  onSave: (place: PlaceDetails, confirmSuggestion: boolean) => Promise<void>;
 }) {
   const { items, unavailable } = useTalukas();
   const [place, setPlace] = useState<PlaceDetails>({
     taluka: card.broad_location_taluka || "",
-    address: card.address || card.broad_location_locality || "",
+    address:
+      card.address ||
+      (card.nearby_landmark ? "" : card.broad_location_locality) ||
+      "",
     landmark: card.nearby_landmark || "",
   });
   const [error, setError] = useState("");
+  const [useSuggestion, setUseSuggestion] = useState(Boolean(suggestedAddress));
   function change(key: keyof PlaceDetails, value: string) {
+    if (key === "taluka" && value !== card.broad_location_taluka) {
+      setUseSuggestion(false);
+    }
     setPlace((p) => ({ ...p, [key]: value }));
     setError("");
   }
@@ -91,7 +100,7 @@ export default function LocationDetails({
       );
       return;
     }
-    if (!place.address.trim() && !place.landmark.trim()) {
+    if (!useSuggestion && !place.address.trim() && !place.landmark.trim()) {
       setError(
         c(
           "Add an exact address or a named nearby landmark.",
@@ -101,7 +110,7 @@ export default function LocationDetails({
       );
       return;
     }
-    void onSave(place);
+    void onSave(place, useSuggestion);
   }
   return (
     <section
@@ -147,10 +156,14 @@ export default function LocationDetails({
           <label>
             {c("Exact address / place", "सटीक पता / स्थान", "अचूक पत्ता / ठिकाण")}
             <input
-              value={place.address}
-              maxLength={160}
+              value={useSuggestion ? (suggestedAddress ?? "") : place.address}
+              maxLength={useSuggestion ? undefined : 160}
               disabled={busy}
-              onChange={(e) => change("address", e.target.value)}
+              onChange={(e) => {
+                // An edited suggestion becomes the citizen's own address.
+                setUseSuggestion(false);
+                change("address", e.target.value.slice(0, 160));
+              }}
               placeholder={c(
                 "Street, area, building or shop",
                 "सड़क, इलाका, भवन या दुकान",
@@ -173,6 +186,26 @@ export default function LocationDetails({
             />
           </label>
         </div>
+        {useSuggestion && (
+          <div className="actions">
+            <small>
+              {c(
+                "Check this address. You can edit it above.",
+                "यह पता जाँचें। इसे ऊपर बदल सकते हैं।",
+                "हा पत्ता तपासा. वर तो बदलू शकता.",
+              )}{" "}
+              <span translate="no">Google Maps</span>
+            </small>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => setUseSuggestion(false)}
+            >
+              {c("Enter a different address", "दूसरा पता लिखें", "वेगळा पत्ता लिहा")}
+            </button>
+          </div>
+        )}
         {unavailable && (
           <p className="caption">
             {c(

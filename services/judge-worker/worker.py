@@ -163,7 +163,15 @@ if __name__ == "__main__":
     if os.getenv("NIVARAN_AGENT_WORKER_ONCE") == "1":
         run_once()
     else:
+        logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
         while True:
-            if not run_once():
+            try:
+                worked = run_once()
+            except Exception:
+                # For example a database restart. The lease returns the job to the queue.
+                logger.exception("Worker cycle failed")
+                time.sleep(5)
+                continue
+            if not worked:
                 time.sleep(1)
 

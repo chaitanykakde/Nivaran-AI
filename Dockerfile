@@ -12,7 +12,7 @@ COPY packages/catalog /app/packages/catalog
 COPY packages/db /app/packages/db
 RUN pip install --no-cache-dir /app/packages/contracts /app/packages/catalog /app/packages/db \
     fastapi uvicorn websockets "psycopg[binary]" boto3 httpx langgraph langgraph-checkpoint-postgres redis \
-    python-multipart pillow
+    python-multipart pillow google-auth requests
 
 FROM python:3.12-slim AS final
 WORKDIR /app

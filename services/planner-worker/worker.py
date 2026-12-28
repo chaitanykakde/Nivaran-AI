@@ -12,7 +12,22 @@ from services.tools.incident_actions import apply_plan, audit, handoff
 from services.tools.outbox import claim, fence, finish
 from services.tools.proof_policy import proof_context, requires_proof
 
+from security import scrub_text
+
 logger = logging.getLogger(__name__)
+MAX_RETRIES = 2
+
+
+def _location(member):
+    """Move the saved place out of the row and into one object for the model."""
+    def text(key):
+        value = (member.pop(key) or "").strip()
+        return None if not value or value.startswith("GPS pin (") else scrub_text(value)
+
+    return {"taluka": text("broad_location_taluka"), "place": text("broad_location_locality"),
+            "address": text("address"), "landmark": text("nearby_landmark"),
+            "has_gps_pin": bool(member.pop("has_gps_pin"))}
+
 
 def run_once(*, fixture=None):
     with connect() as db:
@@ -22,12 +37,18 @@ def run_once(*, fixture=None):
             return False
         event=IncidentWorkflowEvent.model_validate(job["payload"])
         members=db.execute(
-            """SELECT scrubbed_summary,intake_confidence,category_id,responsible_department_id,secondary_category_ids,precedent_ids
+            """SELECT scrubbed_summary,intake_confidence,category_id,responsible_department_id,secondary_category_ids,precedent_ids,
+                      priority,broad_location_taluka,broad_location_locality,address,nearby_landmark,
+                      latitude IS NOT NULL AND longitude IS NOT NULL AS has_gps_pin
                FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id LIMIT 20""",
             (event.incident_id,),
         ).fetchall()
+        for member in members:
+            member["location"] = _location(member)
         catalog=db.execute(
-            """SELECT DISTINCT responsible_department_id AS department_id FROM category_master WHERE category_id=ANY(%s)""",
+            """SELECT c.category_id,c.category,c.responsible_department_id AS department_id,d.department_name
+               FROM category_master c LEFT JOIN department_directory d ON d.department_id=c.responsible_department_id
+               WHERE c.category_id=ANY(%s) ORDER BY c.category_id""",
             (list({category for member in members for category in
                    [member["category_id"],*(member["secondary_category_ids"] or [])]}),),
         ).fetchall()
@@ -61,7 +82,8 @@ def run_once(*, fixture=None):
             incident_context["enrichment_snapshot"] = snapshot
         # URLs are delivered from database evidence after execution, never through the model.
         official_notices = [{key:value for key,value in item.items() if key != "source_url"} for item in official_notices]
-        context={"members":members,"department_ids":[row["department_id"] for row in catalog],
+        context={"members":members,"department_ids":list(dict.fromkeys(row["department_id"] for row in catalog)),
+                 "departments":catalog,
                  "precedents":precedents,"images":[row["intake_image_summary"] for row in photos],
                  "incident":incident_context,"informational_reference_ids":[row["entry_id"] for row in references],
                  "photo_required":requires_proof(proof_context(db,event.incident_id)),
@@ -79,6 +101,9 @@ def run_once(*, fixture=None):
         if not fence(db,job):
             return True
         incident=db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(event.incident_id,)).fetchone()
+        if result is None and job["retry_count"] < MAX_RETRIES:
+            finish(db,job,retry=True)
+            return True
         if (incident and incident["routing_lane"]=="AI_LANE" and not incident["ai_taken_over_at"]
             and incident["status"] in ("OPEN","IN_REVIEW","REOPENED")
             and incident["work_round"]==event.work_round and incident["workflow_version"]==event.workflow_version):
@@ -87,7 +112,10 @@ def run_once(*, fixture=None):
                     if result is None:
                         raise ValueError("Planner unavailable")
                     apply_plan(db,incident,result,usage,context)
-            except (ValueError, KeyError):
+            except Exception as exc:
+                # The savepoint is rolled back. An officer gets the case instead of
+                # the same job failing again and again.
+                logger.warning("Plan not applied for incident %s (%s)", event.incident_id, type(exc).__name__)
                 handoff(db,event.incident_id,"DEGRADED_PLANNER")
                 audit(db,event.incident_id,"planner.degraded",usage,None,"Planning could not be safely applied")
         finish(db,job)
@@ -101,7 +129,15 @@ if __name__ == "__main__":
     if os.getenv("NIVARAN_AGENT_WORKER_ONCE") == "1":
         run_once()
     else:
+        logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
         while True:
-            if not run_once():
+            try:
+                worked = run_once()
+            except Exception:
+                # For example a database restart. The lease returns the job to the queue.
+                logger.exception("Worker cycle failed")
+                time.sleep(5)
+                continue
+            if not worked:
                 time.sleep(1)
 

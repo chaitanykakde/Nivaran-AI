@@ -415,6 +415,11 @@ def _clean_place_phrase(phrase: str, taluka: str | None) -> str | None:
     return text[:80]
 
 
+def normalize_landmark_proximity(text: str) -> str:
+    """Separate the Marathi proximity suffix from an inflected landmark."""
+    return re.sub(r"(चौक)ा?(?=जवळ|च्या जवळ)", r"\1 ", text)
+
+
 def extract_exact_place(text: str | None, taluka: str | None = None, *, landmark_reply: bool = False) -> str | None:
     """Capture the incident landmark/road/block. Required before confirm.
 
@@ -423,7 +428,7 @@ def extract_exact_place(text: str | None, taluka: str | None = None, *, landmark
     """
     if not text:
         return None
-    raw = re.sub(r"^[A-Z]{3,}\d+\s+", "", text.strip())
+    raw = re.sub(r"^[A-Z]{3,}\d+\s+", "", normalize_landmark_proximity(text.strip()))
     latest = raw.split("\n")[-1].strip()
     for candidate in (latest, raw):
         ui = _UI_LOCATION_RE.match(candidate)

@@ -37,6 +37,7 @@ class DraftCard(BaseModel):
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
     address: str | None = None
+    address_from_gps: bool = False
     nearby_landmark: str | None = None
     latitude: float | None = None
     longitude: float | None = None
@@ -84,6 +85,7 @@ class EditRequest(BaseModel):
     broad_location_taluka: str | None = Field(default=None, max_length=120)
     address: str | None = Field(default=None, max_length=160)
     nearby_landmark: str | None = Field(default=None, max_length=160)
+    confirm_suggested_location: bool = False
     urgency: Urgency | None = None
     privacy_requested: bool = False
     scrubbed_summary: str | None = None
@@ -104,6 +106,7 @@ class DraftSessionResponse(BaseModel):
         default=None, description="Raw token returned ONLY on /start; client stores in memory."
     )
     draft_card: DraftCard = Field(default_factory=DraftCard)
+    google_address_suggestion: str | None = None
     questions: list[str] = Field(default_factory=list, description="2-3 grouped questions when NEEDS_INFO.")
     missing_required_fields: list[str] = Field(default_factory=list)
     expires_at: datetime | None = None

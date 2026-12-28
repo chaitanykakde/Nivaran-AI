@@ -1,8 +1,7 @@
 """Autonomous, goal-driven Intake Agent.
 
 The LLM owns language understanding, field extraction, missing-field reasoning,
-and follow-up questions. Deterministic tools persist typed fields, scrubbed
-already, and enforce catalog privacy locks.
+and follow-up questions. Deterministic tools validate typed, scrubbed fields and enforce catalog privacy locks.
 """
 
 from __future__ import annotations
@@ -12,38 +11,85 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from nivaran_catalog.sentiment import normalize_sentiment
+from nivaran_catalog.talukas import talukas_named
 
 from nivaran_contracts.i18n import tr
-from config import settings
+from nivaran_contracts.public_explanations import approved_explanation, explanation_prompt
 from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify_all, compound_from_hits, extract_exact_place
+from domain.turn_progress import report_progress
+from domain.intake_graph import MAX_TOOL_STEPS, IntakeTurnState, build_intake_graph
 from domain.goal_llm import AgentLLMError, GoalLLM, LiveGoalLLM
 from domain.intent import detect_intent, wants_file_anyway
-from domain.intake_tools import TOOL_SCHEMAS, IntakeToolbox, is_emergency_draft, spot_appears_in_report
+from domain.intake_tools import (
+    TOOL_SCHEMAS,
+    IntakeToolbox,
+    has_concrete_spot,
+    is_emergency_draft,
+    spot_appears_in_report,
+)
 from domain.records import DraftRecord
 
 logger = logging.getLogger(__name__)
 
-MAX_TOOL_STEPS = 8
 INTENTS = {
     "NEW_GRIEVANCE",
     "RESOLUTION_FEEDBACK",
     "STATUS_INQUIRY",
     "DRAFT_CORRECTION",
+    "NO_GRIEVANCE",
     "OUT_OF_JURISDICTION",
     "OUT_OF_SCOPE",
     "UNCLEAR_OR_NON_CIVIC",
 }
 
 NON_FILING_INTENTS = frozenset({
+    "NO_GRIEVANCE",
     "RESOLUTION_FEEDBACK",
     "STATUS_INQUIRY",
     "OUT_OF_JURISDICTION",
     "OUT_OF_SCOPE",
     "UNCLEAR_OR_NON_CIVIC",
 })
+
+
+# Explicit withdrawals and an ambiguous service name should outrank a stale
+# category or a model guess. Other reports still go through model interpretation.
+_WITHDRAWAL = re.compile(
+    r"^(?:(?:but|actually|sorry|नहीं|लेकिन|पर)[, .!]*\s+)*"
+    r"(?:there(?: is|'s) no (?:issue|problem)|no (?:issue|problem)"
+    r"|(?:please )?(?:cancel|discard|withdraw) (?:it|(?:this|the|my) (?:report|complaint|draft))"
+    r"|I (?:didn't|did not) (?:report|describe|mention) (?:an issue|a problem|anything)"
+    r"|कोई (?:problem|issue|समस्या|दिक्कत) नहीं(?: है)?"
+    r"|मैंने (?:तो )?(?:problem|issue|समस्या|शिकायत) बताई ही नहीं"
+    r"|काही(?:ही)? (?:समस्या|अडचण|तक्रार) नाही"
+    r"|koi (?:problem|issue|dikkat) (?:nahi|nahin)(?: hai)?)"
+    r"(?:[.!?।]+(?:\s+मैंने तो कुछ भी बोला था ऐसे ही[.!?।]*)?)?$",
+    re.IGNORECASE,
+)
+_UNSPECIFIED_SUPPLY = re.compile(
+    r"^(?:(?:trail|the) )?supply\s+(?:is (?:off|down|stopped)|band hai|बंद[ा]? है|बंद आहे)[.।!?]*$",
+    re.IGNORECASE,
+)
+
+
+_UNSAFE_SIDE_ANSWER = re.compile(
+    r"\d|https?:|\b(?:tomorrow|tonight|within|hours?|minutes?|guarantee[ds]?|"
+    r"(?:is|are|has been|have been|been|was) (?:already )?(?:filed|submitted|registered|resolved|fixed|dispatched|assigned)|"
+    r"tap|click|press|skip|confirm)\b"
+    r"|कल|उद्या|घंटे|तासा|दर्ज (?:हो|कर दी)|नोंदव(?:ली|ण्यात आली)",
+    re.IGNORECASE,
+)
+
+
+def _safe_side_answer(value: Any) -> str:
+    """One short answer to the citizen's own question. Promises are dropped."""
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    if not text or len(text) > 280 or "?" in text or text[0] in "{[`" or _UNSAFE_SIDE_ANSWER.search(text):
+        return ""
+    return text if text[-1] in ".!।" else f"{text}."
 
 
 def _optional_photo_prompt(lang: str | None) -> str:
@@ -82,11 +128,6 @@ def _location_prompt(lang: str | None) -> str:
     )
 
 
-def _message_mentions_photo(message: str) -> bool:
-    lowered = (message or "").lower()
-    return any(tok in lowered for tok in ("photo", "image", "picture", "skip", "फोटो", "तस्वीर", "छायाचित्र", "वगळा", "छोड़"))
-
-
 @dataclass
 class AgentTurn:
     citizen_message: str
@@ -110,8 +151,6 @@ def _as_slot(value) -> str | None:
     return text or None
 
 
-from nivaran_contracts.public_explanations import approved_explanation, explanation_prompt
-
 def _system_prompt() -> str:
     notice_scope = (
         "- A specific question about a published Nanded civic-service schedule or circular is in scope "
@@ -126,6 +165,11 @@ def _system_prompt() -> str:
         "You are an autonomous civic grievance intake officer for Nanded district, Maharashtra (16 talukas: T001-T016). "
         "Communicate naturally, warmly, and concisely in the citizen's language (English, Hindi, Marathi, or Hinglish).\n"
         "STEP 1 — UNDERSTAND INTENT & SCOPE BEFORE CALLING ANY LOCATION/IMAGE TOOL:\n"
+        "- The latest citizen message can retract a prior report. If they explicitly say there is no issue "
+        "or ask to cancel the draft, use NO_GRIEVANCE and do not call any tools. "
+        "If they clarify that a different problem is ongoing, ask about that problem.\n"
+        "- For garbled speech or an unspecified service such as 'Trail supply बंदा है', use "
+        "UNCLEAR_OR_NON_CIVIC and ask which service is affected. Never assume water, power or transport.\n"
         "- Greeting / vague / non-civic chat -> intent=UNCLEAR_OR_NON_CIVIC. Ask how you can help with a Nanded civic issue. Do NOT call location or image tools.\n"
         "- Positive update (e.g. 'water is back', 'fixed, thanks') -> intent=RESOLUTION_FEEDBACK. Thank them and do NOT open a new ticket.\n"
         "- Ticket lookup -> intent=STATUS_INQUIRY, call lookup_citizen_ticket.\n"
@@ -142,23 +186,27 @@ def _system_prompt() -> str:
         "1) primary_category_id from search_category_catalog (plus secondary_category_ids only if genuinely compound).\n"
         "A pile of garbage or litter in a public place is open dumping/litter (C007). "
         "Use missed waste collection (C006) when the citizen reports a missed or skipped pickup.\n"
-        "2) taluka_id via resolve_taluka (T001-T016). Never default to Nanded/T015 unless the citizen named Nanded or GPS resolved it.\n"
+        "2) taluka_id via resolve_taluka (T001-T016). Never default to Nanded/T015 unless the citizen named Nanded or GPS resolved it. "
+        "If two possible incident locations are mentioned or a place name is unclear, ask which site is affected. "
+        "A statement of what the citizen is asking about is not a location correction.\n"
         "3) ANY ONE concrete spot: address OR nearby_landmark OR GPS latitude/longitude. "
         "Write the place exactly as stated by the citizen, without translating or completing it. Never store guesses or unnamed landmarks. Ask for the actual name. A single named place like 'Nanded bus stand', 'Shivaji Chowk', or 'Civil Hospital' is COMPLETE — NEVER ask again for street/ward/colony. "
         "NEVER write a bare taluka/district name like 'Nanded' into address or nearby_landmark.\n"
         "TOOL DISCIPLINE (CRITICAL — ONE STEP PER TURN):\n"
         "- NEVER call request_current_location before primary_category_id is known.\n"
-        "- If primary_category_id is known but NO concrete spot exists yet (and location_prompted=false): "
-        "call update_draft + request_current_location, then STOP calling tools and ask naturally: "
+        "- If the issue is known but there is no concrete spot or the taluka is missing: "
+        "call update_draft + request_current_location, then ask naturally: "
         "'Are you at the spot right now? You can tap Share Current Location below, or just type the area or a nearby landmark.'\n"
         "- NEVER call request_supporting_images and request_current_location in the same turn.\n"
-        "- ONLY AFTER issue + taluka + 1 concrete spot (or triage) are complete: if images_prompted=false, images_skipped=false, "
+        "- ONLY AFTER issue + taluka + 1 concrete spot are complete: if images_prompted=false, images_skipped=false, "
         "attachment_count=0, and NOT a sensitive/emergency category (C010, C017, C018, C026, C030), call request_supporting_images (max_files=3), "
         "then STOP calling tools and ask once if they'd like to attach up to 3 optional photos or tap Skip to review and submit. "
         "Do NOT tell them to 'tap Confirm' in the same turn that you ask for photos!\n"
         "- If the citizen skips photos / says no / nahi / नको / skip, OR has attached photos and is ready to review, OR for sensitive/emergency "
-        "fast-track (C010, C017, C018, C026, C030): call prepare_confirmation_card and present the clean review summary.\n"
-        "- If the citizen genuinely does not know the taluka after being asked once, set needs_location_triage=true, location_confidence=LOW, "
+        "fast-track (C010, C017, C018, C026, C030): call prepare_confirmation_card and present the clean review summary. "
+        "If the citizen clearly declines during the active photo offer, set images_skipped=true using update_draft. "
+        "Apply any location or issue correction in their message before review.\n"
+        "- If asked for the taluka and the citizen says they do not know or asks to proceed, set needs_location_triage=true, location_confidence=LOW, "
         "keep whatever spot they gave, and tell them honestly a triage officer will map the taluka.\n"
         "- In the update_draft call right before prepare_confirmation_card ALWAYS set clean_summary: one or two factual sentences in the citizen's "
         "language with the problem, the place and since when. Leave out greetings, filler and yes/no replies. Use the taluka the citizen named.\n"
@@ -167,7 +215,17 @@ def _system_prompt() -> str:
         f"TOOLS: {json.dumps(TOOL_SCHEMAS)}\n"
         + explanation_prompt("intake") + "\nReturn JSON only with keys: public_explanation, intent, detected_language, tool_calls "
         "(list of {name, arguments}), citizen_message, asked_slot, ready_for_confirm, "
-        "sentiment (CALM|CONCERNED|FRUSTRATED|DISTRESSED: the citizen's tone, not the severity of the issue)."
+        "sentiment (CALM|CONCERNED|FRUSTRATED|DISTRESSED: the citizen's tone, not the severity of the issue). "
+        "Include the reply in citizen_message when you already know the next question. "
+        "If a tool already queued a citizen action, do not call it again in this turn.\n"
+        "Add the key side_answer ONLY when latest_turn asks you something or shows fear or distress. "
+        "Answer in one short sentence in the citizen's language, without a question, number, time, promise or button name. "
+        "You may say that the responsible department reviews a report after the citizen submits it, that photos are optional, "
+        "and that the exact time of a visit is not known. If you do not know, say so. Otherwise leave side_answer empty.\n"
+        "STATE.recent_dialogue holds the earlier messages. Use it to understand short replies such as 'yes', 'there' or 'the second one'.\n"
+        "If the citizen says the earlier issue was wrong and reports a DIFFERENT one instead, add replaces_previous_issue=true to "
+        "update_draft together with the new primary_category_id, and same_place=true only when they say it is at the same place. "
+        "Never set it for an additional issue or a corrected detail."
     )
 
 
@@ -176,6 +234,10 @@ class GoalIntakeAgent:
         self.repo = repo
         self.llm = llm
         self.toolbox = toolbox or IntakeToolbox(repo)
+        self._graph = (
+            build_intake_graph(self._model_node, self._tool_node, self._finalize_node)
+            if llm is not None else None
+        )
 
     def _new_toolbox(self) -> IntakeToolbox:
         catalog = getattr(self.toolbox, "catalog", None)
@@ -183,25 +245,35 @@ class GoalIntakeAgent:
 
     def run_turn(self, draft: DraftRecord, scrubbed_turn: str) -> AgentTurn:
         draft.ext_metadata.pop("public_intake_explanation", None)
+        draft.fallback_reason = None
+        text = scrubbed_turn.strip()
+        if _WITHDRAWAL.fullmatch(text):
+            return self._finalize(
+                draft, "NO_GRIEVANCE", tr("no_grievance", draft.detected_language),
+                None, None, self._new_toolbox(),
+            )
+        if not draft.category_id and _UNSPECIFIED_SUPPLY.fullmatch(text):
+            return self._finalize(
+                draft, "UNCLEAR_OR_NON_CIVIC", tr("clarify_supply", draft.detected_language),
+                None, None, self._new_toolbox(),
+            )
+        named_talukas = talukas_named(scrubbed_turn)
+        has_alternative = re.search(r"\b(?:or|ya)\b|(?:किंवा|अथवा| या | की )", scrubbed_turn, re.I)
+        if len(named_talukas) > 1 and has_alternative:
+            draft.ext_metadata["ambiguous_taluka"] = True
+        elif len(named_talukas) == 1:
+            draft.ext_metadata.pop("ambiguous_taluka", None)
         # Local toolbox: FastAPI threadpool can run turns concurrently.
         toolbox = self._new_toolbox()
-        if self.llm is None:
-            return self._rule_turn(draft, scrubbed_turn, toolbox)
-        waiting_for_location = draft.category_id and bool(
-            {"location_spot", "taluka_id"}.intersection(draft.missing_fields)
-        )
-        if waiting_for_location and draft.loop_round >= settings.max_clarification_rounds:
+        if self._graph is None:
             return self._rule_turn(draft, scrubbed_turn, toolbox)
         try:
-            turn = self._llm_loop(draft, scrubbed_turn, toolbox)
-            if (
-                waiting_for_location and turn.intent == "NEW_GRIEVANCE"
-                and "location_spot" in turn.missing_fields
-                and extract_exact_place(scrubbed_turn, draft.broad_location_taluka, landmark_reply=True)
-            ):
-                # Recover a grounded landmark missed by the model without another model call.
-                return self._rule_turn(draft, scrubbed_turn, toolbox)
-            return turn
+            state = self._graph.invoke(
+                {"draft": draft, "text": scrubbed_turn, "toolbox": toolbox,
+                 "intent": draft.intent if draft.intent in {"NEW_GRIEVANCE", "DRAFT_CORRECTION"} else "NEW_GRIEVANCE"},
+                config={"recursion_limit": 2 * MAX_TOOL_STEPS + 3},
+            )
+            return cast(AgentTurn, state["result"])
         except AgentLLMError:
             draft.ext_metadata.pop("public_intake_explanation", None)
             draft.fallback_reason = "LLM_UNAVAILABLE"
@@ -211,6 +283,10 @@ class GoalIntakeAgent:
             draft.ext_metadata.pop("public_intake_explanation", None)
             draft.fallback_reason = "LLM_UNAVAILABLE"
             return self._rule_turn(draft, scrubbed_turn, toolbox)
+
+    def review_draft(self, draft: DraftRecord) -> AgentTurn:
+        """Re-evaluate after a trusted UI action without another model request."""
+        return self._finalize(draft, draft.intent or "NEW_GRIEVANCE", "", None, None, self._new_toolbox())
 
     def _rule_turn(self, draft: DraftRecord, text: str, toolbox: IntakeToolbox) -> AgentTurn:
         def finish(intent, message="", slot=None):
@@ -224,7 +300,7 @@ class GoalIntakeAgent:
             gid, status = ticket.get("grievance_id"), ticket.get("status")
             if gid and status:
                 return finish(intent, f"{gid} is {status.replace('_', ' ').lower()}. Open Track for details.")
-            return finish(intent, "Open Track and enter your grievance ID to check its status.")
+            return finish(intent, "Open Track and sign in or use your private receipt to check this case.")
 
         location = toolbox.call("resolve_taluka", {"query": text}, draft)
         if location.get("status") == "OUT_OF_DISTRICT":
@@ -242,18 +318,13 @@ class GoalIntakeAgent:
             _, secondary, _ = compound_from_hits(hits)
             patch.update(primary_category_id=hits[0].category_id, secondary_category_ids=secondary,
                          clean_summary=text, intake_confidence="MEDIUM")
-        if location.get("taluka_id"):
+        if location.get("taluka_id") and not draft.ext_metadata.get("ambiguous_taluka"):
             patch["taluka_id"] = location["taluka_id"]
         name = location.get("canonical_name") or draft.broad_location_taluka
         spot = extract_exact_place(text, name, landmark_reply=bool(draft.category_id and "location_spot" in draft.missing_fields))
         if spot and not draft.images_skipped:
             patch["nearby_landmark"] = spot
-        if not name and (
-            wants_file_anyway(text) or (
-                draft.loop_round >= settings.max_clarification_rounds
-                and (spot or draft.nearby_landmark or draft.address)
-            )
-        ):
+        if not name and "taluka_id" in draft.missing_fields and wants_file_anyway(text):
             patch.update(needs_location_triage=True, location_confidence="LOW")
         if patch:
             toolbox.call("update_draft", {"patch": patch}, draft)
@@ -262,63 +333,126 @@ class GoalIntakeAgent:
                 return finish("NEW_GRIEVANCE", tr("taluka", draft.detected_language), "taluka_id")
         return finish("NEW_GRIEVANCE")
 
-    def _llm_loop(self, draft: DraftRecord, scrubbed_turn: str, toolbox: IntakeToolbox) -> AgentTurn:
-        invalid = 0
-        last_message = ""
-        intent = draft.intent or "NEW_GRIEVANCE"
-        asked_slot = None
-        reasoning = None
-        for _step in range(MAX_TOOL_STEPS):
-            prompt = self._prompt(draft, scrubbed_turn, toolbox)
-            try:
-                if isinstance(self.llm, LiveGoalLLM):
-                    payload = self.llm.complete(prompt, trace_ref=draft.draft_id)
-                else:
-                    payload = self.llm.complete(prompt)
-            except AgentLLMError:
-                invalid += 1
-                if invalid >= 2:
-                    raise
-                continue
+    def _model_node(self, state: IntakeTurnState) -> dict:
+        draft = state["draft"]
+        report_progress("checking" if state.get("attempts") else "reading")
+        prompt = self._prompt(draft, state["text"], state["toolbox"])
+        try:
+            if isinstance(self.llm, LiveGoalLLM):
+                payload = self.llm.complete(prompt, trace_ref=draft.draft_id)
+            else:
+                payload = self.llm.complete(prompt)
             if not isinstance(payload, dict):
-                invalid += 1
-                if invalid >= 2:
-                    raise AgentLLMError("invalid JSON twice")
-                continue
-            if payload.get("intent") in INTENTS:
-                intent = payload["intent"]
-            explanation = approved_explanation("intake",payload.get("public_explanation"))
-            if explanation:
-                draft.ext_metadata["public_intake_explanation"] = explanation
-            if payload.get("detected_language") in {"en", "hi", "mr", "hinglish"}:
-                draft.detected_language = payload["detected_language"]
-            sentiment = normalize_sentiment(payload.get("sentiment"))
-            if sentiment:
-                draft.ext_metadata["sentiment"] = sentiment
-            calls = payload.get("tool_calls") or []
-            if calls:
-                for call in calls[:MAX_TOOL_STEPS]:
-                    name = call.get("name")
-                    args = call.get("arguments") or {}
-                    if name == "update_draft" and isinstance(self.llm, LiveGoalLLM):
-                        original = args.get("patch") if isinstance(args.get("patch"), dict) else args
-                        patch = dict(original)
-                        for field in ("address", "nearby_landmark", "locality", "broad_location_locality"):
-                            value = patch.get(field)
-                            if value and not spot_appears_in_report(str(value), draft.scrubbed_text):
-                                # Omit unsupported writes, retaining previously grounded values.
-                                patch.pop(field)
-                        args = {"patch": patch}
-                    toolbox.call(name, args, draft)
-                continue
-            last_message = str(payload.get("citizen_message") or "").strip()
-            asked_slot = _as_slot(payload.get("asked_slot"))
-            break
-        else:
-            if not last_message:
-                raise AgentLLMError("tool loop exhausted")
+                raise AgentLLMError("invalid intake response")
+            calls = payload.get("tool_calls")
+            if calls is None:
+                calls = []
+            message = payload.get("citizen_message") or ""
+            if not isinstance(calls, list) or not isinstance(message, str) or any(
+                not isinstance(call, dict)
+                or not isinstance(call.get("name"), str)
+                or not isinstance(call.get("arguments", {}), dict)
+                for call in calls
+            ):
+                raise AgentLLMError("invalid intake tool request")
+        except AgentLLMError:
+            failures = state.get("invalid", 0) + 1
+            if failures >= 2:
+                raise
+            return {"invalid": failures, "calls": [], "message": None}
 
-        return self._finalize(draft, intent, last_message, asked_slot, reasoning, toolbox)
+        intent = payload.get("intent")
+        if not isinstance(intent, str) or intent not in INTENTS:
+            intent = state["intent"]
+        explanation = approved_explanation("intake", payload.get("public_explanation"))
+        if explanation:
+            draft.ext_metadata["public_intake_explanation"] = explanation
+        language = payload.get("detected_language")
+        if isinstance(language, str) and language in ("en", "hi", "mr", "hinglish"):
+            draft.detected_language = language
+        sentiment = normalize_sentiment(payload.get("sentiment"))
+        if sentiment:
+            draft.ext_metadata["sentiment"] = sentiment
+        return {
+            "calls": calls[:MAX_TOOL_STEPS],
+            "message": message.strip(),
+            "side_answer": _safe_side_answer(payload.get("side_answer")) or state.get("side_answer", ""),
+            "intent": intent,
+            "asked_slot": _as_slot(payload.get("asked_slot")),
+        }
+
+    def _tool_node(self, state: IntakeTurnState) -> dict:
+        draft, toolbox = state["draft"], state["toolbox"]
+        draft.intent = state["intent"]
+        if draft.intent in NON_FILING_INTENTS:
+            for call in state["calls"]:
+                if draft.intent == "STATUS_INQUIRY" and call["name"] == "lookup_citizen_ticket":
+                    toolbox.call(call["name"], call.get("arguments", {}), draft)
+            return {"calls": [], "action_ready": draft.intent == "NO_GRIEVANCE"}
+        prior_actions = _ui_actions_from_log(toolbox.log)
+        batch_start = len(toolbox.log)
+        for call in state["calls"]:
+            name = call["name"]
+            args = call.get("arguments", {})
+            if name == "update_draft":
+                patch = dict(args["patch"] if isinstance(args.get("patch"), dict) else args)
+                patch.pop("intent", None)
+                replaces = patch.pop("replaces_previous_issue", None) is True
+                same_place = patch.pop("same_place", None) is True
+                category = patch.get("primary_category_id") or patch.get("category_id")
+                if (replaces and draft.category_id and category and category != draft.category_id
+                    and toolbox.catalog.get(str(category))):
+                    toolbox.start_replacement_issue(draft, turn=state["text"], same_place=same_place)
+                if "supporting_images_offer" not in draft.missing_fields or patch.get("images_skipped") is not True:
+                    patch.pop("images_skipped", None)
+                triage_allowed = (
+                    draft.needs_location_triage
+                    or ("taluka_id" in draft.missing_fields and wants_file_anyway(state["text"]))
+                )
+                if patch.get("needs_location_triage") is not True or not triage_allowed:
+                    patch.pop("needs_location_triage", None)
+                if draft.ext_metadata.get("ambiguous_taluka"):
+                    for field in ("taluka_id", "taluka", "broad_location_taluka"):
+                        patch.pop(field, None)
+                elif not patch.get("needs_location_triage") and patch.get("taluka_id") in (None, "", "NULL", "UNKNOWN"):
+                    patch.pop("taluka_id", None)
+                if isinstance(self.llm, LiveGoalLLM):
+                    for field in ("address", "nearby_landmark", "locality", "broad_location_locality"):
+                        value = patch.get(field)
+                        if value and not spot_appears_in_report(str(value), draft.scrubbed_text):
+                            patch.pop(field)
+                args = {"patch": patch}
+            toolbox.call(name, args, draft)
+        new_actions = _ui_actions_from_log(toolbox.log[batch_start:])
+        # Once the model has proposed a reply for a usable control, the next
+        # turn belongs to the citizen. Repeated offers also yield the turn.
+        return {
+            "calls": [],
+            "action_ready": bool(new_actions and (state["message"] or prior_actions)),
+        }
+
+    def _finalize_node(self, state: IntakeTurnState) -> dict:
+        draft, toolbox = state["draft"], state["toolbox"]
+        report_progress("preparing")
+        if draft.category_id and state["intent"] in {"NEW_GRIEVANCE", "DRAFT_CORRECTION"} and not has_concrete_spot(draft):
+            spot = extract_exact_place(
+                state["text"], draft.broad_location_taluka, landmark_reply="location_spot" in draft.missing_fields,
+            )
+            if spot and spot_appears_in_report(spot, state["text"]):
+                toolbox.call("update_draft", {"patch": {"nearby_landmark": spot}}, draft)
+        result = self._finalize(
+            draft, state["intent"], state["message"], state["asked_slot"], None, toolbox,
+        )
+        # The next step stays fixed so it always matches the buttons. The
+        # citizen's own question is answered in front of it.
+        answer = state.get("side_answer")
+        if answer and answer not in result.citizen_message and (
+            result.ready_for_confirm or any(
+                action.get("type") in {"REQUEST_LOCATION", "REQUEST_IMAGES"} for action in result.ui_actions
+            )
+        ):
+            result.citizen_message = f"{answer} {result.citizen_message}"
+        return {"result": result}
 
     def _prompt(self, draft: DraftRecord, scrubbed_turn: str, toolbox: IntakeToolbox) -> str:
         lister = getattr(toolbox.repo, "list_attachments_for_draft", None)
@@ -347,12 +481,17 @@ class GoalIntakeAgent:
             "privacy_mode": draft.privacy_mode.value if hasattr(draft.privacy_mode, "value") else draft.privacy_mode,
             "scrubbed_text": draft.scrubbed_text,
             "latest_turn": scrubbed_turn,
+            "missing_fields": toolbox.missing_confirmation_fields(draft),
+            "previous_question": (draft.pending_questions or [None])[-1],
+            "recent_dialogue": list(draft.ext_metadata.get("dialogue") or [])[-8:],
             "tool_results": toolbox.log[-8:],
         }
         return _system_prompt() + "\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
 
     def _last_card(self, toolbox: IntakeToolbox) -> dict[str, Any] | None:
         for entry in reversed(toolbox.log):
+            if entry.get("tool") == "update_draft":
+                break
             if entry.get("tool") == "prepare_confirmation_card":
                 result = entry.get("result")
                 return result if isinstance(result, dict) else None
@@ -380,6 +519,9 @@ class GoalIntakeAgent:
         if saw_outside and not draft.taluka_id and not draft.broad_location_taluka:
             draft.intent = "OUT_OF_JURISDICTION"
 
+        if draft.intent == "NO_GRIEVANCE":
+            draft.category_id = draft.category_label = draft.responsible_department_id = None
+            return AgentTurn(tr("no_grievance", draft.detected_language), draft.intent)
         if draft.intent in NON_FILING_INTENTS:
             draft.category_id = None
             default_msg = (
@@ -418,31 +560,35 @@ class GoalIntakeAgent:
 
         logged_actions = _ui_actions_from_log(toolbox.log)
 
-        # Case 1: Still missing a concrete spot (and we know the civic issue).
-        if "location_spot" in missing:
+        if {"location_spot", "taluka_id"}.intersection(missing):
             loc_action = next((a for a in logged_actions if a.get("type") == "REQUEST_LOCATION"), None)
             if loc_action is None:
-                loc = toolbox.call("request_current_location", {"reason": "need a named landmark or GPS pin"}, draft)
-                loc_action = loc.get("ui_action")
-            ui_actions = [loc_action] if loc_action else []
-            msg = (
-                tr("exact_place", draft.detected_language)
-                if draft.loop_round >= settings.max_clarification_rounds
-                else _location_prompt(draft.detected_language)
-            )
+                loc_action = toolbox.call(
+                    "request_current_location", {"reason": "incident location is incomplete"}, draft,
+                ).get("ui_action")
+            slot = "location_spot" if "location_spot" in missing else "taluka_id"
+            if draft.ext_metadata.get("ambiguous_taluka"):
+                msg = tr("ambiguous_taluka", draft.detected_language)
+            elif slot == "taluka_id":
+                msg = tr("taluka_with_location_tools", draft.detected_language)
+            elif "taluka_id" in missing:
+                msg = tr("taluka_and_spot_with_location_tools", draft.detected_language)
+            elif draft.ext_metadata.get("gps_needs_address"):
+                accuracy = draft.ext_metadata.get("accuracy_meters")
+                msg = tr(
+                    "gps_pin_imprecise" if isinstance(accuracy, (int, float)) and accuracy > 100
+                    else "gps_address_needed",
+                    draft.detected_language,
+                )
+            else:
+                msg = _location_prompt(draft.detected_language)
+            if loc_action:
+                draft.location_prompted = True
             return AgentTurn(
-                msg,
-                draft.intent,
-                list(toolbox.log),
-                draft.fallback_reason,
-                False,
-                "location_spot",
-                reasoning,
-                missing,
-                ui_actions,
+                msg, draft.intent, list(toolbox.log), draft.fallback_reason, False, slot, reasoning,
+                missing, [loc_action] if loc_action else [],
             )
 
-        # Case 2: Missing something else (e.g. taluka_id). Do not emit unrelated UI tools.
         if not ready:
             slot = asked_slot or (missing[0] if missing else None)
             msg = citizen_message or "Please share the missing details so I can prepare the complaint."
@@ -460,11 +606,10 @@ class GoalIntakeAgent:
 
         # Case 3: Draft is field-complete. Offer optional photos at most once (never for sensitive/emergency).
         skipped = bool(draft.images_skipped or draft.ext_metadata.get("images_skipped"))
-        already_offered = bool(draft.images_prompted or draft.ext_metadata.get("images_prompted"))
         lister = getattr(toolbox.repo, "list_attachments_for_draft", None)
         has_photos = bool(lister(draft.draft_id)) if callable(lister) else False
 
-        if not is_emergency_draft(draft) and not skipped and not has_photos and not already_offered:
+        if not is_emergency_draft(draft) and not skipped and not has_photos and not draft.needs_location_triage:
             img_action = next((a for a in logged_actions if a.get("type") == "REQUEST_IMAGES"), None)
             if img_action is None:
                 offer = toolbox.call(
@@ -476,12 +621,7 @@ class GoalIntakeAgent:
             if img_action:
                 draft.images_prompted = True
                 draft.ext_metadata["images_prompted"] = True
-                # Never show a message saying "tap Confirm" when the UI is offering photos!
-                msg = (
-                    citizen_message
-                    if _message_mentions_photo(citizen_message)
-                    else _optional_photo_prompt(draft.detected_language)
-                )
+                msg = _optional_photo_prompt(draft.detected_language)
                 return AgentTurn(
                     msg,
                     draft.intent,
@@ -495,7 +635,11 @@ class GoalIntakeAgent:
                 )
 
         # Case 4: Ready for confirmation card — never show stale tool buttons alongside Confirm.
-        msg = citizen_message or "Please review the draft and confirm if the details look right."
+        msg = tr(
+            "location_review" if draft.needs_location_triage and not is_emergency_draft(draft)
+            else "ready_for_confirmation",
+            draft.detected_language,
+        )
         return AgentTurn(
             msg,
             draft.intent,

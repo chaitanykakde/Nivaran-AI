@@ -15,6 +15,17 @@ const copy = {
     confirm: "Confirm & submit",
     edit: "Edit details",
     location: "Share current location",
+    locationWaiting: "Waiting for location…",
+    locationPrompt: "Choose Allow if your browser asks for location access.",
+    locationBlocked:
+      "Location access is blocked. In your browser’s site settings, set Location to Allow and try again. In an in-app browser, open the portal directly in Chrome or Safari.",
+    locationUnsupported:
+      "Location access is unavailable in this browser view. Open the portal directly in Chrome or Safari, or enter the spot manually here.",
+    locationTimeout:
+      "Your browser didn’t return a location. Check your device’s Location Services, then retry in Chrome or Safari, or enter the spot manually.",
+    locationUnavailable:
+      "Your device couldn’t determine its location. Check that device location services are on, or enter the spot manually.",
+    locationOpenTab: "Open portal in a new tab",
     photos: "Add photos",
     continue: "Continue to review",
     email: "Email",
@@ -48,6 +59,17 @@ const copy = {
     confirm: "पुष्टि करके दर्ज करें",
     edit: "विवरण बदलें",
     location: "वर्तमान स्थान साझा करें",
+    locationWaiting: "स्थान की प्रतीक्षा…",
+    locationPrompt: "अगर ब्राउज़र स्थान की अनुमति माँगे, तो अनुमति दें।",
+    locationBlocked:
+      "स्थान की अनुमति बंद है। ब्राउज़र की साइट सेटिंग में स्थान की अनुमति दें और फिर कोशिश करें। अगर पोर्टल किसी ऐप में खुला है, तो उसे सीधे Chrome या Safari में खोलें।",
+    locationUnsupported:
+      "इस ब्राउज़र में स्थान उपलब्ध नहीं है। पोर्टल सीधे Chrome या Safari में खोलें या जगह यहाँ लिखें।",
+    locationTimeout:
+      "स्थान मिलने में अधिक समय लगा। खुली जगह से फिर कोशिश करें या जगह लिखें।",
+    locationUnavailable:
+      "डिवाइस स्थान नहीं ढूँढ सका। डिवाइस की स्थान सेवा चालू करें या जगह लिखें।",
+    locationOpenTab: "पोर्टल नए टैब में खोलें",
     photos: "तस्वीरें जोड़ें",
     continue: "समीक्षा के लिए आगे बढ़ें",
     email: "ईमेल",
@@ -81,6 +103,17 @@ const copy = {
     confirm: "पुष्टी करून नोंदवा",
     edit: "तपशील बदला",
     location: "सध्याचे ठिकाण पाठवा",
+    locationWaiting: "स्थानाची प्रतीक्षा…",
+    locationPrompt: "ब्राउझरने स्थानाची परवानगी मागितल्यास ती द्या.",
+    locationBlocked:
+      "स्थानाची परवानगी बंद आहे. ब्राउझरच्या साइट सेटिंगमध्ये स्थानाला परवानगी द्या आणि पुन्हा प्रयत्न करा. पोर्टल अ‍ॅपमध्ये उघडले असल्यास ते थेट Chrome किंवा Safari मध्ये उघडा.",
+    locationUnsupported:
+      "या ब्राउझरमध्ये स्थान उपलब्ध नाही. पोर्टल थेट Chrome किंवा Safari मध्ये उघडा किंवा ठिकाण इथे लिहा.",
+    locationTimeout:
+      "स्थान मिळण्यास उशीर झाला. मोकळ्या जागेतून पुन्हा प्रयत्न करा किंवा ठिकाण लिहा.",
+    locationUnavailable:
+      "डिव्हाइसला स्थान सापडले नाही. स्थान सेवा चालू आहे का ते तपासा किंवा ठिकाण लिहा.",
+    locationOpenTab: "पोर्टल नवीन टॅबमध्ये उघडा",
     photos: "फोटो जोडा",
     continue: "पुनरावलोकनाकडे जा",
     email: "ईमेल",

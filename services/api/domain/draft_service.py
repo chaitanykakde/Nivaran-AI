@@ -66,7 +66,6 @@ def _string_fields(values) -> list[str]:
     return out
 from .repository import Repository
 
-#: Any one concrete spot is enough. Taluka is asked at most once, then waived.
 _PHOTO_SKIP_PHRASES = frozenset({
     "no",
     "nahi",
@@ -80,6 +79,9 @@ _PHOTO_SKIP_PHRASES = frozenset({
     "नाही",
     "नहीं",
     "फोटो नको",
+    "फोटो नहीं",
+    "no thanks",
+    "skip photos",
 })
 _DISPUTE_ALLOWED = frozenset({
     GrievanceStatus.RESOLVED,
@@ -243,9 +245,13 @@ class DraftService:
         # Keep the agent's own summary across turns; the transcript is only a fallback.
         draft.scrubbed_summary = draft.ext_metadata.get("clean_summary") or (draft.scrubbed_text or "")[:500]
         turn = self._intake_agent.run_turn(draft, scrubbed)
+        dialogue = list(draft.ext_metadata.get("dialogue") or [])
+        dialogue.append({"from": "citizen", "text": scrubbed[:400]})
+        if turn.citizen_message:
+            dialogue.append({"from": "assistant", "text": scrub(turn.citizen_message).scrubbed_text[:400]})
+        draft.ext_metadata["dialogue"] = dialogue[-12:]
         draft.intent = turn.intent
         draft.fallback_reason = turn.fallback_reason or draft.fallback_reason
-        draft.pending_questions = [turn.citizen_message] if turn.citizen_message else []
         prior_tools = list(draft.ext_metadata.get("agent_tools") or [])
         draft.ext_metadata["agent_tools"] = prior_tools + list(turn.tool_log)
         draft.ext_metadata["agent_reasoning"] = turn.reasoning
@@ -258,19 +264,7 @@ class DraftService:
         draft.ext_metadata["location_prompted"] = draft.location_prompted
         draft.ext_metadata["images_prompted"] = draft.images_prompted
         draft.ext_metadata["images_skipped"] = draft.images_skipped
-        draft.ext_metadata["ui_actions"] = list(turn.ui_actions)
-        draft.missing_fields = _string_fields(turn.missing_fields)
-        slot = turn.asked_slot
-        if isinstance(slot, (list, tuple)):
-            slot = ", ".join(str(item) for item in slot if item)
-        if slot and str(slot) not in draft.missing_fields:
-            draft.missing_fields.append(str(slot))
-        if turn.ready_for_confirm and draft.category_id:
-            draft.status = DraftStatus.AWAITING_CONFIRM
-            draft.pending_questions = [turn.citizen_message] if turn.citizen_message else []
-            draft.missing_fields = []
-        else:
-            draft.status = DraftStatus.NEEDS_INFO
+        self._apply_intake_turn(draft, turn)
         try:
             from pathlib import Path
             import sys
@@ -295,6 +289,23 @@ class DraftService:
             )
         except Exception:
             draft.ext_metadata["langfuse_trace_url"] = None
+
+    @staticmethod
+    def _apply_intake_turn(draft: DraftRecord, turn) -> None:
+        draft.pending_questions = [turn.citizen_message] if turn.citizen_message else []
+        draft.ext_metadata["ui_actions"] = list(turn.ui_actions)
+        draft.missing_fields = _string_fields(turn.missing_fields)
+        draft.status = DraftStatus.NEEDS_INFO
+        if turn.intent == "NO_GRIEVANCE":
+            draft.status = DraftStatus.EXPIRED
+        elif turn.ready_for_confirm and draft.category_id:
+            draft.status = DraftStatus.AWAITING_CONFIRM
+            draft.missing_fields = []
+
+    def _refresh_intake_stage(self, draft: DraftRecord) -> None:
+        turn = self._intake_agent.review_draft(draft)
+        self._apply_intake_turn(draft, turn)
+        self._sync_location_meta(draft)
 
     def _apply_text(self, draft: DraftRecord, raw_text: str) -> str:
         """Scrub first, then intent, classify, taluka, and clause-bounded locality."""
@@ -388,13 +399,21 @@ class DraftService:
 
     @staticmethod
     def _to_card(draft: DraftRecord) -> DraftCard:
+        address = draft.address
+        locality = draft.broad_location_locality
+        # Older drafts stored a formatted coordinate placeholder in address fields.
+        if address and address.startswith("GPS pin ("):
+            address = None
+        if locality and locality.startswith("GPS pin ("):
+            locality = None
         return DraftCard(
             category_id=draft.category_id,
             category_label=draft.category_label or (label_for(draft.category_id) if draft.category_id else None),
             responsible_department_id=draft.responsible_department_id,
             broad_location_taluka=draft.broad_location_taluka,
-            broad_location_locality=draft.broad_location_locality,
-            address=draft.address,
+            broad_location_locality=locality,
+            address=address,
+            address_from_gps=bool(address and address == draft.ext_metadata.get("gps_address")),
             nearby_landmark=draft.nearby_landmark,
             latitude=draft.latitude,
             longitude=draft.longitude,
@@ -452,10 +471,8 @@ class DraftService:
 
     @staticmethod
     def _is_photo_skip(text: str) -> bool:
-        cleaned = (text or "").strip().lower()
-        if cleaned in _PHOTO_SKIP_PHRASES:
-            return True
-        return cleaned.startswith("no photo") or cleaned.startswith("skip")
+        cleaned = (text or "").strip().lower().rstrip(".!?।").rstrip()
+        return cleaned in _PHOTO_SKIP_PHRASES
 
     def start_session(self, req: StartSessionRequest, *, citizen_id: str | None = None) -> DraftSessionResponse:
         idempotency_key = f"{req.channel.value}:{req.message_id}"
@@ -504,6 +521,9 @@ class DraftService:
     def reply(self, draft: DraftRecord, req: ReplyRequest) -> DraftSessionResponse:
         if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED, DraftStatus.EXPIRED_TEST):
             raise DraftServiceError("Draft is closed and cannot accept replies", 409)
+        if req.message_id and req.message_id == draft.ext_metadata.get("last_message_id"):
+            return self._to_response(draft)  # A retry of a turn that was already saved.
+        draft.ext_metadata["last_message_id"] = req.message_id
 
         draft.loop_round = min(draft.loop_round + 1, self._settings.max_clarification_rounds)
         draft.language_code = detect_lang(req.text, draft.language_code)
@@ -529,13 +549,31 @@ class DraftService:
         self._audit_intake_turn("draft.clarified", draft)
         return self._to_response(draft)
 
+    def resume(self, draft: DraftRecord) -> DraftSessionResponse:
+        """Return a saved draft to the citizen who holds its token. Changes nothing."""
+        closed = draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED, DraftStatus.EXPIRED_TEST)
+        if closed or (draft.expires_at and draft.expires_at <= self._now()):
+            raise DraftServiceError("This draft is no longer open", 410)
+        response = self._to_response(draft)
+        if (draft.ext_metadata.get("google_suggestion_available") and not draft.address
+            and draft.latitude is not None and draft.longitude is not None
+            and os.environ.get("NIVARAN_GEOCODER") == "google"
+            and not (draft.sensitive or draft.identity_hiding or draft.privacy_mode == PrivacyMode.MASKED_RELAY)):
+            from domain.google_geocoding import suggest_address
+
+            # Google's text is not stored, so it is looked up again from the pin.
+            response.google_address_suggestion = suggest_address(
+                draft.latitude, draft.longitude, draft.detected_language or draft.language_code,
+            )
+        return response
+
     def edit(self, draft: DraftRecord, req: EditRequest) -> DraftSessionResponse:
         if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED, DraftStatus.EXPIRED_TEST):
             raise DraftServiceError("Draft is closed and cannot be edited", 409)
 
         if req.category_id is not None:
             draft.category_id = req.category_id.value
-        if any(value is not None for value in (
+        if req.confirm_suggested_location or any(value is not None for value in (
             req.broad_location_taluka, req.broad_location_locality, req.address, req.nearby_landmark,
         )):
             from domain.intake_tools import IntakeToolbox, compose_locality, has_verified_gps, is_usable_manual_spot
@@ -555,13 +593,34 @@ class DraftService:
             address, landmark = (scrub(value).scrubbed_text.strip() or None for value in (address, landmark))
             address = address if is_usable_manual_spot(address, taluka) else None
             landmark = landmark if is_usable_manual_spot(landmark, taluka) else None
-            if not (address or landmark or has_verified_gps(draft)):
+            replacing_pin = has_verified_gps(draft) and taluka_id != draft.taluka_id
+            if req.confirm_suggested_location and (
+                not draft.ext_metadata.get("google_suggestion_available")
+                or not has_verified_gps(draft) or replacing_pin or not taluka_id
+                or req.address is not None or req.broad_location_locality is not None
+            ):
+                raise DraftServiceError("Share your location again or enter the incident address manually", 422)
+            if replacing_pin and address and (
+                address.startswith("GPS pin (") or address == draft.ext_metadata.get("gps_address")
+            ):
+                address = None
+            if not (address or landmark or (has_verified_gps(draft) and not replacing_pin)):
                 raise DraftServiceError("Enter an exact address or a named nearby landmark", 422)
+            if replacing_pin:
+                draft.latitude = draft.longitude = None
+                draft.ext_metadata.pop("accuracy_meters", None)
+                draft.ext_metadata.pop("google_suggestion_available", None)
+            if address != draft.ext_metadata.get("gps_address"):
+                draft.ext_metadata.pop("gps_address", None)
 
             draft.broad_location_taluka, draft.taluka_id = taluka, taluka_id
             if taluka_id:
                 draft.needs_location_triage = False
+                if req.broad_location_taluka is not None:
+                    draft.ext_metadata.pop("ambiguous_taluka", None)
             draft.address, draft.nearby_landmark = address, landmark
+            if address or landmark or req.confirm_suggested_location:
+                draft.ext_metadata.pop("gps_needs_address", None)
             draft.broad_location_locality = compose_locality(address, landmark, taluka)
             if address or landmark:
                 draft.location_source = "GPS_AND_MANUAL" if has_verified_gps(draft) else "MANUAL"
@@ -578,37 +637,8 @@ class DraftService:
 
         if self._intake_agent is None:
             self._recompute_slots(draft)
-        elif draft.category_id and draft.intent not in {"STATUS_INQUIRY", "RESOLUTION_FEEDBACK", "OUT_OF_SCOPE", "OUT_OF_JURISDICTION"}:
-            from domain.intake_tools import IntakeToolbox, is_emergency_draft
-
-            toolbox = IntakeToolbox(self._repo)
-            card = toolbox.prepare_confirmation_card(draft)
-            if card.get("status") == "READY":
-                emergency = is_emergency_draft(draft)
-                action = next((
-                    action for action in (draft.ext_metadata.get("ui_actions") or [])
-                    if action.get("type") == "REQUEST_IMAGES"
-                ), None)
-                if not emergency and not (action or draft.images_prompted or draft.images_skipped):
-                    offer = toolbox.request_supporting_images(draft, reason="optional supporting photo")
-                    action = offer.get("ui_action")
-                    if action:
-                        draft.images_prompted = True
-                        draft.ext_metadata["images_prompted"] = True
-                if action and not emergency:
-                    draft.status = DraftStatus.NEEDS_INFO
-                    draft.missing_fields = ["supporting_images_offer"]
-                    draft.pending_questions = [self._location_saved_photo_offer_message(
-                        draft.detected_language or draft.language_code, draft.broad_location_taluka,
-                    )]
-                    draft.ext_metadata["ui_actions"] = [action]
-                else:
-                    self._advance_after_photos_step(draft)
-            else:
-                draft.status = DraftStatus.NEEDS_INFO
-                draft.missing_fields = list(card.get("missing_fields") or [])
-                draft.pending_questions = [tr("exact_place", draft.detected_language or draft.language_code)]
-                draft.ext_metadata["ui_actions"] = []
+        elif draft.category_id and draft.intent in {"NEW_GRIEVANCE", "DRAFT_CORRECTION"}:
+            self._refresh_intake_stage(draft)
         self._repo.save_draft(draft)
         self._audit("draft.edited", draft_id=draft.draft_id)
         return self._to_response(draft)
@@ -625,40 +655,11 @@ class DraftService:
         draft.ext_metadata["images_skipped"] = draft.images_skipped
 
     @staticmethod
-    def _confirm_ready_message(lang: str | None) -> str:
+    def _outside_nanded_gps_message(lang: str | None) -> str:
         code = (lang or "en").lower()
         if code.startswith("mr"):
-            return "सर्व तपशील तयार आहेत. कृपया खालील मसुदा तपासा आणि तक्रार नोंदवण्यासाठी 'पुष्टी करा' दाबा."
-        if code.startswith("hi"):
-            return "सभी विवरण तैयार हैं। कृपया नीचे दिया गया मसौदा जाँचें और शिकायत दर्ज करने के लिए 'पुष्टि करें' दबाएँ।"
-        return "Everything is ready. Please review the complaint summary below and tap Confirm to submit."
-
-    @staticmethod
-    def _location_saved_photo_offer_message(lang: str | None, taluka: str | None) -> str:
-        code = (lang or "en").lower()
-        place = taluka or "Nanded"
-        if code.startswith("mr"):
             return (
-                f"तुमचे स्थान नोंदवले आहे ({place}). या समस्येचे फोटो (कमाल ३) जोडायचे आहेत का? "
-                "हे ऐच्छिक आहे — फोटो जोडा किंवा 'वगळा / फोटो नाही' दाबून लगेच पुनरावलोकन करा."
-            )
-        if code.startswith("hi"):
-            return (
-                f"आपका स्थान दर्ज कर लिया गया है ({place})। क्या आप इस समस्या की कोई फोटो (अधिकतम 3) जोड़ना चाहेंगे? "
-                "यह वैकल्पिक है — फोटो अपलोड करें या 'छोड़ें / फोटो नहीं' दबाकर सीधे समीक्षा करें।"
-            )
-        return (
-            f"Location saved ({place}). Would you like to attach any photos of the issue (up to 3)? "
-            "It's completely optional — attach photos below or tap Skip to review and submit."
-        )
-
-    @staticmethod
-    def _outside_nanded_gps_message(lang: str | None, latitude: float, longitude: float) -> str:
-        code = (lang or "en").lower()
-        coords = f"{latitude:.4f}, {longitude:.4f}"
-        if code.startswith("mr"):
-            return (
-                f"तुमचे सध्याचे GPS स्थान ({coords}) नांदेड जिल्ह्याबाहेरचे दिसते. "
+                "तुमचे सध्याचे GPS स्थान नांदेड जिल्ह्याबाहेरचे दिसते. "
                 "निवारण-AI फक्त नांदेड जिल्ह्यातील १६ तालुक्यांतील नागरी तक्रारी हाताळते. "
                 "नांदेडबाहेरील तक्रारींसाठी कृपया आपले सरकार पोर्टल (grievances.maharashtra.gov.in), "
                 "तुमची स्थानिक महापालिका/नगरपालिका किंवा CPGRAMS (pgportal.gov.in) वापरा. "
@@ -666,14 +667,14 @@ class DraftService:
             )
         if code.startswith("hi"):
             return (
-                f"आपकी वर्तमान GPS लोकेशन ({coords}) नांदेड़ जिले से बाहर दिखाई देती है। "
+                "आपकी वर्तमान GPS लोकेशन नांदेड़ जिले से बाहर दिखाई देती है। "
                 "निवारण-AI केवल नांदेड़ जिले की 16 तहसीलों की नागरिक शिकायतें स्वीकार करता है। "
                 "नांदेड़ के बाहर की शिकायतों के लिए कृपया आपले सरकार पोर्टल (grievances.maharashtra.gov.in), "
                 "अपने स्थानीय नगर निगम पोर्टल या CPGRAMS (pgportal.gov.in) का उपयोग करें। "
                 "यदि आप अभी बाहर हैं लेकिन नांदेड़ के अंदर की समस्या दर्ज करना चाहते हैं, तो कृपया नीचे नांदेड़ की तहसील और इलाका/लैंडमार्क लिखें।"
             )
         return (
-            f"Your current GPS location ({coords}) appears to be outside Nanded district. "
+            "Your current GPS location appears to be outside Nanded district. "
             "Nivaran-AI only serves civic issues within Nanded district's 16 talukas — for issues outside Nanded, "
             "please report via Maharashtra's Aaple Sarkar portal (grievances.maharashtra.gov.in), your local "
             "municipal portal, or CPGRAMS (pgportal.gov.in). If you are currently travelling and reporting an "
@@ -682,21 +683,10 @@ class DraftService:
 
     def _advance_after_photos_step(self, draft: DraftRecord) -> None:
         """Deterministically transition to AWAITING_CONFIRM when all required fields exist."""
-        self._sync_location_meta(draft)
         if self._intake_agent is not None:
-            from domain.intake_tools import IntakeToolbox
-
-            toolbox = IntakeToolbox(self._repo)
-            card = toolbox.prepare_confirmation_card(draft)
-            missing = list(card.get("missing_fields") or [])
-            if card.get("status") == "READY" and not missing:
-                draft.status = DraftStatus.AWAITING_CONFIRM
-                draft.missing_fields = []
-                draft.ext_metadata["ui_actions"] = []
-                draft.pending_questions = [self._confirm_ready_message(draft.detected_language or draft.language_code)]
-                return
-            self._run_agent_turn(draft, "Citizen finished optional photo step and wants to continue.")
+            self._refresh_intake_stage(draft)
         else:
+            self._sync_location_meta(draft)
             self._recompute_slots(draft)
 
     def apply_location(
@@ -706,95 +696,90 @@ class DraftService:
         latitude: float,
         longitude: float,
         accuracy_meters: float | None = None,
-        reverse_geocoded_address: str | None = None,
     ) -> DraftSessionResponse:
         if draft.status in (DraftStatus.SUBMITTED, DraftStatus.EXPIRED, DraftStatus.EXPIRED_TEST):
             raise DraftServiceError("Draft is closed and cannot accept location", 409)
         from nivaran_catalog.pii_scrubber import scrub_text
-        from domain.intake_tools import IntakeToolbox, compose_locality, is_emergency_draft
+        from domain.intake_tools import compose_locality, is_emergency_draft
         from domain.location_geo import inside_nanded, nearest_taluka
+        from domain.reverse_geocoding import reverse_geocode
 
         lat = float(latitude)
         lng = float(longitude)
-        draft.latitude = lat
-        draft.longitude = lng
-        draft.ext_metadata["accuracy_meters"] = accuracy_meters
-        draft.location_prompted = True
         lang = draft.detected_language or draft.language_code
 
+        draft.ext_metadata.pop("google_suggestion_available", None)
         if not inside_nanded(lat, lng):
-            draft.location_source = "GPS_AND_MANUAL" if (draft.address or draft.nearby_landmark) else "GPS"
             draft.ext_metadata["gps_outside_nanded"] = True
             draft.ext_metadata["ui_actions"] = []
             draft.status = DraftStatus.NEEDS_INFO
             draft.missing_fields = ["location_spot"]
-            draft.pending_questions = [self._outside_nanded_gps_message(lang, lat, lng)]
+            draft.pending_questions = [self._outside_nanded_gps_message(lang)]
             self._sync_location_meta(draft)
             self._repo.save_draft(draft)
             self._audit("draft.location.outside_nanded", draft_id=draft.draft_id)
             return self._to_response(draft)
 
-        draft.ext_metadata["gps_outside_nanded"] = False
-        if draft.address or draft.nearby_landmark:
-            draft.location_source = "GPS_AND_MANUAL"
-        else:
-            draft.location_source = "GPS"
-        reverse = scrub_text(reverse_geocoded_address or "").strip() or None
-        if reverse and not draft.address:
-            draft.address = reverse[:160]
         resolved = nearest_taluka(lat, lng)
+        if resolved and draft.taluka_id and draft.taluka_id != resolved[1]:
+            raise DraftServiceError(tr("gps_taluka_conflict", lang), 422)
+
+        draft.latitude, draft.longitude = lat, lng
+        draft.ext_metadata["accuracy_meters"] = accuracy_meters
+        draft.location_prompted = True
+        draft.ext_metadata["gps_outside_nanded"] = False
+        draft.ext_metadata.pop("ambiguous_taluka", None)
+        if draft.address and (
+            draft.address.startswith("GPS pin (") or draft.address == draft.ext_metadata.get("gps_address")
+        ):
+            draft.address = None
+        draft.ext_metadata.pop("gps_address", None)
+        draft.location_source = "GPS_AND_MANUAL" if draft.address or draft.nearby_landmark else "GPS"
+        reverse = None
+        google_suggestion = None
+        localizable = not is_emergency_draft(draft) and draft.privacy_mode != PrivacyMode.MASKED_RELAY
+        if not draft.address and localizable:
+            if os.environ.get("NIVARAN_GEOCODER") == "google":
+                from domain.google_geocoding import suggest_address
+
+                if accuracy_meters is None or 0 <= accuracy_meters <= 100:
+                    google_suggestion = suggest_address(lat, lng, lang)
+                    if google_suggestion:
+                        draft.ext_metadata["google_suggestion_available"] = True
+            else:
+                reverse = scrub_text(reverse_geocode(lat, lng, accuracy_meters, lang)).strip() or None
+                if reverse:
+                    draft.address = reverse
+                    draft.ext_metadata["gps_address"] = reverse
+        if (localizable and not draft.address and not draft.nearby_landmark and (
+            os.environ.get("NIVARAN_REVERSE_GEOCODING") == "1" or os.environ.get("NIVARAN_GEOCODER") == "google"
+        )):
+            draft.ext_metadata["gps_needs_address"] = True
+        else:
+            draft.ext_metadata.pop("gps_needs_address", None)
         if resolved and not draft.taluka_id:
             draft.broad_location_taluka, draft.taluka_id = resolved
             draft.needs_location_triage = False
             draft.location_confidence = "HIGH"
-        if not draft.address and not draft.nearby_landmark:
-            draft.address = f"GPS pin ({lat:.5f}, {lng:.5f})"
-        composed = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
-        if composed:
-            draft.broad_location_locality = composed
+        draft.broad_location_locality = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
         self._sync_location_meta(draft)
 
         note = (
-            f"Citizen shared GPS location {lat:.5f}, {lng:.5f}"
+            "Citizen shared the incident location"
             + (f" near {reverse}" if reverse else "")
         )
         if self._intake_agent is not None:
-            toolbox = IntakeToolbox(self._repo)
-            card = toolbox.prepare_confirmation_card(draft)
-            missing = list(card.get("missing_fields") or [])
-            if card.get("status") == "READY" and not missing:
-                lister = getattr(self._repo, "list_attachments_for_draft", None)
-                has_photos = bool(lister(draft.draft_id)) if callable(lister) else False
-                skipped = bool(draft.images_skipped or draft.ext_metadata.get("images_skipped"))
-                offered = bool(draft.images_prompted or draft.ext_metadata.get("images_prompted"))
-                if not is_emergency_draft(draft) and not has_photos and not skipped and not offered:
-                    draft.images_prompted = True
-                    draft.ext_metadata["images_prompted"] = True
-                    draft.status = DraftStatus.NEEDS_INFO
-                    draft.missing_fields = ["supporting_images_offer"]
-                    draft.ext_metadata["ui_actions"] = [
-                        {
-                            "type": "REQUEST_IMAGES",
-                            "optional": True,
-                            "max_files": 3,
-                            "accepted_types": ["image/jpeg", "image/png", "image/webp"],
-                        }
-                    ]
-                    draft.pending_questions = [
-                        self._location_saved_photo_offer_message(lang, draft.broad_location_taluka)
-                    ]
-                else:
-                    draft.status = DraftStatus.AWAITING_CONFIRM
-                    draft.missing_fields = []
-                    draft.ext_metadata["ui_actions"] = []
-                    draft.pending_questions = [self._confirm_ready_message(lang)]
-            else:
-                self._run_agent_turn(draft, note)
+            self._refresh_intake_stage(draft)
         else:
             self._recompute_slots(draft, latest_text=note)
         self._repo.save_draft(draft)
         self._audit("draft.location", draft_id=draft.draft_id, scrubbed_input=draft.scrubbed_summary)
-        return self._to_response(draft)
+        response = self._to_response(draft)
+        if google_suggestion:
+            response.google_address_suggestion = google_suggestion
+            response.citizen_message = tr("google_gps_suggestion", lang)
+            response.questions = [response.citizen_message]
+        return response
 
     def add_attachment(
         self,
@@ -863,6 +848,9 @@ class DraftService:
             rejection = None if protected_photo else rejection_for_photo(**photo_inputs)
         if rejection:
             raise DraftServiceError(rejection, 422)
+        # Photos upload in parallel, so check the limit again after the slow photo check.
+        if callable(lister) and len(lister(draft.draft_id)) >= MAX_FILES:
+            raise DraftServiceError("At most 3 photos can be attached", 409)
         store = get_attachment_store()
         storage_key = store.save(draft.draft_id, data, mime)
         record = AttachmentRecord(

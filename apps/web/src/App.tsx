@@ -14,6 +14,7 @@ import Landing from "./Landing";
 import { imageProps } from "./images";
 import MyCases, { Auth } from "./Account";
 import Report from "./Report";
+import { clearSavedDraft } from "./savedDraft";
 import CitizenSidebar from "./CitizenSidebar";
 import Track from "./Track";
 import { Lang, translator, local } from "./i18n";
@@ -117,6 +118,7 @@ export default function App() {
     navigate("/report");
   }
   function logout() {
+    clearSavedDraft();
     void api.request("/api/citizen/logout", {}, { auth: true }).catch(() => {});
     api.token = "";
     setAccount(null);
@@ -286,6 +288,40 @@ export default function App() {
                 />
                 <Route path="/track" element={<Track lang={lang} />} />
                 <Route
+                  path="/location-data"
+                  element={
+                    <main className="wrap">
+                      <h1>Location data and terms</h1>
+                      <h2>How the portal uses your location</h2>
+                      <p>
+                        The portal requests your device location when you choose
+                        Share current location. You can enter the incident
+                        location manually instead.
+                      </p>
+                      <p>
+                        For eligible reports, the staging portal sends the
+                        shared coordinates and response language to Google Maps
+                        to display an address suggestion. The suggestion is
+                        displayed for reference. The grievance record stores the
+                        incident details you enter and the pin you shared.
+                      </p>
+                      <h2>Google Maps terms and privacy</h2>
+                      <p>
+                        Google Maps address suggestions are subject to the{" "}
+                        <a href="https://maps.google.com/help/terms_maps/">
+                          Google Maps terms
+                        </a>{" "}
+                        and the{" "}
+                        <a href="https://policies.google.com/privacy">
+                          Google Privacy Policy
+                        </a>
+                        . Check that the reported location matches the incident
+                        before filing.
+                      </p>
+                    </main>
+                  }
+                />
+                <Route
                   path="/cases"
                   element={
                     account ? (
@@ -336,6 +372,7 @@ export default function App() {
             better.
           </p>
           <Link to="/track">{t("track")}</Link>
+          <Link to="/location-data">Location data and terms</Link>
         </footer>
       )}
     </>

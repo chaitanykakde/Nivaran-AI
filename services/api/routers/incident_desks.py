@@ -663,6 +663,25 @@ def thread_scope(db, code, principal, work_order_id):
     return desk.incident(db,code)
 
 
+@router.get("/api/officer/incidents/{code}/pin-address")
+def pin_address(code: str, p: P, response: Response, work_order_id: UUID | None = None):
+    """Readable address for the incident's first GPS-only report. Not stored."""
+    from domain.google_geocoding import describe_pin
+
+    response.headers["Cache-Control"] = "no-store"
+    with _connect() as db:
+        i = thread_scope(db, code, p, work_order_id)
+        hidden = desk.protected(db, i) or bool(
+            work_order_id and not (p.is_super_admin or p.is_resolving_officer)
+            and desk.order(db, work_order_id, p)["is_redacted"]
+        )
+        record = None if hidden else db.execute(
+            """SELECT latitude,longitude,address,sensitive,identity_hiding,privacy_mode FROM grievances
+               WHERE incident_id=%s AND NOT is_historical ORDER BY submitted_at LIMIT 1""", (i["incident_id"],),
+        ).fetchone()
+    return {"address": describe_pin(dict(record)) if record else None, "source": "Google Maps"}
+
+
 @router.get("/api/officer/incidents/{code}/messages")
 def messages(code: str, p: P, work_order_id: UUID|None=None):
     with _connect() as db:

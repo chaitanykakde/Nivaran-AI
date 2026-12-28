@@ -8,6 +8,7 @@ export type Card = {
   longitude?: number;
   location_source?: string;
   address?: string;
+  address_from_gps?: boolean;
   nearby_landmark?: string;
   urgency?: string;
   privacy_mode?: string;
@@ -35,6 +36,7 @@ export type Draft = {
   }>;
   missing_required_fields?: string[];
   draft_card: Card;
+  google_address_suggestion?: string | null;
   attachments?: Attachment[];
   needs_location_triage?: boolean;
 };
@@ -236,6 +238,7 @@ export class CitizenApi {
     body: Record<string, unknown>,
     options: { auth?: boolean; token?: string; signal: AbortSignal },
     onDelta: (text: string) => void,
+    onProgress: (stage: string) => void = () => {},
   ): Promise<Draft> {
     const path = "/api/intake/chat";
     const query = options.token ? { stream_token: options.token } : undefined;
@@ -291,6 +294,7 @@ export class CitizenApi {
             .join("\n");
           if (event === "error")
             throw new Error("The intake stream could not finish");
+          if (event === "progress") onProgress(JSON.parse(data).stage);
           if (event === "delta") onDelta(JSON.parse(data).text);
           if (event === "done") return JSON.parse(data) as Draft;
           boundary = /\r?\n\r?\n/.exec(buffer);
@@ -329,6 +333,13 @@ export class CitizenApi {
       message_id: crypto.randomUUID(),
       text,
     });
+  }
+  resume(draft: Draft) {
+    return this.request<Draft>(
+      `/api/intake/session/${encodeURIComponent(draft.draft_id)}`,
+      undefined,
+      { query: { stream_token: draft.stream_token || "" } },
+    );
   }
   confirm(draft: Draft) {
     return this.draft<Receipt>(draft, "confirm");

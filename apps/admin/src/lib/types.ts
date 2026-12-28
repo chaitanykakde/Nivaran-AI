@@ -249,6 +249,8 @@ export interface CaseDetail {
   locality?: string | null
   nearby_landmark?: string | null
   address?: string | null
+  latitude?: number | null
+  longitude?: number | null
   summary?: string | null
   sentiment?: 'CALM' | 'CONCERNED' | 'FRUSTRATED' | 'DISTRESSED' | null
   priority?: Priority | null

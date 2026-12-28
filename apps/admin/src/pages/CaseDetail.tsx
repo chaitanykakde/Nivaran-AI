@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
+import PinAddress from '../components/PinAddress'
 import { API_BASE } from '../lib/config'
 import { useReference } from '../lib/reference'
 import { useToast } from '../lib/toast'
@@ -661,6 +662,24 @@ export default function CaseDetail() {
                     {(g.nearby_landmark || g.locality || g.address) && (
                       <div className="mt-0.5 text-xs text-zinc-500">
                         {g.nearby_landmark || g.locality || g.address}
+                      </div>
+                    )}
+                    {g.latitude != null && g.longitude != null && (
+                      <div className="mt-0.5 text-xs text-zinc-500">
+                        {!g.address && !g.sensitive && session && (
+                          <PinAddress
+                            token={session.token}
+                            path={`/grievances/${encodeURIComponent(g.grievance_id)}/pin-address`}
+                          />
+                        )}
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${g.latitude},${g.longitude}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-brand-600 hover:underline dark:text-brand-400"
+                        >
+                          Map pin ↗
+                        </a>
                       </div>
                     )}
                   </div>

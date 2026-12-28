@@ -7,6 +7,7 @@ import { ApiError, isAuthError } from '../lib/api'
 import { useReference } from '../lib/reference'
 import './incident-desks.css'
 import OfficialNotices from './OfficialNotices'
+import PinAddress from '../components/PinAddress'
 
 type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
 type OrderStatus = 'PENDING_VERIFICATION' | 'VERIFIED_PASS' | 'REVISION_REQUESTED' | 'ASSIGNED' | 'IN_PROGRESS' | 'PARTIALLY_RESOLVED' | 'WORK_COMPLETED' | 'RETURNED' | 'WAIVED'
@@ -357,14 +358,14 @@ function Photo({ image, token }: { image: Attachment; token: string }) {
     {image.caption && <figcaption>{image.caption}</figcaption>}</figure>
 }
 
-function Evidence({ data, token }: { data: Detail; token: string }) {
+function Evidence({ data, token, orderId }: { data: Detail; token: string; orderId?: string }) {
   const g=data.members[0]
   const gps=g?.latitude!=null && g?.longitude!=null
   return <div className="desk-card">
     <h2>Overview & evidence</h2>
     <p>{g?.scrubbed_summary || data.orders[0]?.instructions || 'No complaint text available.'}</p>
     {g?.detected_language && <Badge state={g.detected_language.toUpperCase()} />}
-    {(g?.address||g?.nearby_landmark||gps) && <div className="desk-notice"><Compass size={17}/><span>{g.address || g.nearby_landmark} {gps && <a href={`https://www.google.com/maps/search/?api=1&query=${g.latitude},${g.longitude}`} target="_blank" rel="noreferrer">Map pin ↗</a>}</span></div>}
+    {(g?.address||g?.nearby_landmark||gps) && <div className="desk-notice"><Compass size={17}/><span>{g.address || g.nearby_landmark} {gps && !g.address && !data.incident.protected && <PinAddress token={token} path={`/incidents/${data.incident.incident_code}/pin-address${orderId ? `?work_order_id=${orderId}` : ''}`} />}{gps && <a href={`https://www.google.com/maps/search/?api=1&query=${g.latitude},${g.longitude}`} target="_blank" rel="noreferrer">Map pin ↗</a>}</span></div>}
     {g && <div className="desk-notice"><div><strong>{data.advisory_label}</strong><p>{g.ai_draft || fmt(g.routing_reason_code)} · Confidence {fmt(g.intake_confidence)}</p></div></div>}
     <div className="desk-split">
       {(['citizen','resolution_proof'] as const).map(kind=><section key={kind}><h3>{kind==='citizen'?'Before photos':'After-repair proof'}</h3>
@@ -562,7 +563,7 @@ function ResolverWorkspace() {
     {w.joint_work_order_id&&<div className="desk-notice"><Layers3 size={18}/> Joint work order · Complete your department’s part.</div>}
     {notice&&<p role="status" className="desk-notice">{notice}</p>}
     <div className="desk-split">
-      <div><Evidence data={data} token={token}/>{data.precedents.length>0&&<Precedents data={data}/>}</div>
+      <div><Evidence data={data} token={token} orderId={w.id}/>{data.precedents.length>0&&<Precedents data={data}/>}</div>
       <div className="desk-card desk-execution"><h2>Department actions</h2><p>{w.instructions}</p>
         <section><h3>Accept & start</h3>{blocked&&<p>Waiting for a prerequisite department.</p>}{w.status==='ASSIGNED' ? <button className="desk-primary" disabled={blocked} onClick={()=>action('accept','Accept work order','Accept & start','Field technician or crew (optional)','assigned_crew_note',false)}>Accept & start work</button>:<p className="desk-muted">{w.assigned_crew_note || fmt(w.status)}</p>}</section>
         <details className="desk-secondary-task"><summary>Interim relief</summary>{w.interim_relief_note&&<p>{w.interim_relief_note}</p>}<button disabled={!started} onClick={()=>action('interim-relief','Log temporary relief','Save interim relief','Work done so far','interim_relief_note')}>Log interim relief</button></details>

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+
+import pytest
 from datetime import datetime, timezone
 
-from domain.draft_service import DraftService
+from domain.draft_service import DraftService, DraftServiceError
 from domain.goal_agent import GoalIntakeAgent
 from domain.goal_llm import ScriptedGoalLLM
 from domain.intake_tools import IntakeToolbox
@@ -127,7 +129,7 @@ def test_model_cannot_confirm_an_unclear_or_invented_landmark(monkeypatch):
             }), ("prepare_confirmation_card", {"draft_id": "x"})),
             _say("Everything is ready. Confirm the complaint.", ready=True),
         ])
-        monkeypatch.setattr(LiveGoalLLM, "complete", lambda self, prompt: next(script))
+        monkeypatch.setattr(LiveGoalLLM, "complete", lambda self, prompt, **kwargs: next(script))
         repo = InMemoryRepository()
         svc = DraftService(repo, InMemoryPublisher(), intake_agent=GoalIntakeAgent(repo, llm=LiveGoalLLM()))
         response = _start(svc, "The water pipe is leaking near a hospital in Nanded, but I don't know its name.")
@@ -551,7 +553,191 @@ def test_provider_fallback_keeps_landmark_and_asks_only_for_missing_taluka():
     draft = repo.get_draft(first.draft_id)
     reply = svc.reply(draft, ReplyRequest(message_id=str(uuid.uuid4()), text="kamgar chowk"))
     assert reply.draft_card.nearby_landmark.lower() == "kamgar chowk"
-    assert not any(action["type"] == "REQUEST_LOCATION" for action in reply.ui_actions)
+    assert [action["type"] for action in reply.ui_actions] == ["REQUEST_LOCATION"]
+    assert reply.missing_required_fields == ["taluka_id"]
     mapped = svc.reply(repo.get_draft(first.draft_id), ReplyRequest(message_id=str(uuid.uuid4()), text="Nanded"))
     assert mapped.draft_card.broad_location_taluka == "Nanded"
     assert mapped.draft_card.nearby_landmark.lower() == "kamgar chowk"
+
+
+def test_landmark_without_taluka_blocks_premature_photos_and_review():
+    svc, repo, model = _svc([
+        _tools(
+            ("update_draft", {"primary_category_id": "C003", "nearby_landmark": "Shivaji Chowk",
+                              "taluka_id": "T015", "needs_location_triage": True}),
+            ("request_supporting_images", {}),
+        ),
+        _say("Attach photos or tap Skip.", ready=True),
+    ])
+    opened = _start(svc, "Water pipe leaking near Shivaji Chowk")
+    assert opened.status.value == "NEEDS_INFO"
+    assert opened.draft_card.nearby_landmark == "Shivaji Chowk"
+    assert opened.missing_required_fields == ["taluka_id"]
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_LOCATION"]
+    assert "taluka" in opened.citizen_message
+    assert "Skip" not in opened.citizen_message
+    draft = repo.get_draft(opened.draft_id)
+    assert not draft.needs_location_triage
+    assert not draft.images_prompted
+    with pytest.raises(DraftServiceError, match="not ready"):
+        svc.confirm(draft)
+
+    model.script.extend([
+        _tools(("resolve_taluka", {"query": "Nanded"}), ("update_draft", {"taluka_id": "T015"})),
+        _say("Tap Confirm or take a photo.", ready=True),
+    ])
+    mapped = _reply(svc, repo, opened.draft_id, "Nanded taluka")
+    assert mapped.draft_card.broad_location_taluka == "Nanded"
+    assert [action["type"] for action in mapped.ui_actions] == ["REQUEST_IMAGES"]
+    assert "Tap Confirm" not in mapped.citizen_message
+    review = _reply(svc, repo, opened.draft_id, "No photos")
+    assert review.status.value == "AWAITING_CONFIRM"
+    assert review.ui_actions == []
+    submitted = svc.confirm(repo.get_draft(opened.draft_id))
+    case = repo.get_grievance(submitted.grievance_id)
+    assert (case.taluka_id, case.nearby_landmark) == ("T015", "Shivaji Chowk")
+
+
+def test_tool_loop_is_bounded_and_falls_back_to_grounded_intake():
+    from domain.goal_agent import MAX_TOOL_STEPS
+
+    svc, _, model = _svc([_tools(("search_category_catalog", {"query": "water leak"}))] * 20)
+    opened = _start(svc, "Water pipe leaking near Shivaji Chowk")
+    assert model.calls == MAX_TOOL_STEPS
+    assert opened.fallback_reason == "LLM_UNAVAILABLE"
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_LOCATION"]
+
+
+def test_malformed_tool_batch_retries_without_discarding_citizen_turn():
+    svc, _, model = _svc([
+        {"tool_calls": "not a list"},
+        _tools(("update_draft", {"primary_category_id": "C003", "taluka_id": "T015"})),
+        _say("Could you tell me where the pipe is leaking?"),
+    ])
+    opened = _start(svc, "Water pipe leaking in Nanded")
+    assert model.calls == 3
+    assert opened.fallback_reason is None
+    assert opened.missing_required_fields == ["location_spot"]
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_LOCATION"]
+
+
+def test_intake_lookup_requires_case_ownership():
+    from domain.records import GrievanceRecord
+
+    repo = InMemoryRepository()
+    case = repo.save_grievance(GrievanceRecord(
+        grievance_id="GRV-2026-000123", draft_id="d1", category_id="C003",
+        responsible_department_id="D002", citizen_id="owner",
+    ))
+    box = IntakeToolbox(repo)
+    for identity in (None, "another-citizen"):
+        assert box.lookup_citizen_ticket(case.grievance_id, identity) == {
+            "found": False, "reason": "track_with_private_receipt",
+        }
+    assert box.lookup_citizen_ticket(case.grievance_id, "owner")["found"]
+
+
+def test_explicit_taluka_alternatives_require_a_choice_before_photos():
+    svc, repo, model = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003", "taluka_id": "T004",
+                                 "nearby_landmark": "Shivaji Chowk"})),
+        _say("Please review and confirm.", ready=True),
+    ])
+    opened = _start(svc, "Pipe leak at Shivaji Chowk, Nanded or Degloor taluka.")
+    assert opened.missing_required_fields == ["taluka_id"]
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_LOCATION"]
+    assert not repo.get_draft(opened.draft_id).taluka_id
+
+    model.script.extend([
+        _tools(("update_draft", {"taluka_id": "T004"})),
+        _say("The site is in Degloor."),
+    ])
+    resolved = _reply(svc, repo, opened.draft_id, "It is in Degloor taluka.")
+    assert resolved.draft_card.broad_location_taluka == "Degloor"
+    assert [action["type"] for action in resolved.ui_actions] == ["REQUEST_IMAGES"]
+
+
+def test_model_records_natural_photo_decline_during_active_offer():
+    svc, repo, model = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003", "taluka_id": "T015",
+                                 "nearby_landmark": "Shivaji Chowk"})),
+        _say("Would you like to share photos?"),
+    ])
+    opened = _start(svc, "Pipe leak at Shivaji Chowk in Nanded taluka")
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_IMAGES"]
+    model.script.extend([
+        _tools(("update_draft", {"images_skipped": True})),
+        _say("Please review the complaint."),
+    ])
+    review = _reply(svc, repo, opened.draft_id, "I'd rather leave out pictures.")
+    assert review.status.value == "AWAITING_CONFIRM"
+    assert not review.ui_actions
+
+
+def test_graph_yields_to_citizen_when_model_returns_reply_with_location_tool():
+    payload = _tools(
+        ("update_draft", {"primary_category_id": "C003", "nearby_landmark": "Shivaji Chowk"}),
+        ("request_current_location", {"reason": "taluka missing"}),
+    )
+    svc, _, model = _svc([{
+        **payload, "intent": "NEW_GRIEVANCE", "citizen_message": "Which taluka is this in?",
+    }])
+    opened = _start(svc, "Pipe leak at Shivaji Chowk")
+    assert model.calls == 1
+    assert opened.missing_required_fields == ["taluka_id"]
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_LOCATION"]
+
+
+def test_marathi_attached_proximity_suffix_preserves_named_landmark(monkeypatch):
+    from domain.goal_llm import LiveGoalLLM
+
+    script = iter([
+        _tools(("update_draft", {"primary_category_id": "C003", "nearby_landmark": "कामगार चौक"})),
+        {**_say("कोणता तालुका?"), "detected_language": "mr"},
+    ])
+    monkeypatch.setattr(LiveGoalLLM, "complete", lambda self, prompt, **kwargs: next(script))
+    repo = InMemoryRepository()
+    svc = DraftService(repo, InMemoryPublisher(), intake_agent=GoalIntakeAgent(repo, LiveGoalLLM()))
+    opened = _start(svc, "कामगार चौकाजवळ पाण्याची पाइप फुटली आहे.")
+    assert opened.fallback_reason is None
+    assert opened.detected_language == "mr"
+    assert opened.draft_card.nearby_landmark == "कामगार चौक"
+    assert opened.missing_required_fields == ["taluka_id"]
+    assert [action["type"] for action in opened.ui_actions] == ["REQUEST_LOCATION"]
+
+
+@pytest.mark.parametrize("withdrawal", [
+    "But मैंने तो problem बताई ही नहीं. मैंने तो कुछ भी बोला था ऐसे ही.",
+    "But कोई problem नहीं है.",
+    "There is no issue.",
+    "काही समस्या नाही.",
+])
+def test_withdrawal_stops_the_active_draft_and_removes_controls(withdrawal):
+    svc, repo, model = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003"})),
+        _say("Please share your location."),
+    ])
+    opened = _start(svc, "Water pipe leaking in Nanded")
+    assert opened.ui_actions
+    closed = _reply(svc, repo, opened.draft_id, withdrawal)
+    assert closed.intent == "NO_GRIEVANCE"
+    assert closed.status.value == "EXPIRED"
+    assert closed.ui_actions == []
+    assert closed.draft_card.category_id is None
+    assert model.calls == 2
+    with pytest.raises(DraftServiceError, match="not ready"):
+        svc.confirm(repo.get_draft(opened.draft_id))
+
+
+def test_unclear_supply_is_clarified_before_requesting_location():
+    model_answer = _tools(("update_draft", {"primary_category_id": "C003"}))
+    svc, repo, model = _svc([model_answer, _say("Where is the leak?")])
+    opened = _start(svc, "Trail supply बंदा है.")
+    assert opened.intent == "UNCLEAR_OR_NON_CIVIC"
+    assert not opened.ui_actions
+    assert opened.draft_card.category_id is None
+    assert model.calls == 0
+
+    clarified = _reply(svc, repo, opened.draft_id, "The municipal water pipe is leaking.")
+    assert clarified.draft_card.category_id == "C003"
+    assert [action["type"] for action in clarified.ui_actions] == ["REQUEST_LOCATION"]

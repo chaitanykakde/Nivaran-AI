@@ -16,7 +16,7 @@ from nivaran_catalog.talukas import (
 )
 from nivaran_contracts import PrivacyMode, Urgency
 
-from domain.classify import owning_department
+from domain.classify import normalize_landmark_proximity, owning_department
 from domain.intake_catalog import IntakeCatalog, load_intake_catalog, resolve_taluka_query
 from domain.records import DraftRecord
 from security import new_relay_alias
@@ -77,7 +77,8 @@ _GENERIC_SPOT_WORDS = frozenset("""
 
 
 def is_usable_manual_spot(value: str | None, taluka: str | None = None) -> bool:
-    if is_bare_taluka(value, taluka) or not value or _UNCERTAIN_SPOT.search(value):
+    if (is_bare_taluka(value, taluka) or not value or _UNCERTAIN_SPOT.search(value)
+        or value.strip().startswith("GPS pin (")):
         return False
     parts = [part.strip() for part in re.split(r"[,;]", value) if part.strip()]
     if len(parts) > 1 and is_bare_taluka(parts[-1], taluka):
@@ -87,13 +88,9 @@ def is_usable_manual_spot(value: str | None, taluka: str | None = None) -> bool:
 
 
 def spot_appears_in_report(value: str, report: str | None) -> bool:
-    def normalized(text: str) -> str:
-        # Devanagari combining marks must survive normalization.
-        return " ".join(re.sub(r"[,.;:!?()।\-]", " ", text.casefold()).split())
+    from domain.place_match import place_was_said
 
-    candidate = normalized(value)
-    words = normalized(report or "")
-    return bool(candidate and f" {candidate} " in f" {words} ")
+    return place_was_said(value, normalize_landmark_proximity(report or ""))
 
 
 def has_verified_gps(draft: DraftRecord) -> bool:
@@ -126,16 +123,14 @@ def compose_locality(
     composed = ", ".join(parts) if parts else None
     taluka_text = (taluka or "").strip()
     if composed and taluka_text:
-        folded = composed.casefold()
-        taluka_folded = taluka_text.casefold()
-        already = folded == taluka_folded or folded.endswith(f", {taluka_folded}")
-        if not already:
+        components = {part.strip().casefold() for part in composed.split(",")}
+        if taluka_text.casefold() not in components:
             return f"{composed}, {taluka_text}"
     return composed
 
 
 def has_concrete_spot(draft: DraftRecord) -> bool:
-    return has_verified_gps(draft) or any(
+    return (has_verified_gps(draft) and not draft.ext_metadata.get("gps_needs_address")) or any(
         is_usable_manual_spot(value, draft.broad_location_taluka)
         for value in (draft.address, draft.nearby_landmark, draft.broad_location_locality)
     )
@@ -173,7 +168,9 @@ class IntakeToolbox:
                 patch = args.get("patch") if isinstance(args.get("patch"), dict) else args
                 result = self.update_draft(draft, patch)
             elif name == "lookup_citizen_ticket":
-                result = self.lookup_citizen_ticket(str(args.get("receipt_id_or_hint") or args.get("query") or ""))
+                result = self.lookup_citizen_ticket(
+                    str(args.get("receipt_id_or_hint") or args.get("query") or ""), draft.citizen_id,
+                )
             elif name == "prepare_confirmation_card":
                 result = self.prepare_confirmation_card(draft)
             elif name == "request_current_location":
@@ -198,15 +195,17 @@ class IntakeToolbox:
     def resolve_taluka(self, query: str) -> dict[str, Any]:
         return resolve_taluka_query(query, self.catalog)
 
-    def lookup_citizen_ticket(self, receipt_id_or_hint: str) -> dict[str, Any]:
+    def lookup_citizen_ticket(self, receipt_id_or_hint: str, citizen_id: str | None = None) -> dict[str, Any]:
         hint = (receipt_id_or_hint or "").upper().replace("#", "")
         match = re.search(r"GRV-\d{4}-\d{6}", hint)
         if not match:
             return {"found": False, "reason": "need_grv_id"}
         gid = match.group(0)
+        if not citizen_id:
+            return {"found": False, "reason": "track_with_private_receipt"}
         record = self.repo.get_grievance(gid)
-        if record is None:
-            return {"found": False, "grievance_id": gid}
+        if record is None or record.citizen_id != citizen_id:
+            return {"found": False, "reason": "track_with_private_receipt"}
         return {
             "found": True,
             "grievance_id": record.grievance_id,
@@ -215,6 +214,28 @@ class IntakeToolbox:
             "taluka": record.broad_location_taluka,
             "taluka_id": getattr(record, "taluka_id", None),
         }
+
+    def start_replacement_issue(self, draft: DraftRecord, *, turn: str, same_place: bool) -> None:
+        """Drop details of the earlier issue when the citizen replaces it.
+
+        Protected drafts are left alone, so a wrong model signal cannot remove
+        a safety report or a corruption allegation.
+        """
+        if is_emergency_draft(draft) or draft.ext_metadata.get("misconduct"):
+            return
+        draft.scrubbed_text = turn
+        draft.scrubbed_summary = turn[:500]
+        draft.ext_metadata.pop("clean_summary", None)
+        draft.secondary_category_ids = []
+        draft.is_compound = draft.joint_work_order = False
+        draft.urgency = Urgency.MEDIUM
+        if same_place:
+            return
+        # The taluka is kept; the exact spot belonged to the other issue.
+        draft.address = draft.nearby_landmark = draft.broad_location_locality = None
+        draft.latitude = draft.longitude = draft.location_source = None
+        for key in ("gps_address", "gps_needs_address", "google_suggestion_available", "accuracy_meters"):
+            draft.ext_metadata.pop(key, None)
 
     def update_draft(self, draft: DraftRecord, patch: dict[str, Any]) -> dict[str, Any]:
         previous_taluka = draft.broad_location_taluka
@@ -229,6 +250,8 @@ class IntakeToolbox:
             draft.location_confidence = str(patch["location_confidence"])
         if "needs_location_triage" in patch:
             draft.needs_location_triage = bool(patch["needs_location_triage"])
+        if patch.get("images_skipped") is True:
+            draft.images_skipped = True
         if patch.get("urgency"):
             try:
                 draft.urgency = Urgency(str(patch["urgency"]).upper())
@@ -282,7 +305,9 @@ class IntakeToolbox:
             resolved = resolve_taluka_query(str(taluka_name or raw_taluka), self.catalog)
             if resolved["status"] == "MATCHED":
                 name = resolved["canonical_name"]
-                if draft.latitude is None:
+                if has_verified_gps(draft) and draft.broad_location_taluka:
+                    name = draft.broad_location_taluka
+                else:
                     # A proposed ID needs grounding in the citizen's text or a saved manual selection.
                     source = resolve_taluka_query(draft.scrubbed_text or "", self.catalog)
                     name = (grounded_taluka(name, draft.scrubbed_text)
@@ -383,7 +408,10 @@ class IntakeToolbox:
             missing.append("primary_category_id")
         emergency = is_emergency_draft(draft)
         triage = bool(draft.needs_location_triage)
-        if not draft.taluka_id and not draft.broad_location_taluka and not triage and not emergency:
+        if not emergency and (
+            draft.ext_metadata.get("ambiguous_taluka")
+            or (not draft.taluka_id and not draft.broad_location_taluka and not triage)
+        ):
             missing.append("taluka_id")
         if emergency:
             return missing
@@ -430,7 +458,6 @@ class IntakeToolbox:
             if resolved["status"] != "MATCHED":
                 draft.broad_location_taluka = None
                 draft.taluka_id = None
-                draft.needs_location_triage = True
             else:
                 draft.taluka_id = resolved["taluka_id"]
                 draft.broad_location_taluka = resolved["canonical_name"]
@@ -440,11 +467,8 @@ class IntakeToolbox:
                 draft.broad_location_taluka = name
 
         composed = compose_locality(draft.address, draft.nearby_landmark, draft.broad_location_taluka)
-        if composed:
+        if composed or (draft.broad_location_locality or "").startswith("GPS pin ("):
             draft.broad_location_locality = composed
-        elif has_verified_gps(draft):
-            pin = f"GPS pin ({draft.latitude:.5f}, {draft.longitude:.5f})"
-            draft.broad_location_locality = compose_locality(pin, None, draft.broad_location_taluka)
 
         missing = self.missing_confirmation_fields(draft)
         if missing:
@@ -528,7 +552,8 @@ class IntakeToolbox:
                 "ui_action": None,
                 "instruction": "Understand and record the civic issue category before asking for location.",
             }
-        if has_concrete_spot(draft):
+        missing = self.missing_confirmation_fields(draft)
+        if not {"location_spot", "taluka_id"}.intersection(missing):
             return {"ok": True, "already_have_location": True, "ui_action": None}
         # Do NOT set draft.location_prompted mid-turn; GoalIntakeAgent persists it
         # in _finalize once this prompt is actually shown to the citizen.
@@ -555,19 +580,17 @@ class IntakeToolbox:
             return {"ok": False, "reason": "not_a_filing_intent", "ui_action": None}
         if not draft.category_id:
             return {"ok": False, "reason": "identify_civic_issue_first", "ui_action": None}
-        if not is_emergency_draft(draft) and not has_concrete_spot(draft):
+        if is_emergency_draft(draft):
+            return {"ok": True, "sensitive_skip": True, "ui_action": None}
+        if self.missing_confirmation_fields(draft) or draft.needs_location_triage:
             return {
                 "ok": False,
                 "reason": "collect_location_before_photos",
                 "ui_action": None,
-                "instruction": "Collect one concrete spot before offering optional photos.",
+                "instruction": "Collect the taluka and one concrete spot before offering optional photos.",
             }
-        if is_emergency_draft(draft):
-            return {"ok": True, "sensitive_skip": True, "ui_action": None}
         if draft.images_skipped or draft.ext_metadata.get("images_skipped"):
             return {"ok": True, "skipped": True, "ui_action": None}
-        if draft.images_prompted or draft.ext_metadata.get("images_prompted"):
-            return {"ok": True, "already_prompted": True, "ui_action": None}
         # Do NOT set draft.images_prompted mid-turn; GoalIntakeAgent persists it in _finalize.
         return {
             "ok": True,
@@ -619,6 +642,9 @@ TOOL_SCHEMAS = [
             "intake_confidence": "LOW|MEDIUM|HIGH",
             "location_confidence": "LOW|MEDIUM|HIGH",
             "needs_location_triage": "boolean",
+            "images_skipped": "true only when the citizen explicitly declines an active photo offer",
+            "replaces_previous_issue": "true only when the citizen withdraws the earlier issue and reports a different one",
+            "same_place": "with replaces_previous_issue: true only when the citizen says it is at the same place",
         },
     },
     {
@@ -640,9 +666,8 @@ TOOL_SCHEMAS = [
     {
         "name": "request_current_location",
         "description": (
-            "Ask the citizen for a concrete spot. Call this only when no address, "
-            "landmark, or GPS pin exists yet, and only once. The UI will show Share "
-            "Current Location; manual typing is always allowed."
+            "Offer location controls only for a known civic issue missing a taluka or a "
+            "concrete spot. Ask for the missing details. The UI offers GPS and manual entry."
         ),
         "parameters": {"reason": "string"},
     },
@@ -651,7 +676,7 @@ TOOL_SCHEMAS = [
         "description": (
             "Offer optional supporting photos once after the issue and location are "
             "understood. Images are never mandatory. If the citizen skips or says no, "
-            "call prepare_confirmation_card immediately."
+            "record images_skipped in update_draft and call prepare_confirmation_card."
         ),
         "parameters": {"reason": "string", "max_files": "int"},
     },

@@ -911,7 +911,10 @@ test("location and photo controls appear only for explicit agent actions", async
     draft_card: {},
   };
   await page.route(/\/api\/intake\/chat\/stream(?:\?.*)?$/, (route) =>
-    route.fulfill({ status: 503, json: { detail: "Use non-streaming intake" } }),
+    route.fulfill({
+      status: 503,
+      json: { detail: "Use non-streaming intake" },
+    }),
   );
   await page.route(/\/api\/intake\/chat(?:\?.*)?$/, async (route) => {
     const { text } = route.request().postDataJSON();
@@ -1118,4 +1121,88 @@ test("chat falls back after a partial stream and only shows the final reply once
   await expect(
     page.getByRole("button", { name: "Share current location" }),
   ).toBeVisible();
+});
+
+test("blocked location permission keeps the draft and allows a GPS retry", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.locator("#message").fill("Water leak near Shivaji Chowk");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (_success, failure) => {
+      failure?.({ code: 1 } as GeolocationPositionError);
+    };
+  });
+  const locationButton = page.getByRole("button", {
+    name: "Share current location",
+    exact: true,
+  });
+  await locationButton.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Location access is blocked",
+  );
+  await expect(
+    page.getByRole("link", { name: "Open portal in a new tab" }),
+  ).toHaveAttribute("target", "_blank");
+  expect(
+    state.calls.filter((call) => call.url.endsWith("/location")),
+  ).toHaveLength(0);
+  await page.getByRole("button", { name: "Enter manually" }).click();
+  await expect(page.getByRole("combobox", { name: "Taluka" })).toBeVisible();
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (success) =>
+      success({
+        coords: { latitude: 19.15, longitude: 77.32, accuracy: 8 },
+      } as GeolocationPosition);
+  });
+  await locationButton.click();
+  await expect(page.getByRole("button", { name: "Add photos" })).toBeVisible();
+  expect(
+    state.calls.filter((call) => call.url.endsWith("/location")),
+  ).toHaveLength(1);
+  await expect(
+    page.getByRole("link", { name: "Open portal in a new tab" }),
+  ).toHaveCount(0);
+});
+
+test("GPS timeout offers a browser retry without submitting coordinates", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.locator("#message").fill("Water leak near Shivaji Chowk");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (_success, failure) => {
+      failure?.({ code: 3 } as GeolocationPositionError);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Share current location", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Your browser didn’t return a location",
+  );
+  await expect(
+    page.getByRole("link", { name: "Open portal in a new tab" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Enter manually" }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("link", { name: "Amazon Location", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    state.calls.filter((call) => call.url.endsWith("/location")),
+  ).toHaveLength(0);
 });

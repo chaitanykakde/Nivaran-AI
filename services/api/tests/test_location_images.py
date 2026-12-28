@@ -121,6 +121,8 @@ def test_gps_share_inside_nanded_is_deterministic_and_offers_photos(tmp_path, mo
     assert draft.location_source == "GPS"
     assert draft.taluka_id == "T015"
     assert located.draft_card.latitude == 19.15
+    assert located.draft_card.address is None
+    assert located.draft_card.broad_location_locality is None
     assert located.status.value == "NEEDS_INFO"
     assert [a.get("type") for a in located.ui_actions] == ["REQUEST_IMAGES"]
 
@@ -155,6 +157,7 @@ def test_gps_share_outside_nanded_explains_and_does_not_fabricate_taluka(tmp_pat
     assert located.status.value == "NEEDS_INFO"
     assert located.ui_actions == []
     assert "outside Nanded" in (located.citizen_message or "")
+    assert "18.5204" not in located.citizen_message
     assert "Aaple Sarkar" in (located.citizen_message or "")
 
 
@@ -434,3 +437,211 @@ def test_first_dispute_requires_proof_and_proof_prevents_repeat_reopening(tmp_pa
     # Citizen confirms RESOLVED_PENDING_ACK -> transitions cleanly to CLOSED!
     ok = client.post(f"/api/grievances/{gid}/feedback", json={"decision": "CONFIRM", "receipt_token": receipt})
     assert ok.status_code == 200 and ok.json()["status"] == "CLOSED"
+
+
+def test_conflicting_gps_pin_keeps_manual_location_edit_available():
+    from nivaran_contracts import EditRequest
+
+    svc, repo, _ = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003", "taluka_id": "T015"})),
+        _say("Where in Nanded is the pipe leak?"),
+    ])
+    opened = svc.start_session(
+        StartSessionRequest(channel=Channel.WEB, message_id=str(uuid.uuid4()), text="pipe leak in Nanded")
+    )
+    draft = repo.get_draft(opened.draft_id)
+    with pytest.raises(DraftServiceError, match="different taluka"):
+        svc.apply_location(draft, latitude=18.55, longitude=77.58)
+    assert draft.latitude is None
+    assert draft.taluka_id == "T015"
+
+    corrected = svc.edit(draft, EditRequest(broad_location_taluka="Degloor", nearby_landmark="Market Gate 2"))
+    assert corrected.draft_card.broad_location_taluka == "Degloor"
+    assert [action["type"] for action in corrected.ui_actions] == ["REQUEST_IMAGES"]
+
+
+def test_gps_address_is_suggested_without_replacing_the_citizens_landmark(monkeypatch):
+    from domain import reverse_geocoding
+    from nivaran_contracts import EditRequest
+
+    monkeypatch.setattr(reverse_geocoding, "reverse_geocode",
+                        lambda *_: "No 3 Road, Juna Mondha, Nanded, 431601")
+    svc, repo, _ = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003", "nearby_landmark": "Shivaji Chowk"})),
+        _say("Which taluka is the landmark in?"),
+    ])
+    opened = svc.start_session(StartSessionRequest(
+        channel=Channel.WEB, message_id=str(uuid.uuid4()), text="Pipe leak near Shivaji Chowk",
+    ))
+    draft = repo.get_draft(opened.draft_id)
+    located = svc.apply_location(draft, latitude=19.15, longitude=77.32, accuracy_meters=8)
+    assert located.draft_card.address_from_gps
+    assert located.draft_card.address == "No 3 Road, Juna Mondha, Nanded, 431601"
+    assert located.draft_card.nearby_landmark == "Shivaji Chowk"
+    assert located.draft_card.latitude == 19.15
+    assert [action["type"] for action in located.ui_actions] == ["REQUEST_IMAGES"]
+
+    corrected = svc.edit(draft, EditRequest(address="Water main outside Market Gate 2"))
+    assert not corrected.draft_card.address_from_gps
+    assert corrected.draft_card.address == "Water main outside Market Gate 2"
+    located_again = svc.apply_location(draft, latitude=19.15, longitude=77.32, accuracy_meters=8)
+    assert located_again.draft_card.address == corrected.draft_card.address
+
+
+def test_reverse_geocoder_uses_storage_and_ignores_distant_neighbours(monkeypatch):
+    from domain import reverse_geocoding
+
+    class Places:
+        def reverse_geocode(self, **params):
+            assert params["QueryPosition"] == [77.32, 19.15]
+            assert params["IntendedUse"] == "Storage"
+            assert params["Language"] == "mr"
+            india = {"Code3": "IND"}
+            return {"ResultItems": [
+                {"PlaceType": "PointAddress", "Distance": 140,
+                 "Address": {"Country": india, "Street": "Wrong Road"}},
+                {"PlaceType": "PointAddress", "Distance": 9,
+                 "Address": {"Country": india, "Street": "No 3 Road", "Locality": "Nanded",
+                             "Label": "Unrelated household name"}},
+            ]}
+
+    monkeypatch.setenv("NIVARAN_REVERSE_GEOCODING", "1")
+    monkeypatch.setattr(reverse_geocoding, "_places_client", Places)
+    assert reverse_geocoding.reverse_geocode(19.15, 77.32, 8, "mr") == "No 3 Road, Nanded"
+    assert reverse_geocoding.reverse_geocode(19.15, 77.32, 250, "mr") is None
+
+
+def test_reverse_geocoder_returns_none_on_provider_timeout(monkeypatch):
+    from botocore.exceptions import ReadTimeoutError
+    from domain import reverse_geocoding
+
+    class Places:
+        def reverse_geocode(self, **params):
+            raise ReadTimeoutError(endpoint_url="https://example.test")
+
+    monkeypatch.setenv("NIVARAN_REVERSE_GEOCODING", "1")
+    monkeypatch.setattr(reverse_geocoding, "_places_client", Places)
+    assert reverse_geocoding.reverse_geocode(19.15, 77.32, 8, "en") is None
+
+
+def test_unmapped_pin_requires_named_location_before_photos(monkeypatch):
+    from domain import reverse_geocoding
+    from nivaran_contracts import EditRequest
+
+    monkeypatch.setenv("NIVARAN_REVERSE_GEOCODING", "1")
+    monkeypatch.setattr(reverse_geocoding, "reverse_geocode", lambda *_: None)
+    svc, repo, _ = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003"})),
+        _say("Where is the pipe leak?"),
+    ])
+    opened = svc.start_session(StartSessionRequest(
+        channel=Channel.WEB, message_id=str(uuid.uuid4()), text="There is a water pipe leak",
+    ))
+    draft = repo.get_draft(opened.draft_id)
+    located = svc.apply_location(draft, latitude=19.15, longitude=77.32, accuracy_meters=25)
+    assert located.draft_card.broad_location_taluka == "Nanded"
+    assert located.draft_card.address is None
+    assert located.missing_required_fields == ["location_spot"]
+    assert [action["type"] for action in located.ui_actions] == ["REQUEST_LOCATION"]
+
+    corrected = svc.edit(draft, EditRequest(nearby_landmark="Market Gate 2"))
+    assert corrected.draft_card.nearby_landmark == "Market Gate 2"
+    assert [action["type"] for action in corrected.ui_actions] == ["REQUEST_IMAGES"]
+
+
+@pytest.mark.parametrize("road, lat, expected", [
+    ("Vazirabad Road", "19.1528035", "Test Hospital, Vazirabad Road, Nanded, Nanded District, Maharashtra, 431601"),
+    (None, "19.1528035", None),
+    ("Vazirabad Road", "19.16", None),
+])
+def test_nominatim_only_accepts_nearby_useful_osm_data(monkeypatch, road, lat, expected):
+    import httpx
+    from domain import reverse_geocoding as geocoder
+
+    monkeypatch.setenv("NIVARAN_NOMINATIM_URL", "https://maps.example.test")
+    def reverse(url, **kwargs):
+        assert url == "https://maps.example.test/reverse"
+        assert kwargs["params"]["zoom"] == 18
+        return httpx.Response(200, request=httpx.Request("GET", url), json={
+            "lat": lat, "lon": "77.3147142",
+            "type": "hospital" if road else "residential",
+            "name": "Test Hospital" if road else "",
+            "address": {"road": road, "city": "Nanded", "county": "Nanded",
+                        "postcode": "431601", "country_code": "in"},
+        })
+
+    monkeypatch.setattr(geocoder.httpx, "get", reverse)
+    assert geocoder._nominatim_address(19.153, 77.315, "en") == expected
+
+
+def test_private_osm_only_does_not_contact_amazon_if_no_match(monkeypatch):
+    from domain import reverse_geocoding as geocoder
+
+    monkeypatch.setenv("NIVARAN_REVERSE_GEOCODING", "1")
+    monkeypatch.setenv("NIVARAN_AMAZON_LOCATION_FALLBACK", "0")
+    monkeypatch.setattr(geocoder, "_nominatim_address", lambda *args: None)
+
+    def unexpected_amazon_lookup():
+        pytest.fail("Amazon Location should be disabled")
+
+    monkeypatch.setattr(geocoder, "_places_client", unexpected_amazon_lookup)
+    assert geocoder.reverse_geocode(19.15, 77.32, 8, "en") is None
+
+
+def test_distant_poi_can_recover_a_nearby_named_osm_road(monkeypatch):
+    import httpx
+    from domain import reverse_geocoding as geocoder
+
+    monkeypatch.setenv("NIVARAN_NOMINATIM_URL", "https://maps.example.test")
+    layers = []
+
+    def reverse(url, **kwargs):
+        layer = kwargs["params"]["layer"]
+        layers.append(layer)
+        near = layer == "address"
+        return httpx.Response(200, request=httpx.Request("GET", url), json={
+            "lat": "19.153" if near else "19.16", "lon": "77.315",
+            "category": "highway" if near else "amenity",
+            "type": "residential" if near else "hospital",
+            "name": "Vazirabad Road" if near else "Distant Hospital",
+            "address": {"city": "Nanded", "county": "Nanded", "country_code": "in"},
+        })
+
+    monkeypatch.setattr(geocoder.httpx, "get", reverse)
+    assert geocoder._nominatim_address(19.153, 77.315, "en") == "Vazirabad Road, Nanded, Nanded District, Maharashtra"
+    assert layers == ["address,poi", "address"]
+
+
+def test_google_suggestion_is_displayed_without_persisting_it(monkeypatch):
+    from domain import google_geocoding, reverse_geocoding
+    from nivaran_contracts import EditRequest
+
+    monkeypatch.setenv("NIVARAN_GEOCODER", "google")
+    suggestion = "Test Road, Nanded, Maharashtra"
+    monkeypatch.setattr(google_geocoding, "suggest_address", lambda *_: suggestion)
+    def unexpected_osm_lookup(*args):
+        pytest.fail("Google mode should not call the existing geocoder")
+
+    monkeypatch.setattr(reverse_geocoding, "reverse_geocode", unexpected_osm_lookup)
+    svc, repo, _ = _svc([
+        _tools(("update_draft", {"primary_category_id": "C003"})),
+        _say("Where is the pipe leak?"),
+    ])
+    opened = svc.start_session(StartSessionRequest(
+        channel=Channel.WEB, message_id=str(uuid.uuid4()), text="Water pipe leaking",
+    ))
+    draft = repo.get_draft(opened.draft_id)
+    located = svc.apply_location(draft, latitude=19.15, longitude=77.32, accuracy_meters=8)
+    assert located.google_address_suggestion == suggestion
+    assert located.draft_card.address is None
+    assert located.missing_required_fields == ["location_spot"]
+    assert suggestion not in str(repo.get_draft(opened.draft_id))
+    with pytest.raises(DraftServiceError, match="Share your location again"):
+        svc.edit(draft, EditRequest(confirm_suggested_location=True, broad_location_taluka="Degloor"))
+    saved = svc.edit(draft, EditRequest(confirm_suggested_location=True, broad_location_taluka="Nanded"))
+    assert [action["type"] for action in saved.ui_actions] == ["REQUEST_IMAGES"]
+    review = svc.skip_supporting_images(draft)
+    assert review.status.value == "AWAITING_CONFIRM"
+    assert review.draft_card.address is None
+    assert review.draft_card.latitude == 19.15
+    assert suggestion not in str(repo.get_draft(opened.draft_id))

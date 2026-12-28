@@ -25,7 +25,7 @@ import {
   UserRound,
   MessageCircle,
 } from "lucide-react";
-import { api, Draft, Receipt, Account } from "./api";
+import { api, ApiError, Draft, Receipt, Account } from "./api";
 import DraftEditor, { DraftChanges } from "./DraftEditor";
 import LocationDetails, {
   PlaceDetails,
@@ -35,7 +35,30 @@ import { Lang, translator, local } from "./i18n";
 import { Notice, useTask, readStore, saveStore, readable } from "./shared";
 import ReplyPlayback from "./ReplyPlayback";
 import { useDictation } from "./useDictation";
-function PendingPhoto({ file, remove }: { file: File; remove: () => void }) {
+import {
+  clearSavedDraft,
+  readSavedDraft,
+  saveDraft,
+  Turn,
+} from "./savedDraft";
+type PhotoUpload = {
+  file: File;
+  state: "uploading" | "failed";
+  error: string;
+};
+function PendingPhoto({
+  photo: { file, state, error },
+  lang,
+  busy,
+  retry,
+  remove,
+}: {
+  photo: PhotoUpload;
+  lang: Lang;
+  busy: boolean;
+  retry: () => void;
+  remove: () => void;
+}) {
   const [preview, setPreview] = useState("");
   useEffect(() => {
     const url = URL.createObjectURL(file);
@@ -45,12 +68,49 @@ function PendingPhoto({ file, remove }: { file: File; remove: () => void }) {
   return (
     <figure>
       {preview && <img src={preview} alt={file.name} />}
-      <button type="button" aria-label={`Remove ${file.name}`} onClick={remove}>
-        <X size={16} />
-      </button>
+      {state === "uploading" ? (
+        <figcaption role="status">
+          {local(
+            lang,
+            "Checking photo…",
+            "फ़ोटो जाँची जा रही है…",
+            "फोटो तपासत आहे…",
+          )}
+        </figcaption>
+      ) : (
+        <>
+          <button
+            type="button"
+            aria-label={`Remove ${file.name}`}
+            disabled={busy}
+            onClick={remove}
+          >
+            <X size={16} />
+          </button>
+          <figcaption role="alert">
+            {error}{" "}
+            <a
+              href="#retry-photo"
+              role="button"
+              onClick={(event) => {
+                event.preventDefault();
+                if (!busy) retry();
+              }}
+            >
+              {local(lang, "Try again", "फिर कोशिश करें", "पुन्हा प्रयत्न करा")}
+            </a>
+          </figcaption>
+        </>
+      )}
     </figure>
   );
 }
+type LocationFailure =
+  | "locationBlocked"
+  | "locationUnsupported"
+  | "locationUnavailable"
+  | "locationTimeout";
+
 export default function Report({
   lang,
   anonymous,
@@ -67,17 +127,34 @@ export default function Report({
   visible: boolean;
 }) {
   const t = translator(lang);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const owner = anonymous || !account ? "guest" : account.email;
+  const [saved] = useState(() => readSavedDraft(owner));
+  const pendingTurn = useRef(saved?.pending ?? null);
+  const [draft, setDraft] = useState<Draft | null>(saved?.draft ?? null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [turns, setTurns] = useState<{ text: string; user: boolean }[]>([]);
-  const [text, setText] = useState("");
+  const [turns, setTurns] = useState<Turn[]>(() => {
+    const list = saved?.turns ?? [];
+    // An unanswered message goes back to the composer so it can be sent again.
+    return saved?.pending && list.length > 0 && list[list.length - 1].user
+      ? list.slice(0, -1)
+      : list;
+  });
+  const [text, setText] = useState(saved?.pending?.text || saved?.text || "");
   const [privacy, setPrivacy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [showLocation, setShowLocation] = useState(false);
+  const [confirmedMapAddress, setConfirmedMapAddress] = useState<string | null>(
+    null,
+  );
+  const [locating, setLocating] = useState(false);
+  const [locationFailure, setLocationFailure] =
+    useState<LocationFailure | null>(null);
   const voice = useDictation();
   const listening = voice.phase !== "idle";
   const [sending, setSending] = useState(false);
   const [streamedReply, setStreamedReply] = useState("");
+  const [stage, setStage] = useState("");
+  const stopLocating = useRef<(() => void) | null>(null);
   const chatRequest = useRef<AbortController | null>(null);
   const [sendingVoice, setSendingVoice] = useState(false);
   const sendAfterCapture = useRef(false);
@@ -86,8 +163,7 @@ export default function Report({
     language: Lang;
     source: "server_stt" | "client_stt";
   } | null>(null);
-  const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
-  const [uploading, setUploading] = useState("");
+  const [pendingPhotos, setPendingPhotos] = useState<PhotoUpload[]>([]);
   const [message, setMessage] = useState("");
   const task = useTask();
   const thread = useRef<HTMLDivElement>(null);
@@ -107,7 +183,67 @@ export default function Report({
       setSendingVoice(false);
     }
   }, [visible]);
-  useEffect(() => () => chatRequest.current?.abort(), []);
+  useEffect(
+    () => () => {
+      chatRequest.current?.abort();
+      stopLocating.current?.();
+    },
+    [],
+  );
+  const confidential =
+    privacy || draft?.draft_card.privacy_mode === "MASKED_RELAY";
+  useEffect(() => {
+    if (receipt) clearSavedDraft();
+    else
+      saveDraft(
+        { owner, draft, turns, text, pending: pendingTurn.current },
+        confidential,
+      );
+  }, [owner, draft, turns, text, receipt, confidential, sending]);
+  useEffect(() => {
+    const previous = saved?.draft;
+    if (!previous?.stream_token) return;
+    void task.run(async () => {
+      let current: Draft;
+      try {
+        current = await api.resume(previous);
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          [401, 404, 410].includes(error.status)
+        ) {
+          setDraft(null);
+          setTurns([]);
+          pendingTurn.current = null;
+          setMessage(
+            local(
+              lang,
+              "Your earlier draft is no longer open. Please describe the issue again.",
+              "आपका पिछला मसौदा अब खुला नहीं है। कृपया समस्या फिर से बताएँ।",
+              "तुमचा आधीचा मसुदा आता खुला नाही. कृपया समस्या पुन्हा सांगा.",
+            ),
+          );
+        }
+        return; // Offline: keep working from the copy saved in this tab.
+      }
+      setDraft({ ...current, stream_token: previous.stream_token });
+      const reply = current.citizen_message;
+      setTurns((shown) =>
+        reply &&
+        ![...shown]
+          .reverse()
+          .find((turn) => !turn.user)
+          ?.text.endsWith(reply)
+          ? [...shown, { text: reply, user: false }]
+          : shown,
+      );
+      if (current.google_address_suggestion) {
+        if (current.missing_required_fields?.includes("location_spot"))
+          setShowLocation(true);
+        else setConfirmedMapAddress(current.google_address_suggestion);
+      }
+    });
+  }, []);
   useEffect(() => {
     if (!visible || !thread.current?.offsetParent) return;
     const reducedMotion = window.matchMedia(
@@ -123,11 +259,21 @@ export default function Report({
       ...result,
       stream_token: result.stream_token || draft?.stream_token,
     };
-    setDraft(updated);
+    if (
+      updated.draft_id !== draft?.draft_id ||
+      updated.draft_card.latitude !== draft?.draft_card.latitude ||
+      updated.draft_card.longitude !== draft?.draft_card.longitude ||
+      updated.draft_card.address ||
+      updated.missing_required_fields?.includes("location_spot")
+    ) {
+      setConfirmedMapAddress(null);
+    }
+    setDraft(updated.intent === "NO_GRIEVANCE" ? null : updated);
     if (
       !updated.ui_actions?.some((action) => action.type === "REQUEST_LOCATION")
     )
       setShowLocation(false);
+    setLocationFailure(null);
     const reply = result.citizen_message || result.questions?.join("\n");
     if (reply) setTurns((prev) => [...prev, { text: reply, user: false }]);
     return updated;
@@ -141,10 +287,25 @@ export default function Report({
       setMessage("");
       setSending(true);
       const submitted = value.trim();
+      // A retry of the same words keeps its ID, so the service answers it once.
+      // A first message can be replayed for two minutes; a reply at any time.
+      const previous = pendingTurn.current;
+      const messageId =
+        previous?.text === submitted &&
+        (draft || Date.now() - previous.at < 110_000)
+          ? previous.id
+          : crypto.randomUUID();
+      pendingTurn.current = {
+        id: messageId,
+        text: submitted,
+        at: messageId === previous?.id ? previous.at : Date.now(),
+      };
+      setStage("reading");
+      const slow = setTimeout(() => setStage("slow"), 12_000);
       setTurns((prev) => [...prev, { text: submitted, user: true }]);
       setText("");
       try {
-        const body = { message_id: crypto.randomUUID(), text: submitted };
+        const body = { message_id: messageId, text: submitted };
         const result = await api.streamChat(
           draft
             ? { ...body, draft_id: draft.draft_id }
@@ -164,10 +325,15 @@ export default function Report({
             if (chatRequest.current === controller)
               setStreamedReply((current) => current + delta);
           },
+          (next) => {
+            if (chatRequest.current === controller)
+              setStage((current) => (current === "slow" ? current : next));
+          },
         );
         if (chatRequest.current !== controller || controller.signal.aborted)
           return;
         source.current = null;
+        pendingTurn.current = null;
         apply(result);
       } catch (error) {
         if (chatRequest.current === controller) {
@@ -176,9 +342,11 @@ export default function Report({
         }
         if (!controller.signal.aborted) throw error;
       } finally {
+        clearTimeout(slow);
         if (chatRequest.current === controller) {
           chatRequest.current = null;
           setStreamedReply("");
+          setStage("");
           setSending(false);
         }
       }
@@ -201,22 +369,34 @@ export default function Report({
     voice.cancel();
     composer.current?.focus();
   }
-  async function saveLocation(place: PlaceDetails) {
+  async function saveLocation(place: PlaceDetails, confirmSuggestion: boolean) {
     if (!draft) return;
     await task.run(async () => {
-      const details = locationReply(place);
+      const details = confirmSuggestion
+        ? local(
+            lang,
+            "Use the suggested location.",
+            "सुझाया गया स्थान इस्तेमाल करें।",
+            "सुचवलेले ठिकाण वापरा.",
+          )
+        : locationReply(place);
       const result = await api.draft(
         draft,
         "edit",
         {
           broad_location_taluka: place.taluka,
-          address: place.address,
+          ...(confirmSuggestion
+            ? { confirm_suggested_location: true }
+            : { address: place.address }),
           nearby_landmark: place.landmark,
         },
         "PATCH",
       );
       setTurns((prev) => [...prev, { text: details, user: true }]);
       apply(result);
+      setConfirmedMapAddress(
+        confirmSuggestion ? (draft.google_address_suggestion ?? null) : null,
+      );
       setShowLocation(false);
     });
   }
@@ -282,76 +462,129 @@ export default function Report({
     );
   }
   function locate() {
-    if (!draft) return;
-    if (!navigator.geolocation) {
-      setMessage(
-        "Location is unavailable. Type the address or landmark in chat.",
-      );
+    if (!draft || task.busy) return;
+    setLocationFailure(null);
+    task.setError("");
+    if (!window.isSecureContext || !navigator.geolocation) {
+      setLocationFailure("locationUnsupported");
       return;
     }
-    void task.run(
-      () =>
-        new Promise<void>((resolve, reject) =>
-          navigator.geolocation.getCurrentPosition(
-            (position) => {
-              api
-                .draft(draft, "location", {
-                  latitude: position.coords.latitude,
-                  longitude: position.coords.longitude,
-                  accuracy_meters: position.coords.accuracy,
-                })
-                .then((result) => {
-                  apply(result);
-                  resolve();
-                }, reject);
-            },
-            () =>
-              reject(
-                new Error(
-                  "Could not access your location. Type the exact address and nearby landmark instead.",
-                ),
-              ),
-            { timeout: 15000, enableHighAccuracy: true },
-          ),
-        ),
-    );
+    setLocating(true);
+    void task.run(async () => {
+      try {
+        const position = await new Promise<GeolocationPosition | null>(
+          (resolve) => {
+            stopLocating.current = () => resolve(null);
+            navigator.geolocation.getCurrentPosition(
+              resolve,
+              (error) => {
+                if (error.code === 1) {
+                  setLocationFailure(
+                    window.self !== window.top
+                      ? "locationUnsupported"
+                      : "locationBlocked",
+                  );
+                } else {
+                  setLocationFailure(
+                    error.code === 3
+                      ? "locationTimeout"
+                      : "locationUnavailable",
+                  );
+                }
+                resolve(null);
+              },
+              {
+                timeout: 15000,
+                maximumAge: 0,
+                enableHighAccuracy: draft.draft_card.location_source === "GPS",
+              },
+            );
+          },
+        );
+        stopLocating.current = null;
+        if (!position) return;
+        const result = await api.draft(draft, "location", {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy_meters: position.coords.accuracy,
+        });
+        apply(result);
+        if (
+          result.missing_required_fields?.includes("location_spot") &&
+          result.draft_card.broad_location_taluka &&
+          result.ui_actions?.some(
+            (action) =>
+              action.type === "REQUEST_LOCATION" &&
+              action.allow_manual !== false,
+          )
+        ) {
+          setShowLocation(true);
+        }
+      } finally {
+        stopLocating.current = null;
+        setLocating(false);
+      }
+    });
   }
   async function uploadToDraft(current: Draft, files: File[]) {
-    let next = current;
-    try {
-      for (const [index, file] of files.entries()) {
-        setUploading(`Uploading photo ${index + 1} of ${files.length}…`);
-        const uploaded = await api.upload(next, file);
-        next = { ...uploaded, stream_token: next.stream_token };
-        setDraft(next);
-        setPendingPhotos((previous) =>
-          previous.filter((item) => item !== file),
-        );
-      }
-    } finally {
-      setUploading("");
-    }
+    setPendingPhotos((previous) => [
+      ...previous.filter((item) => !files.includes(item.file)),
+      ...files.map((file): PhotoUpload => ({ file, state: "uploading", error: "" })),
+    ]);
+    await Promise.all(
+      files.map(async (file) => {
+        try {
+          const uploaded = await api.upload(current, file);
+          setDraft((latest) =>
+            latest && latest.draft_id === current.draft_id
+              ? { ...uploaded, stream_token: latest.stream_token }
+              : latest,
+          );
+          setPendingPhotos((previous) =>
+            previous.filter((item) => item.file !== file),
+          );
+        } catch (error) {
+          const detail =
+            error instanceof Error
+              ? error.message
+              : local(
+                  lang,
+                  "Could not upload this photo.",
+                  "यह फ़ोटो अपलोड नहीं हो सकी।",
+                  "हा फोटो अपलोड होऊ शकला नाही.",
+                );
+          setPendingPhotos((previous) =>
+            previous.map((item) =>
+              item.file === file
+                ? { ...item, state: "failed", error: detail }
+                : item,
+            ),
+          );
+        }
+      }),
+    );
   }
   async function upload(files: FileList | null) {
     if (!files?.length || task.busy || !draft || !photoAction) return;
     const selected = Array.from(files);
     if (fileInput.current) fileInput.current.value = "";
     await task.run(async () => {
-      const all = [...pendingPhotos, ...selected];
       const limit =
         typeof photoAction.max_files === "number" ? photoAction.max_files : 3;
-      if (all.length + (draft.attachments?.length || 0) > limit)
+      if (
+        pendingPhotos.length + selected.length + (draft.attachments?.length || 0) >
+        limit
+      )
         throw new Error(`You can attach up to ${limit} photos.`);
       if (
-        all.some(
+        selected.some(
           (file) =>
             !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
             file.size > 5 * 1024 * 1024,
         )
       )
         throw new Error("Choose a JPG, PNG or WebP photo of 5 MB or less.");
-      setPendingPhotos(all);
-      await uploadToDraft(draft, all);
+      await uploadToDraft(draft, selected);
     });
   }
   const actions = draft?.ui_actions ?? [];
@@ -371,13 +604,19 @@ export default function Report({
     )
       return false;
     cancelDictation();
+    stopLocating.current?.();
     chatRequest.current?.abort();
     chatRequest.current = null;
+    pendingTurn.current = null;
+    clearSavedDraft();
     setSending(false);
     setStreamedReply("");
+    setStage("");
     source.current = null;
     setDraft(null);
+    setConfirmedMapAddress(null);
     setShowLocation(false);
+    setLocationFailure(null);
     setReceipt(null);
     setTurns([]);
     setText("");
@@ -527,13 +766,43 @@ export default function Report({
                 {streamedReply ? (
                   <p>{streamedReply}</p>
                 ) : (
-                  <span className="typing-dots" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
+                  <p>
+                    <span className="typing-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>{" "}
+                    <span>
+                      {stage === "checking"
+                        ? local(
+                            lang,
+                            "Checking location and category…",
+                            "स्थान और श्रेणी जाँची जा रही है…",
+                            "ठिकाण आणि श्रेणी तपासत आहे…",
+                          )
+                        : stage === "preparing"
+                          ? local(
+                              lang,
+                              "Preparing your next step…",
+                              "अगला चरण तैयार किया जा रहा है…",
+                              "पुढील पायरी तयार करत आहे…",
+                            )
+                          : stage === "slow"
+                            ? local(
+                                lang,
+                                "Still working on your report…",
+                                "आपकी शिकायत पर काम जारी है…",
+                                "तुमच्या तक्रारीवर काम सुरू आहे…",
+                              )
+                            : local(
+                                lang,
+                                "Reading your message…",
+                                "आपका संदेश पढ़ा जा रहा है…",
+                                "तुमचा संदेश वाचत आहे…",
+                              )}
+                    </span>
+                  </p>
                 )}
-                <span className="sr-only">Assistant is responding</span>
               </div>
             )}
           </div>
@@ -562,7 +831,7 @@ export default function Report({
                       disabled={task.busy}
                       onClick={locate}
                     >
-                      {t("location")}
+                      {locating ? t("locationWaiting") : t("location")}
                     </button>
                     {locationAction.allow_manual !== false && (
                       <button
@@ -603,10 +872,62 @@ export default function Report({
                         </button>
                       )}
                   </div>
+                  <p className="caption">
+                    {local(
+                      lang,
+                      "A shared GPS pin can be used to suggest an address.",
+                      "साझा किए गए GPS स्थान से पता सुझाया जा सकता है।",
+                      "शेअर केलेल्या GPS ठिकाणावरून पत्ता सुचवला जाऊ शकतो.",
+                    )}{" "}
+                    <Link
+                      to="/location-data"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {local(
+                        lang,
+                        "Location data and terms",
+                        "स्थान डेटा और शर्तें",
+                        "स्थान डेटा आणि अटी",
+                      )}
+                    </Link>
+                  </p>
+                  {locating && (
+                    <div className="actions" role="status">
+                      <p className="caption">{t("locationPrompt")}</p>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => stopLocating.current?.()}
+                      >
+                        {local(lang, "Cancel", "रद्द करें", "रद्द करा")}
+                      </button>
+                    </div>
+                  )}
+                  {locationFailure && (
+                    <Notice>
+                      <div>
+                        <p>{t(locationFailure)}</p>
+                        {(locationFailure === "locationBlocked" ||
+                          locationFailure === "locationUnsupported" ||
+                          locationFailure === "locationTimeout" ||
+                          locationFailure === "locationUnavailable") && (
+                          <a
+                            href="/report"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {t("locationOpenTab")}
+                          </a>
+                        )}
+                      </div>
+                    </Notice>
+                  )}
                   {showLocation && (
                     <LocationDetails
-                      key={draft.draft_id}
+                      key={`${draft.draft_id}:${draft.draft_card.broad_location_taluka ?? ""}:${draft.google_address_suggestion ?? ""}`}
                       card={draft.draft_card}
+                      suggestedAddress={draft.google_address_suggestion}
                       lang={lang}
                       busy={task.busy}
                       onSave={saveLocation}
@@ -661,6 +982,25 @@ export default function Report({
                       )}
                     </h2>
                   </div>
+                  {draft.draft_card.address_from_gps && (
+                    <p className="caption">
+                      {local(
+                        lang,
+                        "Suggested address",
+                        "सुझाया गया पता",
+                        "सुचवलेला पत्ता",
+                      )}
+                      {" · "}
+                      {draft.draft_card.address}{" "}
+                      <a
+                        href="https://www.openstreetmap.org/copyright"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        © OpenStreetMap contributors
+                      </a>
+                    </p>
+                  )}
                   <div className="actions">
                     <button
                       type="button"
@@ -679,7 +1019,12 @@ export default function Report({
                         )
                       }
                     >
-                      Continue without photos
+                      {local(
+                        lang,
+                        "Continue without photos",
+                        "बिना फ़ोटो के आगे बढ़ें",
+                        "फोटोशिवाय पुढे जा",
+                      )}
                     </button>
                     {!!draft.attachments?.length && (
                       <button
@@ -727,18 +1072,14 @@ export default function Report({
                   ["Department", draft.draft_card.responsible_department_id],
                   [
                     "Location",
-                    [
-                      draft.draft_card.broad_location_locality ||
-                        [
-                          draft.draft_card.address,
-                          draft.draft_card.nearby_landmark,
-                        ]
-                          .filter(Boolean)
-                          .join(", "),
-                      draft.draft_card.broad_location_taluka,
-                    ]
-                      .filter(Boolean)
-                      .join(", "),
+                    draft.draft_card.broad_location_locality ||
+                      [
+                        draft.draft_card.address,
+                        draft.draft_card.nearby_landmark,
+                        draft.draft_card.broad_location_taluka,
+                      ]
+                        .filter(Boolean)
+                        .join(", "),
                   ],
                   ["Summary", draft.draft_card.scrubbed_summary],
                 ].map(([label, value]) => (
@@ -748,12 +1089,32 @@ export default function Report({
                   </div>
                 ))}
               </dl>
-              {typeof draft.draft_card.latitude === "number" &&
-                typeof draft.draft_card.longitude === "number" && (
+              {draft.draft_card.address_from_gps && (
+                <p className="caption">
+                  {local(
+                    lang,
+                    "The map suggested this address from your GPS pin. Check it and use Edit details if needed.",
+                    "नक्शे ने आपके GPS स्थान से यह पता सुझाया है। इसे जाँचें और ज़रूरत हो तो विवरण बदलें।",
+                    "नकाशाने तुमच्या GPS ठिकाणावरून हा पत्ता सुचवला आहे. पत्ता तपासा आणि गरज असल्यास तपशील बदला.",
+                  )}
+                </p>
+              )}
+              {confirmedMapAddress && (
+                <div className="notice">
+                  <p>{confirmedMapAddress}</p>
+                  <small translate="no">Google Maps</small>
+                </div>
+              )}
+              {!confirmedMapAddress &&
+                draft.draft_card.location_source === "GPS" &&
+                !draft.draft_card.address && (
                   <p className="caption">
-                    <MapPin size={14} /> GPS pin ·{" "}
-                    {draft.draft_card.latitude.toFixed(5)},{" "}
-                    {draft.draft_card.longitude.toFixed(5)}
+                    {local(
+                      lang,
+                      "The map couldn’t find a street address here. Use Edit details to add the address or a nearby landmark.",
+                      "नक्शे को यहाँ का पता नहीं मिला। विवरण बदलें और पता या नज़दीकी पहचान जोड़ें।",
+                      "नकाशाला इथला पत्ता सापडला नाही. तपशील बदलून पत्ता किंवा जवळची खूण जोडा.",
+                    )}
                   </p>
                 )}
               {draft.needs_location_triage && (
@@ -948,23 +1309,24 @@ export default function Report({
             />
             {pendingPhotos.length > 0 && (
               <div className="attachments">
-                {pendingPhotos.map((file, index) => (
+                {pendingPhotos.map((photo, index) => (
                   <PendingPhoto
-                    key={`${file.name}-${index}`}
-                    file={file}
+                    key={`${photo.file.name}-${index}`}
+                    photo={photo}
+                    lang={lang}
+                    busy={task.busy}
+                    retry={() => {
+                      if (!draft) return;
+                      void task.run(() => uploadToDraft(draft, [photo.file]));
+                    }}
                     remove={() =>
                       setPendingPhotos((previous) =>
-                        previous.filter((item) => item !== file),
+                        previous.filter((item) => item.file !== photo.file),
                       )
                     }
                   />
                 ))}
               </div>
-            )}
-            {uploading && (
-              <p role="status" className="caption">
-                {uploading}
-              </p>
             )}
             <div className="composer-actions">
               <div className="voice-controls">
