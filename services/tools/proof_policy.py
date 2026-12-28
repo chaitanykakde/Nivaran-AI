@@ -1,0 +1,33 @@
+"""Derive the repair evidence requirement from the current incident members."""
+
+
+def proof_context(db, incident_id):
+    return db.execute(
+        """SELECT max(g.disputed_at) AS disputed_at,
+                  COALESCE(bool_or(EXISTS (
+                      SELECT 1 FROM grievance_attachments a
+                      WHERE a.grievance_id=g.grievance_id AND a.kind='citizen'
+                  )), false) AS has_before
+           FROM grievances g WHERE g.incident_id=%s AND NOT g.is_historical""",
+        (incident_id,),
+    ).fetchone()
+
+
+def requires_proof(context):
+    return bool(context["has_before"] or context["disputed_at"])
+
+
+def available_proof(db, order_id, disputed_at):
+    return db.execute(
+        """SELECT a.id,a.image_sha256,a.normalized_pixel_sha256
+           FROM grievance_attachments a
+           WHERE a.work_order_id=%s AND a.kind='resolution_proof'
+             AND (%s::timestamptz IS NULL OR a.uploaded_at>%s)
+             AND NOT EXISTS (
+                 SELECT 1 FROM work_order_submissions s WHERE s.work_order_id=a.work_order_id
+                 AND s.judge_verdict->>'verdict'='REVISION_REQUESTED'
+                 AND s.created_at>=a.uploaded_at
+             )
+           ORDER BY a.uploaded_at DESC,a.id DESC LIMIT 3""",
+        (order_id, disputed_at, disputed_at),
+    ).fetchall()

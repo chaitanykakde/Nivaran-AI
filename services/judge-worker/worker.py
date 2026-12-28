@@ -1,5 +1,6 @@
 """Consume completion submissions without holding database locks during inference."""
 
+import logging
 import os
 
 from psycopg.rows import dict_row
@@ -11,11 +12,15 @@ from agents.judge.service import judge
 from agents.provider import Usage
 from agents.telemetry import generation
 from domain.attachment_store import get_attachment_store
+from domain.incident_desk import mark_ready_for_approval
 from nivaran_contracts.messaging import WorkOrderSubmitted
 from nivaran_contracts.verification import JudgeVerdict, VerificationBrief
 from nivaran_db.conn import connect
 from services.tools.incident_actions import audit, close
 from services.tools.outbox import claim, fence, finish
+
+
+logger = logging.getLogger(__name__)
 
 
 def _revision(reason):
@@ -25,9 +30,9 @@ def _revision(reason):
 def _assess(row, before, after, fixture):
     brief = VerificationBrief.model_validate(row["verification_brief"])
     checklist = brief.department_checklists[row["department_id"]]
-    visual = any(item.evidence_kind=="VISUAL" for item in checklist)
     cutoff = row["disputed_at"]
-    storage = get_attachment_store() if visual or cutoff else None
+    visual = bool(before or cutoff)
+    storage = get_attachment_store() if visual else None
     if storage:
         for photo in before + after:
             if not photo["image_sha256"] or not photo["normalized_pixel_sha256"]:
@@ -37,8 +42,13 @@ def _assess(row, before, after, fixture):
         return _revision(reason), Usage("deterministic-precheck",None,None)
     eligible=[photo for photo in after if not cutoff or photo["uploaded_at"]>cutoff]
     images=tuple(jpeg_for_judge(storage.read(photo["storage_key"]))
-                 for photo in before[:1]+eligible[:1]) if visual or cutoff else ()
-    verdict,usage=judge({"checklist":[item.model_dump() for item in checklist],"completion_note":row["completion_note"],
+                 for photo in before[:1]+eligible[:1]) if visual else ()
+    items = [item.model_dump() for item in checklist]
+    if not visual:
+        for item in items:
+            item["evidence_kind"] = "DOCUMENTED"
+    verdict,usage=judge({"checklist":items,"completion_note":row["completion_note"],
+                         "evidence_mode":"VISUAL" if visual else "DOCUMENTED",
                          "image_labels":(["Before","After"] if before else ["After"]) if images else [],
                          "intake_image_summary":before[0]["intake_image_summary"] if before else None},
                         images=images,fixture=fixture)
@@ -56,7 +66,7 @@ def run_once(*, fixture=None):
         event=WorkOrderSubmitted.model_validate(job["payload"])
         row=db.execute(
             """SELECT s.*,w.department_id,w.is_redacted,m.verification_brief,
-               (SELECT max(disputed_at) FROM grievances WHERE incident_id=w.incident_id) disputed_at,
+               (SELECT max(disputed_at) FROM grievances WHERE incident_id=w.incident_id AND NOT is_historical) disputed_at,
                EXISTS(SELECT 1 FROM grievances WHERE incident_id=w.incident_id AND (sensitive OR identity_hiding)) protected
                FROM work_order_submissions s JOIN incident_work_orders w ON w.id=s.work_order_id
                JOIN incident_agent_memory m ON m.incident_id=w.incident_id AND m.work_round=s.work_round
@@ -68,7 +78,8 @@ def run_once(*, fixture=None):
         if row and not (row["is_redacted"] or row["protected"]):
             before=db.execute(
                 """SELECT a.* FROM grievance_attachments a JOIN grievances g USING(grievance_id)
-                   WHERE g.incident_id=%s AND a.kind='citizen' ORDER BY a.uploaded_at DESC,a.id""",(event.incident_id,),
+                   WHERE g.incident_id=%s AND NOT g.is_historical AND a.kind='citizen'
+                   ORDER BY a.uploaded_at DESC,a.id""",(event.incident_id,),
             ).fetchall()
             evidence = {item["id"]:item for item in row["evidence"] if isinstance(item,dict)}
             attachment_ids = [item["id"] if isinstance(item,dict) else item for item in row["evidence"]]
@@ -88,7 +99,8 @@ def run_once(*, fixture=None):
     if row and not protected:
         try:
             verdict,usage=_assess(row,before,after,fixture)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Verification attempt failed for order %s (%s)", event.work_order_id, type(exc).__name__)
             failed=True
     if verdict and usage.input_tokens is not None:
         generation(event.incident_id,"judge",usage,{"verdict":verdict.verdict,"confidence":verdict.confidence})
@@ -127,12 +139,13 @@ def _apply(db,incident,order,event,verdict,usage,note,failed):
         (Jsonb(verdict.model_dump()) if verdict else None,"DEGRADED_JUDGE" if failed else state,order["id"],event.submission_version),
     )
     if verdict:
-        audit(db,iid,"judge.apply",usage,verdict.confidence,verdict.mismatch_reason or "Required checklist items matched",decision=verdict.verdict,public_explanation=verdict.public_explanation)
-    if attempts>=2 or failed:
-        db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',status='READY_FOR_CENTRAL_APPROVAL' WHERE incident_id=%s",(iid,))
-        db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true WHERE incident_id=%s",(iid,))
-        return
+        stage = "judge.evidence_precheck" if usage.model == "deterministic-precheck" else "judge.apply"
+        confidence = None if stage == "judge.evidence_precheck" else verdict.confidence
+        audit(db,iid,stage,usage,confidence,verdict.mismatch_reason or "Required checklist items matched",decision=verdict.verdict,public_explanation=verdict.public_explanation)
+    elif failed:
+        audit(db,iid,"judge.degraded",usage,None,"Automated verification was unavailable. Addressal must verify the submission.",decision="HUMAN_REVIEW")
     if rejected:
+        db.execute("UPDATE incidents SET updated_at=now() WHERE incident_id=%s",(iid,))
         return
     remaining=db.execute(
         """SELECT status FROM incident_work_orders WHERE incident_id=%s AND work_round=%s
@@ -141,8 +154,7 @@ def _apply(db,incident,order,event,verdict,usage,note,failed):
     if not remaining and incident["routing_lane"]=="AI_LANE" and os.getenv("NIVARAN_AUTONOMOUS_WORK_ORDER_CLOSURE")=="1":
         close(db,incident,"Required department work passed completion verification.")
     elif all(row["status"]=="WORK_COMPLETED" for row in remaining):
-        db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',status='READY_FOR_CENTRAL_APPROVAL' WHERE incident_id=%s",(iid,))
-        db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true WHERE incident_id=%s",(iid,))
+        mark_ready_for_approval(db, iid)
 
 
 if __name__ == "__main__":

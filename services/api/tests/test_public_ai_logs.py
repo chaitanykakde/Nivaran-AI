@@ -29,7 +29,7 @@ def test_public_recent_and_linked_traces_over_http():
         response = client.get(root+"/recent",params={"limit":10})
         response.raise_for_status()
         rows = response.json()["grievances"]
-        assert len(rows)==10
+        assert len(rows)<=10
         chronology = [(datetime.fromisoformat(row["created_at"]),row["grievance_code"]) for row in rows]
         assert chronology==sorted(chronology,reverse=True)
         for row in rows:

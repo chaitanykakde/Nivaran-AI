@@ -36,10 +36,15 @@ export default function App() {
   if (/^\/public\/ai-logs(?:\/|$)/.test(location.pathname)) return <Routes><Route path="/public/ai-logs/:code?" element={<PublicAILogs />} /></Routes>
 
   if (status === 'booting') return <BootSplash />
-  if (status === 'anon' || !session) return <Login />
   const incidentDesks = LOCAL_DEMO || import.meta.env.VITE_INCIDENT_DESKS === 'true'
+  const expectedDeskRole = location.pathname.startsWith('/addressal/') ? 'RESOLVING_OFFICER'
+    : location.pathname.startsWith('/resolver/') ? 'OFFICER' : null
+  const pickingAccount = location.pathname === '/accounts' || location.pathname === '/login'
+  if (!session || status === 'anon' || pickingAccount || (incidentDesks && expectedDeskRole && session.role !== expectedDeskRole)) {
+    return <Login key={location.pathname} />
+  }
   if (incidentDesks && (session.role === 'RESOLVING_OFFICER' || session.role === 'OFFICER')) {
-    return <IncidentDesks central={session.role === 'RESOLVING_OFFICER'} />
+    return <IncidentDesks key={session.token} central={session.role === 'RESOLVING_OFFICER'} />
   }
 
   // Super Admin lands on analytics; officers land on the incident queue.
@@ -47,7 +52,7 @@ export default function App() {
 
   return (
     <>
-      <Layout>
+      <Layout key={session.token}>
         <Routes>
           <Route path="/" element={<Navigate to={home} replace />} />
           <Route path="/dashboard" element={<Dashboard />} />

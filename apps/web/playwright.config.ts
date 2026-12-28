@@ -13,7 +13,7 @@ export default defineConfig({
     launchOptions: {
       executablePath:
         process.env.CHROME_PATH ||
-        "/Applications/Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       args: ["--enable-unsafe-swiftshader"],
     },
   },

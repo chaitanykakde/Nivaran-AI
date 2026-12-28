@@ -56,7 +56,7 @@ export default function GrievancesList() {
 
   const rows = useMemo(() => {
     const all = data?.grievances ?? []
-    const needle = q.trim().toLowerCase()
+    const needle = q.trim().replace(/^#+/, '').toLowerCase()
     return all.filter((g) => {
       if (lane === 'HUMAN_QUEUE' && g.routing_lane !== 'HUMAN_QUEUE') return false
       if (lane === 'AI_LANE' && g.routing_lane !== 'AI_LANE') return false
@@ -67,14 +67,15 @@ export default function GrievancesList() {
       if (sensitiveOnly && !g.sensitive) return false
       if (hiddenOnly && !g.identity_hiding) return false
       if (needle) {
-        const hay = `${g.grievance_id} ${g.category_id} ${g.reason_code ?? ''} ${g.routing_lane ?? ''} ${
-          g.assigned_officer ?? ''
-        }`.toLowerCase()
+        const hay = [
+          g.grievance_id, catLabel(g.category_id), deptName(g.responsible_department_id),
+          talukaName(g.taluka_id), g.category_id, g.reason_code, g.routing_lane, g.assigned_officer,
+        ].filter(Boolean).join(' ').toLowerCase()
         if (!hay.includes(needle)) return false
       }
       return true
     })
-  }, [data, q, lane, status, category, taluka, sensitiveOnly, hiddenOnly])
+  }, [data, q, lane, status, category, taluka, sensitiveOnly, hiddenOnly, catLabel, deptName, talukaName])
 
   const activeCount = [status, category, taluka, sensitiveOnly, hiddenOnly].filter(Boolean).length
   const total = data?.grievances.length ?? 0
@@ -286,6 +287,7 @@ function Row({
           {(g.sensitive || g.identity_hiding) && <Lock className="h-3 w-3 text-red-500" />}#{g.grievance_id}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1">
+          {!g.routing_lane && <span className="text-xs text-zinc-500">Awaiting routing</span>}
           {g.routing_lane === 'AI_LANE' && (
             <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
               AI Agent

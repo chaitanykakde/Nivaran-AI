@@ -1,19 +1,21 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock3, Compass, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert } from 'lucide-react'
-import { API_BASE } from '../lib/config'
+import { API_BASE, LOCAL_DEMO } from '../lib/config'
 import { useAuth } from '../lib/auth'
+import { ApiError, isAuthError } from '../lib/api'
 import { useReference } from '../lib/reference'
 import './incident-desks.css'
+import OfficialNotices from './OfficialNotices'
 
-type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled'
+type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
 type OrderStatus = 'PENDING_VERIFICATION' | 'VERIFIED_PASS' | 'REVISION_REQUESTED' | 'ASSIGNED' | 'IN_PROGRESS' | 'PARTIALLY_RESOLVED' | 'WORK_COMPLETED' | 'RETURNED' | 'WAIVED'
 type Receipt = { grievance_id: string; status: string }
 type Audit = { actor: string; actor_type: string; action: string; reason_code?: string; created_at: string; metadata?: { ai_audit?: { reasoning?: string; model?: string } } }
 type Order = {
   id: string; incident_code?: string; department_id: string; status: OrderStatus; taluka_id?: string
-  instructions: string; due_at: string; is_redacted: boolean; disputed?: boolean; dispute_reason?: string
-  joint_work_order_id?: string; proof_required: boolean; completion_note?: string; waive_reason?: string
+  instructions: string; due_at: string; latest_submitted_at?: string; is_redacted: boolean; disputed?: boolean; dispute_reason?: string
+  joint_work_order_id?: string; proof_required: boolean; proof_ready?: boolean; completion_note?: string; waive_reason?: string
   dependencies?: { department_id: string; status: OrderStatus }[]
   verification_attempts?: number; judge_verdict?: { confidence: number; mismatch_reason?: string; matched_items: string[]; advisory_label: string }; sla_alerts?: {tier:string;rule:string}[]
   assigned_crew_note?: string; interim_relief_note?: string; sla_reminded_at?: string
@@ -22,8 +24,9 @@ type Incident = { recurrence_count?: number; is_chronic_hotspot?: boolean;
   incident_code: string; category?: string; category_id?: string; status: string; priority?: string
   department_id?: string; taluka_id?: string; routing_lane?: string; receipts: Receipt[]
   transfer_count?: number; protected?: boolean; disputed?: boolean; unmapped?: boolean; joint_work_order?: boolean
-  sla_deadline: string; sla_days?: number; remaining_hours?: number; historical_department_hours?: number | string
+  sla_deadline: string; latest_submitted_at?: string; sla_days?: number; remaining_hours?: number; historical_department_hours?: number | string
   sla_risk?: string; trace_url?: string; citizen_outcome?: string; audit?: Audit[]; work_orders?: Order[]
+  handoff_stage?: string; handoff_since?: string; handoff_delayed?: boolean
   gate_checks?: { intake_confidence?: string; routing_reason_code?: string; precedent_ids?: string[] }[]
 }
 type Member = Receipt & {
@@ -44,8 +47,13 @@ const queues: { key: Queue; slug: string; label: string }[] = [
   { key: 'sla-watchlist', slug: 'sla-watchlist', label: 'SLA watchlist' },
   { key: 'joint-orders', slug: 'joint-orders', label: 'Joint work orders' },
   { key: 'ai-handled', slug: 'ai-handled', label: 'AI-handled incidents' },
+  { key: 'pending-intake', slug: 'pending-intake', label: 'Awaiting routing' },
 ]
 const fmt = (value?: string) => value ? value.toLowerCase().replace(/_/g, ' ').replace(/^./, char => char.toUpperCase()) : '—'
+const handoffOwner: Record<string, string> = {
+  ROUTING: 'Intake processing', PLANNING: 'Planner', ADDRESSAL_DISPATCH: 'Addressal Officer',
+  DEPARTMENT_WORK: 'Assigned department', VERIFICATION: 'Completion Judge', ADDRESSAL_APPROVAL: 'Addressal Officer',
+}
 const str = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
 
 async function deskApi<T>(token: string, path: string, data?: object | FormData, method = 'POST'): Promise<T> {
@@ -56,21 +64,32 @@ async function deskApi<T>(token: string, path: string, data?: object | FormData,
     body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
   })
   const payload = await response.json()
-  if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Please review the required fields.')
+  if (!response.ok) throw new ApiError(response.status, typeof payload.detail === 'string' ? payload.detail : 'Please review the required fields.')
   return payload as T
 }
 
-function useDeskData<T>(path: string) {
-  const { session } = useAuth()
+function useDeskData<T>(path: string, autoRefresh = false) {
+  const { session, onAuthError } = useAuth()
   const token = session!.token
   const [load, setLoad] = useState(0)
   const [result, setResult] = useState<{ path: string; token: string; value?: T; error?: string }>()
   useEffect(() => {
     let active = true
     deskApi<T>(token, path).then(value => { if (active) setResult({ path, token, value }) })
-      .catch(err => { if (active) setResult({ path, token, error: err.message }) })
+      .catch(err => {
+        if (!active) return
+        if (isAuthError(err)) onAuthError()
+        else setResult({ path, token, error: err.message })
+      })
     return () => { active = false }
-  }, [token, path, load])
+  }, [token, path, load, onAuthError])
+  useEffect(() => {
+    if (!autoRefresh) return
+    const interval = window.setInterval(() => {
+      if (!document.hidden) setLoad(version => version + 1)
+    }, 10000)
+    return () => window.clearInterval(interval)
+  }, [autoRefresh])
   const current = result?.path === path && result.token === token ? result : undefined
   return { token, value: current?.value, error: current?.error, refresh: () => setLoad(version => version + 1) }
 }
@@ -80,16 +99,77 @@ function Badge({ state }: { state: string }) {
   return <span className={`desk-badge desk-${tone}`}>{fmt(state)}</span>
 }
 
-function Countdown({ due, days }: { due: string; days?: number }) {
+const deadlineDate = new Intl.DateTimeFormat('en-IN', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+})
+const isActive = (status: string) => !['RESOLVED', 'RESOLVED_PENDING_ACK', 'CLOSED'].includes(status)
+const isActiveOrder = (status: string) => !['VERIFIED_PASS', 'WAIVED', 'WORK_COMPLETED'].includes(status)
+
+function Countdown({ due, days, active = true }: { due: string; days?: number; active?: boolean }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
+    if (!active) return
     const timer = setInterval(() => setNow(Date.now()), 30000)
     return () => clearInterval(timer)
-  }, [])
-  const minutes = Math.round((new Date(due).getTime() - now) / 60000)
-  if (!Number.isFinite(minutes)) return <span className="desk-clock">No deadline</span>
-  const label = `${Math.floor(Math.abs(minutes) / 60)}h ${Math.abs(minutes) % 60}m`
-  return <span className={`desk-clock ${minutes < 360 ? 'desk-urgent' : ''}`}><Clock3 size={13} />{minutes < 0 ? `${label} overdue` : `${label} left`}<progress aria-label="Time remaining" max={(days ?? 2) * 1440} value={Math.max(0, minutes)} /></span>
+  }, [active])
+  if (!active) return <span className="desk-muted">SLA complete</span>
+  const timestamp = Date.parse(due)
+  if (!Number.isFinite(timestamp)) return <span className="desk-muted">No deadline set</span>
+  const minutes = Math.floor((timestamp - now) / 60000)
+  const absolute = Math.abs(minutes)
+  const daysLeft = Math.floor(absolute / 1440)
+  const duration = daysLeft ? `${daysLeft}d ${Math.floor(absolute / 60) % 24}h`
+    : absolute >= 60 ? `${Math.floor(absolute / 60)}h ${absolute % 60}m` : `${absolute}m`
+  return <div className={`desk-deadline ${minutes < 360 ? 'desk-urgent' : ''}`}>
+    <strong><Clock3 size={14} aria-hidden="true" />{minutes < 0 ? `${duration} overdue` : `${duration} left`}</strong>
+    <time dateTime={due}>{deadlineDate.format(timestamp)} IST</time>
+    {days != null && days > 0 && <progress aria-label="SLA time remaining" max={days * 1440} value={Math.max(0, Math.min(days * 1440, minutes))} />}
+  </div>
+}
+
+function QueueDeadline({ deadlines }: { deadlines: string[] }) {
+  const timestamps = deadlines.map(Date.parse).filter(Number.isFinite)
+  if (!timestamps.length) return null
+  const soonest = Math.min(...timestamps)
+  const overdue = timestamps.filter(timestamp => timestamp < Date.now()).length
+  return <aside className="desk-sla-summary" aria-label="SLA deadline summary">
+    <div><strong>{overdue ? 'Oldest overdue deadline' : 'Next SLA deadline'}</strong>
+      <span>{overdue ? `${overdue} overdue in this view` : 'Active cases in this view'}</span></div>
+    <Countdown due={new Date(soonest).toISOString()} />
+  </aside>
+}
+
+function QueueFilters({ filters, apply, departments, defaultSort, statuses, lookup }: {
+  filters: URLSearchParams; apply: (next: URLSearchParams) => void;
+  departments?: { department_id: string; department_name: string }[];
+  defaultSort: 'newest' | 'deadline'; statuses: string[]; lookup: string;
+}) {
+  function submit(form: HTMLFormElement) {
+    const data = new FormData(form)
+    const next = new URLSearchParams()
+    for (const [key, value] of data) {
+      const normalized = String(value).trim()
+      if (normalized && !(key === 'sort' && normalized === defaultSort)) next.set(key, normalized)
+    }
+    apply(next)
+  }
+  return <form key={filters.toString()} className="desk-filters desk-card" onSubmit={event => {
+    event.preventDefault()
+    submit(event.currentTarget)
+  }} onChange={event => {
+    if (event.target instanceof HTMLSelectElement || (event.target instanceof HTMLInputElement && event.target.type === 'checkbox')) submit(event.currentTarget)
+  }}>
+    <label>Search<input name="search" defaultValue={filters.get('search') ?? ''} maxLength={100} placeholder={lookup} /></label>
+    {departments && <>
+      <label>Department<select aria-label="Department" name="department_id" defaultValue={filters.get('department_id') ?? ''}><option value="">All departments</option>{departments.map(dept => <option key={dept.department_id} value={dept.department_id}>{dept.department_name}</option>)}</select></label>
+      <label>Priority<select aria-label="Priority" name="priority" defaultValue={filters.get('priority') ?? ''}><option value="">Any priority</option>{['CRITICAL','HIGH','MEDIUM','LOW'].map(priority => <option key={priority} value={priority}>{fmt(priority)}</option>)}</select></label>
+    </>}
+    <label>Status<select aria-label="Status" name="status" defaultValue={filters.get('status') ?? ''}><option value="">Any status</option>{statuses.map(status => <option key={status} value={status}>{fmt(status)}</option>)}</select></label>
+    <label>Sort by<select aria-label="Sort by" name="sort" defaultValue={filters.get('sort') ?? defaultSort}><option value="newest">Newest first</option><option value="deadline">Earliest SLA</option></select></label>
+    {departments && <label className="desk-check"><input type="checkbox" name="unmapped_only" value="true" defaultChecked={filters.get('unmapped_only') === 'true'} /> Unmapped</label>}
+    <button className="desk-primary" type="submit">Apply filters</button>
+    <button type="button" onClick={event => { event.currentTarget.form?.reset(); apply(new URLSearchParams()) }}>Clear</button>
+  </form>
 }
 
 function ErrorState({ error }: { error: string }) {
@@ -130,6 +210,7 @@ function TextField({ label, name = 'note', required = true }: { label: string; n
 
 function DeskLayout({ central }: { central: boolean }) {
   const { session, logout } = useAuth()
+  const navigate = useNavigate()
   const { deptName, talukaName } = useReference()
   const human = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/human-queue' : '/department/work-orders')
   const protectedQueue = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/sensitive-disputes' : '/department/work-orders?filter=disputed')
@@ -148,18 +229,22 @@ function DeskLayout({ central }: { central: boolean }) {
       <div className="desk-brand"><img src="/nivaran-mark.png" alt="" /><span>Nivaran AI</span></div>
       <div className="desk-role"><strong>{central ? 'Addressal Officer' : 'Department Resolver Officer'}</strong>
         <span>{central ? 'Central Redressal Desk' : deptName(session?.department_id)}</span>
+        <span>{session?.username}{LOCAL_DEMO ? ' · Local workspace' : ''}</span>
         {!central && <span className="desk-scope"><LockKeyhole size={13} /> Department scoped · {session?.taluka_scope ? talukaName(session.taluka_scope) : 'All talukas'}</span>}
       </div>
       <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
+        {central && <NavLink to="/addressal/official-notices"><span><Inbox size={17}/>Official notices</span></NavLink>}
         {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
       </nav>
-      <button className="desk-logout" onClick={logout}><LogOut size={15} /> Sign out</button>
+      <Link className="desk-button" to="/accounts">Switch account</Link>
+      <button className="desk-logout" onClick={() => { logout(); navigate('/accounts', { replace: true }) }}> <LogOut size={15} /> Sign out</button>
     </aside>
     <main className="desk-main">
       <Routes>
         {central ? <>
           {queues.map(q => <Route key={q.key} path={`/addressal/${q.slug}`} element={<CentralQueue key={q.key} queue={q.key} title={q.label} />} />)}
           <Route path="/addressal/incidents/:code" element={<IncidentWorkspace />} />
+          <Route path="/addressal/official-notices" element={<OfficialNotices />} />
           <Route path="*" element={<Navigate to="/addressal/queue" replace />} />
         </> : <>
           <Route path="/resolver/work-orders" element={<ResolverQueue key="all" filter="all" title="Assigned work orders" />} />
@@ -182,7 +267,7 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
   const [notice, setNotice] = useState('')
   const [takeover, setTakeover] = useState<Incident>()
   const query = new URLSearchParams(filters).toString()
-  const { value, error, token, refresh } = useDeskData<{ incidents: Incident[] }>(`/incidents/${queue}?${query}`)
+  const { value, error, token, refresh } = useDeskData<{ incidents: Incident[] }>(`/incidents/${queue}?${query}`, true)
   const human = useDeskData<{ incidents: Incident[] }>('/incidents/human-queue')
   const protectedList = useDeskData<{ incidents: Incident[] }>('/incidents/sensitive-disputes')
   const sla = useDeskData<{ incidents: Incident[] }>('/incidents/sla-watchlist')
@@ -195,20 +280,13 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
   const focused = value?.incidents.find(row => row.incident_code === selected) ?? value?.incidents[0]
   return <>
     <div className="desk-heading"><h1>{title}</h1><button onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
+    {queue === 'pending-intake' && <p className="desk-muted">Filed cases that are waiting for enrichment or lane assignment.</p>}
     {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Privacy shield</strong><div>Masked relay · Human review · Automatic closure disabled</div></div></div>}
     {queue === 'human-queue' && <div className="desk-kpis">{views.map(([label, count, to]) => <Link className="desk-card" key={label} to={to}><span>{label}</span><strong>{count ?? '—'}</strong></Link>)}</div>}
     {queue === 'sla-watchlist' && <div className="desk-kpis">{['BREACHED','CRITICAL','HIGH_RISK','WATCH'].map(t => <div className="desk-card" key={t}><Badge state={t}/><strong>{value?.incidents.filter(i=>i.sla_risk===t).length ?? '—'}</strong></div>)}</div>}
-    <form key={query} className="desk-filters desk-card" onSubmit={e => {
-      e.preventDefault()
-      setFilters(Object.fromEntries([...new FormData(e.currentTarget)].filter(([,v]) => v).map(([k,v]) => [k,String(v)])))
-    }}>
-      <label>Search<input name="search" defaultValue={filters.get("search") ?? ""} placeholder="#INC, #GRV or area" /></label>
-      <label>Department<select name="department_id" defaultValue={filters.get("department_id") ?? ""}><option value="">All departments</option>{departments.map(d => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}</select></label>
-      <label>Priority<select name="priority" defaultValue={filters.get("priority") ?? ""}><option value="">Any priority</option>{['CRITICAL','HIGH','MEDIUM','LOW'].map(x=><option key={x}>{x}</option>)}</select></label>
-      <label>Status<select name="status" defaultValue={filters.get("status") ?? ""}><option value="">Any status</option>{['OPEN','IN_REVIEW','WAITING_ON_DEPT','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL','REOPENED'].map(x=><option key={x} value={x}>{fmt(x)}</option>)}</select></label>
-      <label className="desk-check"><input type="checkbox" name="unmapped_only" value="true" defaultChecked={filters.has("unmapped_only")} /> Unmapped</label>
-      <button className="desk-primary">Apply filters</button>
-    </form>
+    {value && <QueueDeadline deadlines={value.incidents.filter(row => isActive(row.status)).map(row => row.sla_deadline)} />}
+    <QueueFilters filters={filters} apply={setFilters} departments={departments} defaultSort={queue === 'sla-watchlist' ? 'deadline' : 'newest'}
+      lookup="#INC, #GRV or area" statuses={['OPEN','IN_REVIEW','WAITING_ON_DEPT','PARTIALLY_RESOLVED','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL','REOPENED','RESOLVED_PENDING_ACK','RESOLVED','CLOSED']} />
     {error && <ErrorState error={error} />}
     {!value && !error && <p role="status">Loading incidents…</p>}
     {value && !value.incidents.length && <p className="desk-card">No incidents match this view.</p>}
@@ -222,11 +300,14 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
       {value.incidents.map(i => <article className="desk-queue-item" key={i.incident_code}>
         <div className="desk-queue-columns">
           <div className="desk-queue-identity"><strong className="desk-id">{i.incident_code}</strong>
+            {i.receipts[0] && <span className="desk-queue-receipt"><code>{i.receipts[0].grievance_id}</code>{i.receipts.length > 1 && ` · ${i.receipts.length - 1} more`}</span>}
             <span>{[i.category, talukaName(i.taluka_id)].filter(Boolean).join(' · ')}</span>
             <span>{i.joint_work_order ? 'District coordination' : deptName(i.department_id)}</span>
+            {i.latest_submitted_at && <time dateTime={i.latest_submitted_at}>Filed {deadlineDate.format(Date.parse(i.latest_submitted_at))} IST</time>}
           </div>
-          <div><Badge state={queue === 'sla-watchlist' ? (i.sla_risk ?? i.status) : i.status} /></div>
-          <Countdown due={i.sla_deadline} days={i.sla_days} />
+          <div><Badge state={queue === 'sla-watchlist' ? (i.handoff_delayed && i.sla_risk === 'ON_TRACK' ? 'HANDOFF_DELAY' : i.sla_risk ?? i.status) : i.status} />
+            {i.handoff_delayed && <p className="desk-muted">{fmt(i.handoff_stage)} delayed</p>}</div>
+          <Countdown due={i.sla_deadline} days={i.sla_days} active={isActive(i.status)} />
           <Link className="desk-button desk-queue-action" to={`/addressal/incidents/${i.incident_code}`}>Open incident <ArrowRight size={15} /></Link>
         </div>
         <details className="desk-queue-details"><summary>Related work and receipts</summary>
@@ -327,7 +408,7 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
   const params=useParams()
   const code=codeOverride ?? params.code
   const path=`/incidents/${code}`
-  const { value:data, error, token, refresh }=useDeskData<Detail>(path)
+  const { value:data, error, token, refresh }=useDeskData<Detail>(path, true)
   const { departments, talukas, categories, deptName }=useReference()
   const [tab,setTab]=useState('Overview & evidence')
   const [dialog,setDialog]=useState<Dialog>()
@@ -350,7 +431,20 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
       <div className="desk-actions"><Badge state={i.status}/><Countdown due={i.sla_deadline} days={i.sla_days}/></div>
     </header>
     {notice && <p role="status" className="desk-notice desk-green">{notice}</p>}
+    {i.handoff_delayed && <div className="desk-notice">
+      <CircleAlert size={18}/><div><strong>{fmt(i.handoff_stage)} delayed</strong>
+        {i.handoff_since && <p>{handoffOwner[i.handoff_stage ?? '']} · Waiting since {deadlineDate.format(Date.parse(i.handoff_since))} IST</p>}</div>
+      {['ROUTING','PLANNING','VERIFICATION'].includes(i.handoff_stage ?? '') &&
+        <button onClick={()=>action('retry-handoff','Retry delayed handoff','Retry processing',
+          <TextField label="Reason for retry"/>,f=>({reason:str(f,'note')}))}>Retry processing</button>}
+      {i.handoff_stage === 'VERIFICATION' &&
+        <button onClick={()=>action('review-delayed-verification','Move overdue verification to officer review',
+          'Move to officer review',<TextField label="Reason for moving to officer review"/>,f=>({reason:str(f,'note')}))}>
+          Review submission manually
+        </button>}
+    </div>}
     <div className="desk-actions desk-toolbar">
+      {centralReview && !data.orders.length && <button className="desk-primary" onClick={()=>action('dispatch','Issue department work order','Dispatch',<>{deptField()}<TextField label="Field instructions"/><label className="desk-check"><input type="checkbox" name="redacted" defaultChecked={i.protected}/> Redacted task</label></>,f=>({department_id:str(f,'department'),instructions:str(f,'note'),is_redacted:f.has('redacted')}))}>Assign department</button>}
       {i.trace_url && <a className="desk-button" href={i.trace_url} target="_blank" rel="noreferrer">View live AI trace <ExternalLink size={14}/></a>}
       {i.routing_lane==='AI_LANE' && ['OPEN','IN_REVIEW','WAITING_ON_DEPT','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) && <button onClick={()=>action('takeover','Take over incident','Move to human queue',<TextField label="Reason"/>,f=>({reason:str(f,'note')}))}>Take over to human queue</button>}
       {i.routing_lane==='HUMAN_QUEUE' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) && <button onClick={()=>action('transfer','Transfer department','Return to central review',<>{deptField()}<TextField label="Transfer reason"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Transfer department · {i.transfer_count ?? 0}/2</button>}
@@ -372,7 +466,7 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
     {tab==='Linked citizens' && <section className="desk-card"><h2>Individual receipts</h2>{i.receipts.map(g=><div className="desk-small-row" key={g.grievance_id}>
       <code>{g.grievance_id}</code><Badge state={g.status}/>{centralReview && i.receipts.length>1 && <button onClick={()=>action('split-grievance','Split grievance','Create separate incident',<TextField label="Why was this grouped incorrectly?"/>,f=>({grievance_id:g.grievance_id,reason:str(f,'note')}))}>Split into new incident</button>}</div>)}</section>}
     {tab==='Work orders' && <section className="desk-card"><h2>Department coordination</h2>
-      {centralReview && <div className="desk-actions"><button className="desk-primary" onClick={()=>action('dispatch','Issue department work order','Dispatch',<>{deptField()}<TextField label="Field instructions"/><label className="desk-check"><input type="checkbox" name="redacted" defaultChecked={i.protected}/> Redacted task</label></>,f=>({department_id:str(f,'department'),instructions:str(f,'note'),is_redacted:f.has('redacted')}))}>Dispatch single department</button>
+      {centralReview && <div className="desk-actions">
       <button onClick={()=>action('joint-work-order','Create joint work order','Dispatch joint order',<>{deptField(true)}<TextField label="Shared field instructions"/></>,f=>({departments:f.getAll('department'),instructions:str(f,'note')}))}>Joint work order · D020</button></div>}
       {!data.orders.length && <p className="desk-muted">No active work orders.</p>}
       {data.orders.map(w=><div className="desk-small-row" key={w.id}><strong>{deptName(w.department_id)}</strong><Badge state={w.status}/><span>{w.completion_note || w.waive_reason || w.instructions}</span>
@@ -392,9 +486,15 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
 }
 
 function ResolverQueue({ filter,title }: { filter:string;title:string }) {
-  const { value,error,refresh }=useDeskData<{orders:Order[]}>(`/department/work-orders?filter=${filter}`)
+  const [filters, setFilters] = useSearchParams()
+  const query = new URLSearchParams(filters)
+  query.set('filter', filter)
+  const { value,error,refresh }=useDeskData<{orders:Order[]}>(`/department/work-orders?${query}`, true)
   const { deptName }=useReference()
   return <><div className="desk-heading"><h1>{title}</h1><button onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
+    {value && <QueueDeadline deadlines={value.orders.filter(row => isActiveOrder(row.status)).map(row => row.due_at)} />}
+    <QueueFilters filters={filters} apply={setFilters} defaultSort={filter === 'sla_at_risk' ? 'deadline' : 'newest'}
+      lookup="#INC or #GRV" statuses={['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','PENDING_VERIFICATION','VERIFIED_PASS','REVISION_REQUESTED','WORK_COMPLETED','WAIVED']} />
     {filter==='all' && <div className="desk-kpis">{[
       ['Assigned / new',value?.orders.filter(w=>w.status==='ASSIGNED').length],
       ['In progress',value?.orders.filter(w=>['IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)).length],
@@ -409,11 +509,12 @@ function ResolverQueue({ filter,title }: { filter:string;title:string }) {
         <div className="desk-queue-columns">
           <div className="desk-queue-identity"><strong className="desk-id">{w.incident_code}</strong>
             <span>{deptName(w.department_id)} · {w.joint_work_order_id ? 'Joint work order' : 'Single department'}</span>
+            {w.latest_submitted_at && <time dateTime={w.latest_submitted_at}>Filed {deadlineDate.format(Date.parse(w.latest_submitted_at))} IST</time>}
             {w.disputed && <span className="desk-urgent">Fresh proof required</span>}
             {w.sla_reminded_at && <span>Addressal sent a deadline reminder</span>}
           </div>
           <div><Badge state={w.status}/></div>
-          <Countdown due={w.due_at}/>
+          <Countdown due={w.due_at} active={isActiveOrder(w.status)}/>
           <Link className="desk-button desk-queue-action" to={`/resolver/work-orders/${w.id}`}>Work on order <ArrowRight size={15}/></Link>
         </div>
         {w.dispute_reason && <details className="desk-queue-details"><summary>Dispute details</summary><p>{w.dispute_reason}</p></details>}
@@ -427,7 +528,7 @@ function ResolverWorkspace() {
   const navigate=useNavigate()
   const { deptName }=useReference()
   const path=`/work-orders/${id}`
-  const {value:data,error,token,refresh}=useDeskData<Detail>(path)
+  const {value:data,error,token,refresh}=useDeskData<Detail>(path, true)
   const [dialog,setDialog]=useState<Dialog>()
   const [notice,setNotice]=useState('')
   const [chat,setChat]=useState(false)
@@ -438,7 +539,7 @@ function ResolverWorkspace() {
   const w=data.orders[0]
   const i=data.incident
   const active=['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)
-  const blocked=w.dependencies?.some(dep=>!['VERIFIED_PASS','WAIVED'].includes(dep.status))
+  const blocked=w.dependencies?.some(dep=>!['VERIFIED_PASS','WORK_COMPLETED','WAIVED'].includes(dep.status))
   const started=['IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)
   const action=(name:string,title:string,submit:string,label:string,field:string,required=true)=>
     setDialog({title,submit,fields:<TextField label={label} required={required}/>,action:f=>deskApi(token,`${path}/${name}`,{[field]:str(f,'note')})})
@@ -468,11 +569,24 @@ function ResolverWorkspace() {
         <section><h3>After-repair proof & completion</h3>
           {w.sla_alerts?.map(alert => <p key={alert.tier}><Badge state={alert.tier}/> {fmt(alert.rule)}</p>)}
           {w.judge_verdict && <p>{w.judge_verdict.advisory_label} · {Math.round(w.judge_verdict.confidence * 100)}%</p>}
-          {w.status==='REVISION_REQUESTED' && <p role="alert">{w.judge_verdict?.mismatch_reason} ({w.verification_attempts}/2)</p>}
-{uploadError&&<ErrorState error={uploadError}/>}
-          {started&&<form onSubmit={upload} className="desk-upload" aria-busy={uploading}><label className="desk-field">Choose an after-repair photo<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required/></label><label className="desk-field">Caption <span className="desk-muted">(optional)</span><input name="caption" maxLength={300}/></label><button disabled={uploading}>{uploading?'Uploading…':'Upload proof'}</button></form>}
+          {w.status==='REVISION_REQUESTED' && <p role="alert">{
+            !w.proof_required && w.judge_verdict?.mismatch_reason === 'Upload an After-Repair photo taken for the current review.'
+              ? 'You can resubmit the completion note without a photo under the current evidence policy.'
+              : w.judge_verdict?.mismatch_reason
+          }</p>}
+          {started && <p className="desk-muted">{w.proof_required
+            ? 'A fresh after-repair photo is required because the citizen provided a photo or disputed the earlier resolution.'
+            : 'Photos are optional. Describe the work completed in your submission.'}</p>}
+          {w.status==='PENDING_VERIFICATION' && <p role="status">Submitted. Verification is in progress.</p>}
+          {['VERIFIED_PASS','WORK_COMPLETED'].includes(w.status) && i.status === 'READY_FOR_CENTRAL_APPROVAL' && <p role="status">Ready for Addressal Officer approval.</p>}
+          {uploadError&&<ErrorState error={uploadError}/>}
+          {started&&w.proof_ready&&<p role="status">After-repair photo ready to submit.</p>}
+          {started&&<details className="desk-secondary-task" open={w.proof_required && !w.proof_ready ? true : undefined}>
+            <summary>{w.proof_required ? 'Upload required photo' : 'Add optional photo'}</summary>
+            <form onSubmit={upload} className="desk-upload" aria-busy={uploading}><label className="desk-field">Choose an after-repair photo<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required/></label><label className="desk-field">Caption <span className="desk-muted">(optional)</span><input name="caption" maxLength={300}/></label><button disabled={uploading}>{uploading?'Uploading…':'Upload photo'}</button></form>
+          </details>}
           {w.completion_note&&<p>{w.completion_note}</p>}
-          {started && <button className="desk-primary" disabled={uploading} onClick={()=>action('complete','Submit completed work','Submit to Addressal Officer','Completion note','completion_note')}>Submit work completed</button>}</section>
+          {started && <button className="desk-primary" disabled={uploading || (w.proof_required && !w.proof_ready)} onClick={()=>action('complete','Submit completed work','Submit for verification','Completion note','completion_note')}>Submit work completed</button>}</section>
         <div className="desk-actions"><button onClick={()=>setChat(!chat)}>Citizen clarification</button>{active&&<button onClick={()=>action('return','Return misrouted work','Return to Addressal Officer','Reason for return','reason')}>Return to Addressal Officer</button>}</div>
       </div>
     </div>

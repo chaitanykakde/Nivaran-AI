@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from guards.officer_auth import OfficerPrincipal, require_officer_write
 from security import scrub_text
+from services.tools.proof_policy import proof_context, requires_proof
 
 
 def enabled() -> bool:
@@ -102,7 +103,7 @@ def work_orders(db, incident_id, round_number):
     ).fetchall()
 
 
-def add_orders(db, row, principal, departments, instructions, redacted, proof_required=True, *, automated=False):
+def add_orders(db, row, principal, departments, instructions, redacted, *, automated=False):
     if row["routing_lane"] != ("AI_LANE" if automated else "HUMAN_QUEUE") or row["status"] not in ("OPEN", "IN_REVIEW", "REOPENED"):
         raise HTTPException(409, "Incident must be in central human review")
     if work_orders(db, row["incident_id"], row["work_round"]):
@@ -117,6 +118,7 @@ def add_orders(db, row, principal, departments, instructions, redacted, proof_re
                ON CONFLICT (incident_id) DO UPDATE SET status='ACTIVE',updated_at=now() RETURNING id""",
             (row["incident_id"], principal.username),
         ).fetchone()["id"]
+    proof_required = requires_proof(proof_context(db, row["incident_id"]))
     for dept in departments:
         db.execute(
             """INSERT INTO incident_work_orders(incident_id,joint_work_order_id,work_round,department_id,
@@ -176,6 +178,17 @@ def transfer(db, row, principal, reason, department_id=None):
     return {"transfer_count": count, "department_id": dest, "status": "IN_REVIEW"}
 
 
+def mark_ready_for_approval(db, incident_id):
+    db.execute(
+        """UPDATE incidents SET routing_lane='HUMAN_QUEUE',status='READY_FOR_CENTRAL_APPROVAL',
+                  updated_at=now() WHERE incident_id=%s""", (incident_id,),
+    )
+    db.execute(
+        """UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true,updated_at=now()
+           WHERE incident_id=%s AND NOT is_historical""", (incident_id,),
+    )
+
+
 def approve(db, row, principal, note):
     orders = work_orders(db, row["incident_id"], row["work_round"])
     if row["status"] not in ("WAITING_ON_DEPT", "WORK_COMPLETED", "READY_FOR_CENTRAL_APPROVAL") or not orders or any(
@@ -191,14 +204,19 @@ def approve(db, row, principal, note):
     # A mixed protected cluster must be corrected before a whole-incident approval.
     if len(members) > 1 and protected(db, row):
         raise HTTPException(409, "Split protected grievances before approval")
-    for member in members:
-        if member["disputed_at"] and not db.execute(
-            """SELECT 1 FROM grievance_attachments a JOIN incident_work_orders w ON w.id=a.work_order_id
-               WHERE a.incident_id=%s AND w.work_round=%s AND w.status IN ('WORK_COMPLETED','VERIFIED_PASS')
-                 AND a.kind='resolution_proof' AND a.uploaded_at > %s""",
-            (row["incident_id"], row["work_round"], member["disputed_at"]),
-        ).fetchone():
-            raise HTTPException(409, "Fresh re-inspection proof is required")
+    context = proof_context(db, row["incident_id"])
+    if requires_proof(context):
+        completed = [order for order in orders if order["status"] != "WAIVED"]
+        if not completed:
+            raise HTTPException(409, "This incident requires after-repair proof before approval")
+        cutoff = context["disputed_at"]
+        for order in completed:
+            if not db.execute(
+                """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
+                   AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
+                (order["id"], cutoff, cutoff),
+            ).fetchone():
+                raise HTTPException(409, "Current after-repair proof is required for completed work orders")
     if any("human_verification_disposition" in order for order in orders):
         db.execute(
             """UPDATE incident_work_orders SET human_verification_disposition=%s

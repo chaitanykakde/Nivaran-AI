@@ -20,12 +20,12 @@ import pytest
 URL = os.getenv("NIVARAN_DESK_TEST_URL")
 DSN = os.getenv("NIVARAN_DESK_TEST_DSN")
 pytestmark = pytest.mark.skipif(not URL or not DSN, reason="isolated local incident desk API and DB required")
-def fixture_photo():
+def fixture_photo(color=(208, 220, 225)):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     header = struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0)
-    pixels = (b"\x00" + bytes((208, 220, 225)) * 64) * 64
+    pixels = (b"\x00" + bytes(color) * 64) * 64
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
@@ -40,7 +40,8 @@ def lab(monkeypatch):
     from guards.officer_auth import OfficerPrincipal, issue_token
 
     assert urlsplit(URL).hostname in ("localhost", "127.0.0.1")
-    assert urlsplit(DSN).hostname in ("localhost", "127.0.0.1") and urlsplit(DSN).path == "/nivaran_desk"
+    assert urlsplit(DSN).hostname in ("localhost", "127.0.0.1")
+    assert urlsplit(DSN).path in ("/nivaran_desk", "/nivaran_proof_test")
     with httpx.Client(base_url=URL, timeout=10) as api, psycopg.connect(DSN, row_factory=dict_row) as db:
         def login(username):
             result = api.post("/api/officer/login", json={"username":username,"password":"nivaran_officer_dev_only"})
@@ -61,11 +62,11 @@ def lab(monkeypatch):
             assert response.status_code == code, (method,path,response.status_code,response.text)
             return response
 
-        def member(*, parent=None, sensitive=False, lane="HUMAN_QUEUE", taluka=None):
+        def member(*, parent=None, sensitive=False, lane="HUMAN_QUEUE", taluka=None, gid=None):
             from nivaran_contracts import hash_token
             from psycopg.types.json import Jsonb
 
-            gid=f"GRV-2026-{uuid.uuid4().int % 900000+100000}"
+            gid=gid or f"GRV-2026-{uuid.uuid4().int % 900000+100000}"
             receipt=uuid.uuid4().hex+uuid.uuid4().hex
             taluka=taluka or db.execute("SELECT taluka_id FROM talukas ORDER BY taluka_id LIMIT 1").fetchone()["taluka_id"]
             link=db.execute(
@@ -116,7 +117,6 @@ def test_joint_scope_approval_repeat_disputes_and_blind_thread(lab):
     db.rollback()
     req("POST",water+"/accept","water",json={"assigned_crew_note":"Local fixture crew"})
     req("POST",water+"/interim-relief","water",json={"interim_relief_note":"Temporary supply provided"})
-    req("POST",water+"/complete","water",409,json={"completion_note":"Inspection reported complete"})
     uploaded=req("POST",water+"/atr-proof","water",files={"file":("proof.png",PHOTO,"image/png")}).json()
     req("GET",uploaded["preview_url"],"water")
     req("GET",uploaded["preview_url"],"roads",403)
@@ -206,3 +206,346 @@ def test_incident_lane_router_and_takeover_fence(lab, monkeypatch):
     req("POST",path,"central",json={"reason":"Human review is needed"})
     resolver=load("resolution-worker")
     assert resolver.resolve_grievance(ai["gid"],force=True) is None
+
+
+@pytest.mark.parametrize("scenario", ["note_only", "citizen_photo", "dispute"])
+def test_department_evidence_through_judge_and_citizen(lab, scenario, monkeypatch):
+    if os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
+        pytest.skip("enabled judge worker required")
+    from domain.attachment_store import get_attachment_store
+
+    _, db, req, member = lab
+    case = member()
+    citizen_id = db.execute(
+        "INSERT INTO citizens(email,password_hash,is_verified) VALUES (%s,'fixture-only',true) RETURNING citizen_id",
+        (f"{uuid.uuid4().hex}@example.test",),
+    ).fetchone()["citizen_id"]
+    db.execute(
+        "UPDATE grievances SET citizen_id=%s,privacy_mode='IDENTIFIED' WHERE grievance_id=%s",
+        (citizen_id, case["gid"]),
+    )
+    if scenario == "citizen_photo":
+        before = PHOTO
+        key = get_attachment_store().save(case["gid"], before, "image/png")
+        db.execute(
+            """INSERT INTO grievance_attachments(id,grievance_id,storage_key,mime_type,size_bytes,kind)
+               VALUES (gen_random_uuid(),%s,%s,'image/png',%s,'citizen')""",
+            (case["gid"], key, len(before)),
+        )
+    db.commit()
+
+    worker_path = ROOT / "services/judge-worker/worker.py"
+    worker_spec = importlib.util.spec_from_file_location("proof_judge_worker", worker_path)
+    judge = importlib.util.module_from_spec(worker_spec)
+    worker_spec.loader.exec_module(judge)
+    claim = judge.claim
+    receipt = {"receipt_token": case["receipt"]}
+    grievance = f"/api/grievances/{case['gid']}"
+
+    def status():
+        return req("POST", grievance + "/private-status", json=receipt).json()
+
+    def email_statuses():
+        db.commit()
+        return [
+            row["status"] for row in db.execute(
+                """SELECT payload->>'status' AS status FROM outbox_events
+                   WHERE aggregate_id=%s AND event_type='CITIZEN_EMAIL' ORDER BY created_at""",
+                (case["gid"],),
+            )
+        ]
+
+    def complete(incident_code, photo_required, milestones_before):
+        base = f"/api/officer/incidents/{incident_code}"
+        incident_id = req("GET", base, "central").json()["incident"]["incident_id"]
+        monkeypatch.setattr(judge, "claim", lambda conn, event_type: claim(conn, event_type, aggregate_id=incident_id))
+        work_id = req("POST", base + "/dispatch", "central", json={
+            "department_id": "D002", "instructions": "Repair the leaky valve and check for drips.",
+        }).json()["orders"][0]["id"]
+        path = f"/api/officer/work-orders/{work_id}"
+        req("POST", path + "/accept", "water", json={})
+        assert status()["current_stage"] == "work"
+        view = req("GET", path, "water").json()["orders"][0]
+        assert view["proof_required"] is photo_required and not view["proof_ready"]
+        note = {"completion_note": "Replaced valve seal and verified no drips under normal pressure."}
+        if photo_required:
+            req("POST", path + "/complete", "water", 409, json=note)
+            req("POST", path + "/atr-proof", "water", files={"file": ("repair.png", fixture_photo((25, 90, 170)), "image/png")})
+        submitted = req("POST", path + "/complete", "water", json=note).json()
+        assert submitted["status"] == "PENDING_VERIFICATION"
+        assert status()["current_stage"] == "verification"
+        assert email_statuses() == milestones_before
+        assert judge.run_once(fixture={
+            "verdict": "PASS", "confidence": .98, "matched_items": ["assigned-work"], "mismatch_reason": None,
+        })
+        assert req("GET", path, "water").json()["orders"][0]["status"] == "VERIFIED_PASS"
+        assert status()["current_stage"] == "addressal_approval"
+        assert email_statuses() == milestones_before
+        req("POST", base + "/approve-resolve", "central", json=note)
+        assert status()["status"] == "RESOLVED_PENDING_ACK"
+        assert bool(status()["resolution_photos"]) is photo_required
+        assert email_statuses() == [*milestones_before, "RESOLVED_PENDING_ACK"]
+
+    complete(case["code"], scenario == "citizen_photo", [])
+    if scenario == "dispute":
+        req("POST", grievance + "/feedback", json={**receipt, "decision": "DISPUTE", "note": "The valve started leaking again."})
+        reopened = db.execute(
+            "SELECT i.incident_code FROM incidents i JOIN grievances g USING(incident_id) WHERE g.grievance_id=%s",
+            (case["gid"],),
+        ).fetchone()["incident_code"]
+        complete(reopened, True, ["RESOLVED_PENDING_ACK"])
+    req("POST", grievance + "/feedback", json={**receipt, "decision": "CONFIRM"})
+    assert status()["status"] == "CLOSED"
+    assert email_statuses() == ["RESOLVED_PENDING_ACK"] * (2 if scenario == "dispute" else 1) + ["CLOSED"]
+
+
+def test_delayed_routing_retries_the_same_job(lab):
+    if os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
+        pytest.skip("requires incident worker schema")
+    from psycopg.types.json import Jsonb
+    from services.tools.handoffs import scan_handoffs
+
+    _, db, req, member = lab
+    case = member(lane=None)
+    db.execute("UPDATE incidents SET routing_lane=NULL,provisional=true,updated_at=now()-interval '8 minutes' WHERE incident_id=%s",
+               (case["id"],))
+    db.execute(
+        """INSERT INTO outbox_events(idempotency_key,event_type,aggregate_type,aggregate_id,payload,status,retry_count)
+           VALUES (%s,'grievance.submitted','GRIEVANCE',%s,%s,'FAILED',3)""",
+        (f"fixture-handoff:{case['gid']}", case["gid"], Jsonb({"grievance_id": case["gid"]})),
+    )
+    db.commit()
+    scan_handoffs(db)
+    scan_handoffs(db)
+    alerts = db.execute(
+        "SELECT count(*) AS n FROM audit_logs WHERE incident_id=%s AND action='sla.handoff_delayed'", (case["id"],),
+    ).fetchone()
+    assert alerts["n"] == 1
+    db.commit()
+    watch = req("GET", "/api/officer/incidents/sla-watchlist", "central", params={"search":case["gid"]}).json()
+    assert watch["incidents"][0]["handoff_stage"] == "ROUTING"
+    assert watch["incidents"][0]["handoff_delayed"]
+    path = f"/api/officer/incidents/{case['code']}/retry-handoff"
+    req("POST",path,"water",403,json={"reason":"Fixture scope check"})
+    req("POST",path,"central",json={"reason":"Retry failed ingestion after the worker returned"})
+    req("POST",path,"central",409,json={"reason":"A ready job must not be duplicated"})
+    job = db.execute(
+        "SELECT status,retry_count FROM outbox_events WHERE idempotency_key=%s",
+        (f"fixture-handoff:{case['gid']}",),
+    ).fetchall()
+    assert job == [{"status": "PENDING", "retry_count": 0}]
+    db.execute(
+        "UPDATE outbox_events SET status='SENT',sent_at=now()-interval '6 minutes' WHERE idempotency_key=%s",
+        (f"fixture-handoff:{case['gid']}",),
+    )
+    db.commit()
+    req("POST",path,"central",json={"reason":"Broker accepted event but routing did not advance"})
+    req("POST",path,"central",409,json={"reason":"The replay already uses the original event"})
+
+
+def test_demo_publish_never_exposes_unapproved_incident_members(lab, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers.public_ai_logs import router
+
+    _, db, req, member = lab
+    published = member()
+    private = member()
+    mixed = member()
+    member(parent=mixed["id"])
+    monkeypatch.setenv("DATABASE_URL", DSN)
+    monkeypatch.setenv("NIVARAN_PUBLIC_DEMO_CASE_IDS", f"{published['gid']},{mixed['gid']}")
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        root = "/api/public/ai-logs/"
+        rows = client.get(root + "recent").json()["grievances"]
+        assert [row["grievance_code"] for row in rows] == [published["gid"]]
+        assert client.get(root + published["code"]).status_code == 200
+        assert client.get(root + private["gid"]).status_code == 404
+        assert client.get(root + mixed["gid"]).status_code == 404
+    req("GET", f"/api/officer/incidents/{private['code']}", "central")
+    req("GET", f"/api/officer/incidents/{private['code']}", "water", 403)
+
+
+def test_fresh_authorized_mock_action_and_sensitive_gate(lab, monkeypatch):
+    if os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
+        pytest.skip("enabled planner worker required")
+    from services.tools.policy import route
+
+    _, db, req, member = lab
+    monkeypatch.setenv("DEMO_RESOLUTION_ENABLED", "1")
+    marker = uuid.uuid4().hex[:10]
+    taluka = db.execute(
+        """SELECT t.taluka_name FROM talukas t WHERE NOT EXISTS(
+               SELECT 1 FROM incidents i WHERE i.taluka_id=t.taluka_id AND i.category_id='C003'
+                   AND i.status NOT IN ('CLOSED','RESOLVED','RESOLVED_PENDING_ACK'))
+           ORDER BY t.taluka_id LIMIT 1"""
+    ).fetchone()["taluka_name"]
+    draft = req("POST", "/api/intake/session/start", json={
+        "channel":"WEB", "message_id":str(uuid.uuid4()), "language_code":"en",
+        "text": (f"The Nanded municipal Water Supply Department lists a wrong public helpline for pipeline leakage "
+                 f"near the {taluka} taluka riverside training kiosk {marker}. This civic complaint concerns the official "
+                 f"department contact listing only. Please correct the public directory. QA reference {marker}."),
+    }).json()
+    path = f"/api/intake/session/{draft['draft_id']}"
+    params = {"stream_token":draft["stream_token"]}
+    if draft["status"] != "AWAITING_CONFIRM":
+        draft = req("POST", path+"/reply", params=params, json={
+            "message_id":str(uuid.uuid4()), "text":"The municipal Water Supply pipeline leakage helpline is incorrect. "
+                   f"Location is the riverside training kiosk {marker} in {taluka} taluka. Proceed with no photos.",
+        }).json()
+    if draft["status"] == "NEEDS_INFO":
+        draft = req("POST", path+"/attachments/skip", params=params).json()
+    if draft["draft_card"]["category_id"] not in (None, "C003"):
+        draft = req("PATCH", path+"/edit", params=params, json={"category_id":"C003"}).json()
+    assert draft["status"] == "AWAITING_CONFIRM", (draft["status"], draft["missing_required_fields"])
+    result = req("POST", path+"/confirm", params=params).json()
+    gid = result["grievance_id"]
+    monkeypatch.syspath_prepend(str(ROOT / "services/enrichment-worker"))
+    enrich = load_fixture_worker("enrichment-worker")
+    event = db.execute(
+        "SELECT event_id,payload FROM outbox_events WHERE aggregate_id=%s AND event_type='grievance.submitted'",
+        (gid,),
+    ).fetchone()
+    import json
+
+    enrich._get_local_pipeline().process_event(
+        db, enrich.parse_event(json.dumps(event["payload"])), message_id=str(event["event_id"]),
+    )
+    grievance = db.execute(
+        "SELECT incident_id,category_id,context_health,intake_confidence FROM grievances WHERE grievance_id=%s", (gid,),
+    ).fetchone()
+    assert grievance["category_id"] == "C003" and grievance["context_health"] in {"OK", "NOVEL_CASE"}, grievance
+    db.execute("INSERT INTO demo_service_directory VALUES (%s,%s)", (marker,"000-000-0000"))
+    db.execute(
+        "INSERT INTO demo_resolution_authorizations(grievance_id,entry_id,approved_phone) VALUES (%s,%s,%s)",
+        (gid,marker,"000-000-0001"),
+    )
+    row = db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(grievance["incident_id"],)).fetchone()
+    assert row["member_count"] == 1, "Use an isolated directory fixture with no matching prior incident"
+    assert route(db, row)
+    db.commit()
+
+    planner = load_fixture_worker("planner-worker")
+    original_claim = planner.claim
+
+    def claim_this_case(conn, event_type):
+        return original_claim(conn, event_type, aggregate_id=str(grievance["incident_id"]))
+
+    monkeypatch.setattr(planner, "claim", claim_this_case)
+    fixture = None if os.getenv("NIVARAN_TEST_LIVE_PLANNER") == "1" else {
+        "plan_summary":"Correct the authorized test directory listing only.",
+        "confidence":.98,"reason_code":"AUTHORIZED_MOCK_CORRECTION",
+        "tool_calls":[{"tool":"auto_resolve_informational","catalog_reference_ids":[marker],
+                       "resolution_text":"Correct synthetic helpline listing."}],
+        "verification_brief":None,
+    }
+    eligible = grievance["intake_confidence"] == "HIGH"
+    if fixture:
+        # Supply a known eligible input for the deterministic executor regression.
+        db.execute("UPDATE grievances SET intake_confidence='HIGH' WHERE grievance_id=%s",(gid,))
+        db.commit()
+        eligible = True
+    assert planner.run_once(fixture=fixture)
+    new_phone = "000-000-0001" if eligible else "000-000-0000"
+    assert db.execute("SELECT public_phone FROM demo_service_directory WHERE entry_id=%s",(marker,)).fetchone() == {
+        "public_phone":new_phone,
+    }
+    assert not planner.run_once(fixture=fixture)
+    if eligible:
+        assert req("GET", f"/api/grievances/{gid}").json()["status"] == "RESOLVED_PENDING_ACK"
+        req("POST", f"/api/grievances/{gid}/feedback", json={
+            "receipt_token":result["receipt_token"],"decision":"CONFIRM",
+        })
+        assert req("GET", f"/api/grievances/{gid}").json()["status"] == "CLOSED"
+    else:
+        assert db.execute("SELECT routing_lane FROM incidents WHERE incident_id=%s",
+                          (grievance["incident_id"],)).fetchone() == {"routing_lane":"HUMAN_QUEUE"}
+
+    protected = member(sensitive=True)
+    protection = db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(protected["id"],)).fetchone()
+    assert route(db, protection)
+    assert db.execute("SELECT routing_lane FROM incidents WHERE incident_id=%s",(protected["id"],)).fetchone() == {
+        "routing_lane":"HUMAN_QUEUE",
+    }
+    assert db.execute("SELECT 1 FROM outbox_events WHERE aggregate_id=%s AND event_type='INCIDENT_PLANNER_REQUESTED'",
+                      (str(protected["id"]),)).fetchone() is None
+
+
+def load_fixture_worker(name):
+    directory = ROOT / "services" / name
+    sys.path.insert(0, str(directory))
+    try:
+        spec = importlib.util.spec_from_file_location(f"fixture_{name}", directory / "worker.py")
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        return worker
+    finally:
+        sys.path.remove(str(directory))
+
+
+def test_citizen_can_send_uncertain_location_to_addressal(lab):
+    from services.tools.policy import route
+
+    _, db, req, _ = lab
+    draft = req("POST", "/api/intake/session/start", json={
+        "channel": "WEB", "message_id": str(uuid.uuid4()), "language_code": "en",
+        "text": "A public water pipeline is leaking in Nanded taluka. I do not know the exact place.",
+    }).json()
+    path = f"/api/intake/session/{draft['draft_id']}"
+    params = {"stream_token": draft["stream_token"]}
+    assert "location_spot" in draft["missing_required_fields"]
+    req("POST", path + "/confirm", code=409, params=params)
+    review = req("POST", path + "/location-review", params=params).json()
+    assert review["status"] == "AWAITING_CONFIRM" and review["needs_location_triage"]
+    assert not review["draft_card"]["nearby_landmark"] and not review["draft_card"]["address"]
+    gid = req("POST", path + "/confirm", params=params).json()["grievance_id"]
+    case = db.execute("UPDATE grievances SET context_health='OK' WHERE grievance_id=%s RETURNING incident_id",
+                      (gid,)).fetchone()
+    record = db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(case["incident_id"],)).fetchone()
+    assert route(db, record)
+    db.commit()
+    entry = req("GET", f"/api/officer/incidents/{record['incident_code']}", "central").json()
+    assert entry["incident"]["routing_lane"] == "HUMAN_QUEUE"
+    assert entry["members"][0]["routing_reason_code"] == "UNMAPPED_LOCATION_TRIAGE"
+    assert not entry["orders"]
+    db.execute("UPDATE grievances SET needs_location_triage=false WHERE grievance_id=%s",(gid,))
+    previous = db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(case["incident_id"],)).fetchone()
+    assert route(db, previous)
+    assert db.execute("SELECT routing_lane FROM incidents WHERE incident_id=%s",
+                      (case["incident_id"],)).fetchone() == {"routing_lane":"HUMAN_QUEUE"}
+
+
+def test_overdue_verification_can_move_to_manually_approved_work(lab):
+    if os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
+        pytest.skip("enabled judge worker required")
+
+    _, db, req, member = lab
+    case = member()
+    incident = f"/api/officer/incidents/{case['code']}"
+    order = req("POST", incident + "/dispatch", "central", json={
+        "department_id": "D002", "instructions": "Inspect and repair the synthetic field valve.",
+    }).json()["orders"][0]
+    work = f"/api/officer/work-orders/{order['id']}"
+    req("POST", work + "/accept", "water", json={})
+    note = {"completion_note": "Replaced seal and observed no leak under operating pressure."}
+    req("POST", work + "/complete", "water", json=note)
+    fallback = incident + "/review-delayed-verification"
+    req("POST", fallback, "central", 409, json={"reason": "Verifier still within its window"})
+    db.execute(
+        "UPDATE incident_work_orders SET updated_at=now()-interval '8 minutes' WHERE id=%s", (order["id"],),
+    )
+    db.commit()
+    detail = req("GET", incident, "central").json()
+    assert detail["incident"]["handoff_stage"] == "VERIFICATION"
+    assert detail["incident"]["handoff_delayed"]
+    req("POST", fallback, "water", 403, json={"reason": "Department cannot bypass review"})
+    req("POST", fallback, "central", json={"reason": "Judge is delayed. Review the original work log manually."})
+    req("POST", fallback, "central", 409, json={"reason": "Already moved to officer review"})
+    detail = req("GET", incident, "central").json()
+    assert detail["orders"][0]["status"] == "WORK_COMPLETED"
+    assert detail["orders"][0]["completion_note"] == note["completion_note"]
+    assert detail["incident"]["status"] == "READY_FOR_CENTRAL_APPROVAL"
+    req("POST", incident + "/approve-resolve", "central", json=note)
+    assert req("GET", f"/api/grievances/{case['gid']}").json()["status"] == "RESOLVED_PENDING_ACK"

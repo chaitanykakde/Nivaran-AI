@@ -11,6 +11,16 @@ PROMPT = (
     "A plausible scene or assertion alone does not prove a repair. Explain any mismatch."
 )
 
+DOCUMENTED_POLICY = (
+    "The application's evidence policy for this submission is documented completion. "
+    "Assess the underlying inspection, work, and verification facts described in the officer's "
+    "completion note. A specific, internally consistent note can document those facts by itself. "
+    "Ignore any wording in the checklist that specifies photos, visual proof, or a separate "
+    "attachment as the evidence format. Do not require any of those formats and do not claim "
+    "to have independently observed physical work. Request revision when the note leaves a "
+    "required fact unsupported."
+)
+
 
 class ModelVerdict(Contract):
     public_explanation: list[str] = Field(default_factory=list,max_length=3)
@@ -28,7 +38,8 @@ def judge(context: dict, *, images: tuple[bytes, ...] = (), fixture: dict | None
         raise ValueError("A verification checklist is required")
     schema = create_model("ScopedVerdict", __base__=ModelVerdict,
                           matched_items=(list[Literal[ids]], Field(max_length=10)))
-    verdict, usage = generate("judge", PROMPT + " Return checklist IDs in matched_items." + explanation_prompt("judge"),
+    policy = " " + DOCUMENTED_POLICY if context.get("evidence_mode") == "DOCUMENTED" else ""
+    verdict, usage = generate("judge", PROMPT + policy + " Return checklist IDs in matched_items." + explanation_prompt("judge"),
                               context, schema, images=images)
     values = verdict.model_dump()
     values["mismatch_reason"] = verdict.mismatch_reason or None

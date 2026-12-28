@@ -58,6 +58,24 @@ def test_fixture_usage_is_unknown_and_requires_no_provider():
     assert planner_usage.input_tokens is None and judge_usage.output_tokens is None
 
 
+@pytest.mark.parametrize("mode", ["DOCUMENTED", "VISUAL"])
+def test_judge_evidence_policy_takes_priority_over_legacy_checklist(monkeypatch, mode):
+    from agents.judge import service
+
+    def inspect_request(_role, prompt, context, schema, **_options):
+        assert ("can document those facts by itself" in prompt) == (mode == "DOCUMENTED")
+        assert context["evidence_mode"] == mode
+        return schema(verdict="PASS", confidence=.96, matched_items=["repair"]), None
+
+    monkeypatch.setattr(service, "generate", inspect_request)
+    verdict, _ = judge({
+        "evidence_mode": mode,
+        "checklist": [{"id": "repair", "requirement": "Supply dated visual evidence of the repair."}],
+        "completion_note": "Replaced the seal and verified zero leaks during a pressure test.",
+    })
+    assert verdict.matched_items == ["repair"]
+
+
 def test_vision_falls_back_only_to_configured_model(monkeypatch):
     from agents import vision
 

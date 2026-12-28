@@ -6,8 +6,16 @@ Paths follow the blueprint's /api/intake/session/* ingress group.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from concurrent.futures import Future
+from contextlib import closing
+from hashlib import sha256
+import json
+from threading import Lock
+from time import monotonic
+
+import httpx
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from nivaran_contracts import (
@@ -22,6 +30,7 @@ from deps import get_repo, get_service
 from guards.auth import extract_stream_token, require_stream_token
 from domain.draft_service import DraftServiceError
 from domain.citizen_auth import optional_citizen
+from domain.reply_stream import provider_deltas
 from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
 
 router = APIRouter(prefix="/api/intake/session", tags=["intake"])
@@ -83,6 +92,102 @@ def reply(
     return get_service().reply(draft, req)
 
 
+class ChatReply(ReplyRequest):
+    draft_id: str = Field(min_length=1, max_length=100)
+
+
+_chat_lock = Lock()
+_chat_turns: dict[str, tuple[float, Future]] = {}
+
+
+def _chat_turn(req: StartSessionRequest | ChatReply, request: Request):
+    # Stream and fallback share the same in-flight turn, including the first draft's
+    # one-time capability. The replay key includes the caller's authorization.
+    key = sha256(json.dumps([
+        req.model_dump(mode="json"), request.headers.get("authorization"),
+        request.headers.get("x-stream-token"), request.query_params.get("stream_token"),
+    ], sort_keys=True).encode()).hexdigest()
+    now = monotonic()
+    with _chat_lock:
+        for item, (expiry, task) in list(_chat_turns.items()):
+            if task.done() and expiry <= now:
+                del _chat_turns[item]
+        entry = _chat_turns.get(key)
+        if entry is None:
+            if len(_chat_turns) >= 512:
+                raise DraftServiceError("Chat is busy. Please try again.", 503)
+            future = Future()
+            _chat_turns[key] = (now + 120, future)
+        else:
+            future = entry[1]
+    if entry is not None:
+        return future.result()
+    try:
+        result = (
+            reply(req.draft_id, ReplyRequest(text=req.text, message_id=req.message_id),
+                  request, request.query_params.get("stream_token"))
+            if isinstance(req, ChatReply) else start_session(req, request)
+        )
+        future.set_result(result)
+        return result
+    except Exception as exc:
+        future.set_exception(exc)
+        raise
+
+
+@alias_router.post("/api/intake/chat", response_model=DraftSessionResponse)
+def chat(req: StartSessionRequest | ChatReply, request: Request):
+    return _chat_turn(req, request)
+
+
+def _event(name, body):
+    return f"event: {name}\ndata: {json.dumps(body, ensure_ascii=False)}\n\n"
+
+
+@alias_router.post("/api/intake/chat/stream")
+def chat_stream(req: StartSessionRequest | ChatReply, request: Request):
+    def events():
+        yield ": connected\n\n"
+        try:
+            result = _chat_turn(req, request)
+            if isinstance(result, JSONResponse):
+                yield _event("error", {"status_code": result.status_code, **json.loads(result.body)})
+                return
+            payload = result.model_dump(mode="json")
+            text = result.citizen_message or "\n".join(result.questions or [])
+            offset = 0
+            reply_source = "validated_reply"
+            if not text.lstrip().startswith(("{", "[", "```")):
+                # A second model call may only relay the exact answer Intake
+                # finalized. Reject any divergence before a token is sent.
+                if text and payload.get("privacy_mode") != "MASKED_RELAY":
+                    try:
+                        with closing(provider_deltas(text)) as tokens:
+                            for token in tokens:
+                                if not text.startswith(token, offset):
+                                    break
+                                offset += len(token)
+                                yield _event("delta", {"text": token})
+                                if offset == len(text):
+                                    reply_source = "provider_tokens"
+                                    break
+                    except (ValueError, OSError, httpx.HTTPError):
+                        pass
+                if offset < len(text):
+                    yield _event("delta", {"text": text[offset:]})
+            yield _event("done", {**payload, "reply_text": text, "reply_source": reply_source})
+        except DraftServiceError as error:
+            yield _event("error", {"status_code": error.status_code, "detail": str(error)})
+        except HTTPException as error:
+            yield _event("error", {"status_code": error.status_code, "detail": error.detail})
+        except Exception:
+            yield _event("error", {"detail": "The intake response could not be completed."})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no",
+    })
+
+
 @router.patch("/{draft_id}/edit", response_model=DraftSessionResponse)
 def edit(
     draft_id: str,
@@ -119,6 +224,11 @@ def share_location(
         accuracy_meters=req.accuracy_meters,
         reverse_geocoded_address=req.reverse_geocoded_address,
     )
+
+
+@router.post("/{draft_id}/location-review", response_model=DraftSessionResponse)
+def request_location_review(draft_id: str, request: Request, stream_token: str | None = Query(default=None)):
+    return get_service().request_location_review(_authorized_draft(request, draft_id, stream_token))
 
 
 @router.post("/{draft_id}/attachments", response_model=DraftSessionResponse)

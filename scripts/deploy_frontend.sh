@@ -18,12 +18,14 @@ export AWS_PROFILE="${AWS_PROFILE:-nivaran-dev}"
 
 # Testing only: login screens come prefilled with the demo accounts created by
 # DEMO_ACCOUNTS_ENABLED=1 in the seed. These passwords are public in the page.
-# Deploy with DEMO_LOGINS=0 before real use.
-DEMO_EMAIL="" DEMO_PASSWORD="" DEMO_OFFICER_PASSWORD=""
-if [ "${DEMO_LOGINS:-1}" = "1" ]; then
+# Enable demo credentials explicitly on synthetic environments.
+DEMO_EMAIL="" DEMO_PASSWORD="" DEMO_OFFICER_PASSWORD="" DEMO_ADDRESSAL_PASSWORD="" OFFICER_EPHEMERAL_SESSION=false
+if [ "${DEMO_LOGINS:-0}" = "1" ]; then
   DEMO_EMAIL="${DEMO_CITIZEN_EMAIL:-citizen@example.test}"
   DEMO_PASSWORD="${DEMO_CITIZEN_PASSWORD:-NivaranTest123}"
   DEMO_OFFICER_PASSWORD="${OFFICER_SEED_PASSWORD:-nivaran_officer_dev_only}"
+  DEMO_ADDRESSAL_PASSWORD="${RESOLVING_OFFICER_SEED_PASSWORD:-$DEMO_OFFICER_PASSWORD}"
+  OFFICER_EPHEMERAL_SESSION=true
 fi
 
 tf_out() { terraform -chdir="$TF_DIR" output -raw "$1"; }
@@ -46,7 +48,9 @@ deploy_admin() {
   dist="$(tf_out admin_distribution_id)"
   echo "==> Building admin"
   npm --prefix "$ROOT/apps/admin" ci
-  VITE_INCIDENT_DESKS="${VITE_INCIDENT_DESKS:-true}" VITE_DEMO_OFFICER_PASS="$DEMO_OFFICER_PASSWORD" npm --prefix "$ROOT/apps/admin" run build
+  VITE_INCIDENT_DESKS="${VITE_INCIDENT_DESKS:-true}" VITE_DEMO_OFFICER_PASS="$DEMO_OFFICER_PASSWORD" \
+    VITE_DEMO_ADDRESSAL_PASS="$DEMO_ADDRESSAL_PASSWORD" VITE_OFFICER_EPHEMERAL_SESSION="$OFFICER_EPHEMERAL_SESSION" \
+    npm --prefix "$ROOT/apps/admin" run build
   echo "==> Syncing apps/admin/dist -> s3://$bucket"
   python3 "$ROOT/scripts/deploy_frontend.py" admin "$bucket" "$dist"
   echo "==> admin live at: $(tf_out admin_url)"

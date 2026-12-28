@@ -153,12 +153,16 @@ class EnrichmentPipeline:
                 )
                 raise
 
-        metrics = None
+        metrics = notice_lookup = None
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
             from incident_metrics import start_metrics
 
             metrics = start_metrics(decision.category_id, taluka_id, decision.department_id,
                                     to_pgvector_literal(vector) if vector else None, EMBEDDING_VERSION)
+            if os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1":
+                from incident_metrics import start_notice_lookup
+
+                notice_lookup = start_notice_lookup(decision.department_id,decision.category_id,taluka_id)
         rag = retrieve_tiered(
             conn,
             vector,
@@ -185,8 +189,8 @@ class EnrichmentPipeline:
             misconduct=misconduct,
         )
 
-        sla_deadline = datetime.now(timezone.utc) + timedelta(days=decision.sla_days)
         occurred_at = record.get("submitted_at") or datetime.now(timezone.utc)
+        sla_deadline = record.get("sla_due_at") or occurred_at + timedelta(days=decision.sla_days)
 
         advisory_xact_lock(conn, cluster_taluka, decision.category_id)
         original_incident = record.get("incident_id")
@@ -271,6 +275,13 @@ class EnrichmentPipeline:
         if metrics:
             recurrence, workload = (future.result(timeout=2) for future in metrics)
             snapshot = {**recurrence, **workload, "sla_days": decision.sla_days}
+            if notice_lookup:
+                from concurrent.futures import TimeoutError
+
+                try:
+                    snapshot["official_notices"] = notice_lookup.result(timeout=.02)
+                except TimeoutError:
+                    snapshot["official_notices"] = []
             conn.execute(
                 """UPDATE incidents SET recurrence_count=%s,is_chronic_hotspot=%s,
                    enrichment_snapshot=%s::jsonb,enriched_at=now() WHERE incident_id=%s""",

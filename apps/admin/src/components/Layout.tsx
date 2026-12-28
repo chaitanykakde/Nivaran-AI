@@ -82,6 +82,7 @@ function NavItem({
 function UserCard() {
   const { t } = useI18n()
   const { session, isSuperAdmin, isReadOnly, logout } = useAuth()
+  const navigate = useNavigate()
   if (!session) return null
   return (
     <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-900/60">
@@ -99,8 +100,9 @@ function UserCard() {
           </div>
         </div>
       </div>
+      <NavLink to="/accounts" className="mt-2 block text-center text-xs font-medium text-brand-700">Switch account</NavLink>
       <button
-        onClick={logout}
+        onClick={() => { logout(); navigate('/accounts', { replace: true }) }}
         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
       >
         <LogOut className="h-3.5 w-3.5" />

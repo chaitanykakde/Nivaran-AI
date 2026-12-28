@@ -275,7 +275,7 @@ def direct_queue(
     sql = f"""
         SELECT g.grievance_id, g.status, g.category_id, g.responsible_department_id,
                g.taluka_id, g.sensitive, g.identity_hiding, g.dispute_count, g.routing_lane,
-               g.routing_reason_code, g.anon_relay_token, g.sla_due_at, g.assigned_officer,
+               g.routing_reason_code, g.anon_relay_token, g.submitted_at, g.sla_due_at, g.assigned_officer,
                g.context_health, g.priority, g.sla_breached,
                (SELECT COUNT(*) FROM grievance_attachments a WHERE a.grievance_id = g.grievance_id) AS attachment_count
         FROM grievances g
@@ -286,10 +286,10 @@ def direct_queue(
              OR g.sensitive = TRUE
              OR g.status IN ('DISPUTED', 'REOPENED')
              OR g.routing_lane = 'HUMAN_QUEUE'
-             OR g.incident_id IS NULL
+             OR g.routing_lane IS NULL
              {ai_clause}
           )
-        ORDER BY g.sla_due_at ASC NULLS LAST
+        ORDER BY g.submitted_at DESC NULLS LAST, g.grievance_id DESC
     """
     with _connect() as conn:
         rows = conn.execute(sql, params).fetchall()
@@ -364,9 +364,11 @@ def case_history(
     elif handling == "assigned":
         where += """ AND NOT g.is_historical AND g.status = 'WAITING_ON_DEPT'
             AND (g.ext_metadata->>'department_assignment_pending') IS DISTINCT FROM 'true'"""
+    current_risk = """g.sla_due_at > NOW() AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
+        AND CASE WHEN g.ext_metadata->'sla_risk'->>'deadline_key' ~ '^[0-9]+([.][0-9]+)?$'
+                 THEN (g.ext_metadata->'sla_risk'->>'deadline_key')::numeric END = EXTRACT(EPOCH FROM g.sla_due_at)"""
     if sla_at_risk:
-        where += """ AND (g.sla_due_at > NOW() AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
-                AND g.ext_metadata->'sla_risk'->>'deadline_key' = EXTRACT(EPOCH FROM g.sla_due_at)::text)"""
+        where += f" AND ({current_risk})"
     if q.strip():
         needle = q.strip().lstrip("#").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where += (
@@ -383,13 +385,12 @@ def case_history(
             SELECT g.grievance_id, i.incident_code, g.status, g.category_id, g.responsible_department_id,
                    g.taluka_id, g.priority, g.sensitive, g.identity_hiding, g.is_historical, g.routing_lane,
                    g.dispute_count, g.scrubbed_summary AS summary, g.resolution_text,
-                   COALESCE((g.sla_due_at > NOW() AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
-                AND g.ext_metadata->'sla_risk'->>'deadline_key' = EXTRACT(EPOCH FROM g.sla_due_at)::text), FALSE) AS sla_at_risk,
-                   COALESCE(g.submitted_at, g.occurred_at) AS submitted_at, g.resolved_at, g.updated_at
+                   COALESCE(({current_risk}), FALSE) AS sla_at_risk,
+                   COALESCE(g.submitted_at, g.occurred_at) AS submitted_at, g.resolved_at, g.updated_at, g.sla_due_at
             FROM grievances g
             LEFT JOIN incidents i ON i.incident_id = g.incident_id
             WHERE {where}
-            ORDER BY g.is_historical, g.updated_at DESC, g.grievance_id DESC
+            ORDER BY g.is_historical, COALESCE(g.submitted_at, g.occurred_at) DESC NULLS LAST, g.grievance_id DESC
             LIMIT %s OFFSET %s
             """,
             [*params, limit, offset],
@@ -397,8 +398,8 @@ def case_history(
     cases = []
     for row in rows:
         item = dict(row)
-        for key in ("submitted_at", "resolved_at", "updated_at"):
-            item[key] = _iso(item[key])
+        for key in ("submitted_at", "resolved_at", "updated_at", "sla_due_at"):
+            item[key] = _iso(item.get(key))
         cases.append(item)
     return {"cases": cases, "total": total}
 

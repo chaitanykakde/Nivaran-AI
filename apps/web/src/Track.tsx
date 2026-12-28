@@ -8,11 +8,19 @@ import {
   ArrowRight,
   MapPin,
 } from "lucide-react";
-import { api, CaseStatus, Receipt, caseId } from "./api";
+import { api, ApiError, CaseMessage, CaseStatus, Receipt, caseId } from "./api";
 import GrievanceTimeline from "./GrievanceTimeline";
 import { Lang, translator, local } from "./i18n";
 import { Notice, Skeleton, useTask, readStore, readable } from "./shared";
-function ProofPhoto({ path, receipt }: { path: string; receipt: string }) {
+function ProofPhoto({
+  path,
+  receipt,
+  label,
+}: {
+  path: string;
+  receipt: string;
+  label: string;
+}) {
   const [source, setSource] = useState("");
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -49,17 +57,100 @@ function ProofPhoto({ path, receipt }: { path: string; receipt: string }) {
     };
   }, [path, receipt]);
   return error ? (
-    <p>Completion photo requires the correct account or receipt.</p>
+    <p>This photo requires the linked account or private receipt.</p>
   ) : source ? (
     <a href={source} target="_blank" rel="noreferrer">
-      <img src={source} alt="Department completion evidence" loading="lazy" />
+      <img src={source} alt={label} loading="lazy" />
     </a>
   ) : (
     <div
       className="skeleton proof-placeholder"
       role="status"
-      aria-label="Loading completion photo"
+      aria-label="Loading photo"
     />
+  );
+}
+function Clarifications({ id, receipt }: { id: string; receipt: string }) {
+  const [messages, setMessages] = useState<CaseMessage[]>([]);
+  const [reply, setReply] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const task = useTask();
+  const load = async () =>
+    setMessages((await api.messages(id, receipt)).messages);
+  useEffect(() => {
+    let active = true;
+    void api
+      .messages(id, receipt)
+      .then((response) => {
+        if (active) setMessages(response.messages);
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error instanceof ApiError && [403, 404].includes(error.status))
+          setUnavailable(true);
+        else
+          task.setError(
+            error instanceof Error ? error.message : "Could not load messages.",
+          );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, receipt]);
+  if (unavailable) return null;
+  return (
+    <section className="clarifications">
+      <h3>Officer messages</h3>
+      {task.error && <Notice>{task.error}</Notice>}
+      {messages.length ? (
+        <ol className="message-thread">
+          {messages.map((message) => (
+            <li key={message.id}>
+              <strong>
+                {message.sender_role === "CITIZEN" ? "You" : "Officer"}
+              </strong>
+              <time dateTime={message.created_at}>
+                {new Date(message.created_at).toLocaleString()}
+              </time>
+              <p>{message.body}</p>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p>{loading ? "Loading messages…" : "No officer messages yet."}</p>
+      )}
+      {messages.some((message) => message.sender_role === "HUMAN_OFFICER") && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void task.run(async () => {
+              await api.sendMessage(id, reply.trim(), receipt);
+              setReply("");
+              await load();
+            });
+          }}
+        >
+          <label>
+            Reply to the officer
+            <textarea
+              value={reply}
+              onChange={(event) => setReply(event.target.value)}
+              maxLength={1500}
+            />
+          </label>
+          <button
+            className="button primary"
+            disabled={task.busy || reply.trim().length < 3}
+          >
+            Send reply
+          </button>
+        </form>
+      )}
+    </section>
   );
 }
 export default function Track({ lang }: { lang: Lang }) {
@@ -72,44 +163,65 @@ export default function Track({ lang }: { lang: Lang }) {
   const [receipt, setReceipt] = useState(
     receipts.find((r) => r.grievance_id === initial)?.receipt_token || "",
   );
+  const [loadedReceipt, setLoadedReceipt] = useState("");
   const [result, setResult] = useState<CaseStatus | null>(null);
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const task = useTask();
   const action = useTask();
-  const generation = useRef(0);
+  const mounted = useRef(false);
+  const currentRoute = useRef(initial);
+  const handledRoute = useRef<string>();
+  currentRoute.current = initial;
   async function load(raw = id, proof = receipt) {
     if (task.busy) return;
-    const request = ++generation.current;
+    const startedFrom = currentRoute.current;
     setMessage("");
     setResult(null);
     await task.run(async () => {
       const normalized = caseId(raw);
       const response = await api.status(normalized, proof);
-      if (request !== generation.current) return;
+      if (!mounted.current || currentRoute.current !== startedFrom) return;
+      handledRoute.current = normalized;
       setId(normalized);
+      setLoadedReceipt(proof);
       setResult(response);
       setParams({ id: normalized }, { replace: true });
     });
   }
   useEffect(() => {
-    if (initial) {
-      setId(initial);
-      void load(initial, receipt);
-    }
+    mounted.current = true;
     return () => {
-      generation.current++;
+      mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (task.busy || handledRoute.current === initial) return;
+    handledRoute.current = initial;
+    const token =
+      receipts.find((item) => item.grievance_id === initial)?.receipt_token ||
+      "";
+    setId(initial);
+    setReceipt(token);
+    setLoadedReceipt("");
+    setNote("");
+    setMessage("");
+    if (initial) void load(initial, token);
+    else setResult(null);
+  }, [initial, task.busy]);
   async function feedback(decision: string) {
     if (!result) return;
     await action.run(async () => {
-      await api.feedback(result.grievance_id, decision, receipt, note);
+      await api.feedback(result.grievance_id, decision, loadedReceipt, note);
       setMessage("Your response has been recorded.");
-      setResult(await api.status(result.grievance_id, receipt));
+      setResult(await api.status(result.grievance_id, loadedReceipt));
       setNote("");
     });
   }
+  const before = (result?.citizen_photos || []) as {
+    id: string;
+    preview_url: string;
+  }[];
   const proof = (result?.resolution_photos || []) as {
     id: string;
     preview_url: string;
@@ -147,6 +259,21 @@ export default function Track({ lang }: { lang: Lang }) {
       "आक्षेप नोंदवला आहे. विभागाचे पुढील अद्यतन येथे पाहा.",
     ),
   };
+  const workStage: Record<string, [string, string]> = {
+    work: [
+      c("With the department", "विभाग के पास", "विभागाकडे"),
+      c("The assigned department is working on your grievance.", "संबंधित विभाग आपकी शिकायत पर काम कर रहा है।", "संबंधित विभाग आपल्या तक्रारीवर काम करत आहे."),
+    ],
+    verification: [
+      c("Department work submitted", "विभाग ने काम जमा किया", "विभागाने काम सादर केले"),
+      c("The department’s submission is being checked.", "विभाग की रिपोर्ट की जाँच हो रही है।", "विभागाच्या अहवालाची पडताळणी होत आहे."),
+    ],
+    addressal_approval: [
+      c("Awaiting officer approval", "अधिकारी की मंज़ूरी की प्रतीक्षा", "अधिकाऱ्याच्या मंजुरीची प्रतीक्षा"),
+      c("An Addressal Officer will review the department’s work before asking you to confirm the outcome.", "समाधान की पुष्टि माँगने से पहले निवारण अधिकारी विभाग के काम की समीक्षा करेंगे।", "निकालाची पुष्टी मागण्यापूर्वी निवारण अधिकारी विभागाच्या कामाचा आढावा घेतील."),
+    ],
+  };
+  const currentWorkStage = workStage[result?.current_stage ?? ""];
   return (
     <main className="wrap workspace tracking-workspace">
       <header className="tracking-intro">
@@ -259,7 +386,7 @@ export default function Track({ lang }: { lang: Lang }) {
                       "आपकी पुष्टि की प्रतीक्षा",
                       "आपल्या पुष्टीची प्रतीक्षा",
                     )
-                  : readable(result.status)}
+                  : currentWorkStage?.[0] || readable(result.status)}
               </h2>
             </div>
             <button
@@ -272,7 +399,7 @@ export default function Track({ lang }: { lang: Lang }) {
             </button>
           </div>
           <p className="status-next-step">
-            {statusText[result.status] ||
+            {currentWorkStage?.[1] || statusText[result.status] ||
               c(
                 "See the latest status and available department updates below.",
                 "नवीनतम स्थिति और विभागीय अपडेट नीचे देखें।",
@@ -291,6 +418,12 @@ export default function Track({ lang }: { lang: Lang }) {
                 {result.responsible_department_id || "Pending assignment"}
               </dd>
             </div>
+            {typeof result.incident_code === "string" && (
+              <div>
+                <dt>Linked incident</dt>
+                <dd>{result.incident_code}</dd>
+              </div>
+            )}
             <div>
               <dt>Last updated</dt>
               <dd>
@@ -310,8 +443,39 @@ export default function Track({ lang }: { lang: Lang }) {
               Detailed stages are not available in this view.
             </div>
           )}
-          {Boolean(result.resolution_text) && (
+          {Boolean(result.resolution_text) && !result.official_notices?.length && (
             <div className="notice">{String(result.resolution_text)}</div>
+          )}
+          {result.status === "RESOLVED_PENDING_ACK" && result.official_notices?.map((notice) => (
+            <section className="notice official-notice" key={notice.notice_id}>
+              <h3>{notice.title}</h3>
+              <p>{notice.summary_en}</p>
+              <ul>{notice.citizen_next_steps.map((step) => <li key={step}>{step}</li>)}</ul>
+              <a href={notice.source_url} target="_blank" rel="noopener noreferrer">{local(lang, "Open official source", "आधिकारिक स्रोत खोलें", "अधिकृत स्रोत उघडा")}</a>
+            </section>
+          ))}
+          {before.length > 0 && (
+            <section>
+              <h3>Citizen photos</h3>
+              <div className="proof-grid">
+                {before.map((photo) => (
+                  <figure key={photo.id}>
+                    <ProofPhoto
+                      path={photo.preview_url}
+                      receipt={loadedReceipt}
+                      label="Citizen-submitted photo"
+                    />
+                  </figure>
+                ))}
+              </div>
+            </section>
+          )}
+          {(loadedReceipt || api.token) && (
+            <Clarifications
+              key={result.grievance_id + loadedReceipt}
+              id={result.grievance_id}
+              receipt={loadedReceipt}
+            />
           )}
           {proof.length > 0 && (
             <>
@@ -319,7 +483,11 @@ export default function Track({ lang }: { lang: Lang }) {
               <div className="proof-grid">
                 {proof.map((p) => (
                   <figure key={p.id}>
-                    <ProofPhoto path={p.preview_url} receipt={receipt} />
+                    <ProofPhoto
+                      path={p.preview_url}
+                      receipt={loadedReceipt}
+                      label="Department completion evidence"
+                    />
                     <figcaption>
                       {p.caption || "Department-submitted completion photo"}
                     </figcaption>
@@ -349,7 +517,7 @@ export default function Track({ lang }: { lang: Lang }) {
               <div className="actions">
                 <button
                   className="button primary"
-                  disabled={action.busy || (!receipt && !api.token)}
+                  disabled={action.busy || (!loadedReceipt && !api.token)}
                   onClick={() => void feedback("CONFIRM")}
                 >
                   Confirm resolution
@@ -357,7 +525,9 @@ export default function Track({ lang }: { lang: Lang }) {
                 <button
                   className="button secondary"
                   disabled={
-                    action.busy || !note.trim() || (!receipt && !api.token)
+                    action.busy ||
+                    !note.trim() ||
+                    (!loadedReceipt && !api.token)
                   }
                   onClick={() => void feedback("DISPUTE")}
                 >

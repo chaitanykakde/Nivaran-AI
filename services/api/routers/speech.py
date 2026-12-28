@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -32,7 +33,8 @@ def _error(exc: SpeechError) -> JSONResponse:
 
 @router.get("/status")
 def speech_status():
-    return {"available": speech_available(), "provider": "deepgram", "live": True}
+    available = speech_available()
+    return {"available": available, "provider": "deepgram", "live": available}
 
 
 @router.post("/stt")
@@ -40,7 +42,9 @@ async def speech_to_text(request: Request):
     """Transcribe a raw audio body. The recording is discarded after this call."""
     try:
         audio = await request.body()
-        result = transcribe(audio, request.headers.get("content-type"), request.query_params.get("language_hint"))
+        result = await run_in_threadpool(
+            transcribe, audio, request.headers.get("content-type"), request.query_params.get("language_hint")
+        )
         return result
     except SpeechError as exc:
         return _error(exc)
@@ -48,7 +52,7 @@ async def speech_to_text(request: Request):
 
 @router.websocket("/stt/live")
 async def speech_to_text_live(ws: WebSocket):
-    """Proxy live microphone PCM to Deepgram. Audio is forwarded in memory only."""
+    """Proxy live PCM or browser container audio to Deepgram without storing it."""
     await ws.accept()
     if not speech_available():
         await ws.send_json({"type": "error", "detail": "Speech service is not configured."})
@@ -65,13 +69,14 @@ async def speech_to_text_live(ws: WebSocket):
     language_hint = ws.query_params.get("language_hint")
     try:
         async with websockets.connect(
-            live_listen_url(language_hint),
+            live_listen_url(language_hint, container_audio=ws.query_params.get("format") == "container"),
             additional_headers={"Authorization": f"Token {api_key()}"},
             max_size=2_000_000,
             ping_interval=20,
             ping_timeout=20,
         ) as dg:
             await ws.send_json({"type": "ready"})
+            finishing = asyncio.Event()
 
             async def client_to_deepgram() -> None:
                 try:
@@ -91,6 +96,7 @@ async def speech_to_text_live(ws: WebSocket):
                 except WebSocketDisconnect:
                     pass
                 finally:
+                    finishing.set()
                     try:
                         await dg.send('{"type":"CloseStream"}')
                     except Exception:
@@ -105,14 +111,22 @@ async def speech_to_text_live(ws: WebSocket):
 
             client_task = asyncio.create_task(client_to_deepgram())
             dg_task = asyncio.create_task(deepgram_to_client())
-            # Wait for the citizen to finish, then drain Deepgram's last transcript
-            # before closing. Closing immediately drops the final words on CloudFront.
-            await client_task
             try:
-                await asyncio.wait_for(dg_task, timeout=4)
-                await ws.send_json({"type": "complete"})
-            except Exception:
-                dg_task.cancel()
+                await asyncio.wait({client_task, dg_task}, return_when=asyncio.FIRST_COMPLETED)
+                if not finishing.is_set() and not client_task.done():
+                    # An upstream disconnect ends the live attempt. The browser retains the recording for retry.
+                    await dg_task
+                    await ws.send_json({"type": "error", "detail": "Live speech disconnected."})
+                else:
+                    await client_task
+                    await asyncio.wait_for(dg_task, timeout=4)
+                    await ws.send_json({"type": "complete"})
+            finally:
+                for task in (client_task, dg_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(client_task, dg_task, return_exceptions=True)
+
     except Exception:
         try:
             await ws.send_json({"type": "error", "detail": "Could not start live speech."})

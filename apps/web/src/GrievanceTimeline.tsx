@@ -28,6 +28,8 @@ export default function GrievanceTimeline({
     officer_review: c("Officer review", "अधिकारी समीक्षा", "अधिकारी परीक्षण"),
     inspection: c("Site inspection", "स्थल निरीक्षण", "स्थळ पाहणी"),
     work: c("Resolution work", "समाधान का कार्य", "निराकरणाचे काम"),
+    verification: c("Completion verification", "कार्य की पुष्टि", "कामाची पडताळणी"),
+    addressal_approval: c("Addressal approval", "अधिकारी की मंज़ूरी", "अधिकाऱ्याची मंजुरी"),
     confirmation: c("Citizen confirmation", "नागरिक की पुष्टि", "नागरिकाची पुष्टी"),
     closed: c("Closed", "शिकायत बंद", "तक्रार बंद"),
     reopened: c("Reopened", "पुनः खोली गई", "पुन्हा उघडली"),

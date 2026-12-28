@@ -21,6 +21,13 @@ class _FakeResp:
         return self._payload
 
 
+def test_mudkhed_transcript_correction_requires_explicit_taluka():
+    normalize = deepgram_speech._normalize_transcribed_taluka
+    assert normalize("मुधखेडित तालुका में पानी की पाइपलाइन फ़ट गई है।") == "मुदखेड तालुका में पानी की पाइपलाइन फ़ट गई है।"
+    assert normalize("मुधखेडित बाजार") == "मुधखेडित बाजार"
+    assert normalize("मुखेड तालुका") == "मुखेड तालुका"
+
+
 def test_speech_status_reports_availability(monkeypatch):
     monkeypatch.setattr(deepgram_speech, "api_key", lambda: "test-key")
     r = client.get("/api/speech/status")
@@ -48,7 +55,11 @@ def test_stt_returns_transcript_and_detected_language(monkeypatch):
         assert "listen" in url
         assert ("language", "multi") in kwargs["params"]
         assert ("model", "nova-3") in kwargs["params"]
-        assert ("keyterm", "Bhokar") in kwargs["params"]
+        from nivaran_catalog.talukas import TALUKA_NAMES
+
+        keyterms = {value for key, value in kwargs["params"] if key == "keyterm"}
+        assert set(TALUKA_NAMES) <= keyterms
+        assert not any(key == "keywords" for key, _ in kwargs["params"])
         assert kwargs["content"] == b"webm-bytes"
         return _FakeResp(
             payload={
@@ -131,6 +142,19 @@ def test_parse_live_event_maps_interim_and_final():
     assert silent["language"] is None
     url = deepgram_speech.live_listen_url()
     assert "encoding=linear16" in url and "language=multi" in url and "keyterm=Kinwat" in url
+
+
+def test_mixed_turn_uses_dominant_provider_word_language():
+    event = deepgram_speech.parse_live_event({
+        "type": "Results",
+        "is_final": True,
+        "channel": {"alternatives": [{
+            "transcript": "A water pipeline is leaking in Loha.",
+            "languages": ["hi", "en"],
+            "words": [{"language": "en-IN"}] * 6 + [{"language": "hi"}],
+        }]},
+    })
+    assert event["language"] == "en"
 
 
 def test_live_stt_without_key_closes(monkeypatch):

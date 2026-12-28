@@ -6,6 +6,7 @@ rule hierarchy, and the SQS handoff. No LLM is involved in Part 1.
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -509,12 +510,12 @@ class DraftService:
         detected = detect_intake_language(req.text, draft.detected_language)
         if detected != "en" or draft.detected_language == "en":
             draft.detected_language = detected
+        if self._is_photo_skip(req.text) and any(
+            action.get("type") == "REQUEST_IMAGES"
+            for action in (draft.ext_metadata.get("ui_actions") or [])
+        ):
+            return self.skip_supporting_images(draft)
         if self._intake_agent is not None:
-            if self._is_photo_skip(req.text) and (
-                draft.images_prompted or draft.ext_metadata.get("images_prompted")
-            ):
-                draft.images_skipped = True
-                draft.ext_metadata["images_skipped"] = True
             self._run_agent_turn(draft, req.text)
         else:
             self._apply_text(draft, req.text)
@@ -534,22 +535,80 @@ class DraftService:
 
         if req.category_id is not None:
             draft.category_id = req.category_id.value
-        if req.broad_location_locality is not None:
-            from domain.intake_tools import is_usable_manual_spot
+        if any(value is not None for value in (
+            req.broad_location_taluka, req.broad_location_locality, req.address, req.nearby_landmark,
+        )):
+            from domain.intake_tools import IntakeToolbox, compose_locality, has_verified_gps, is_usable_manual_spot
 
-            candidate = scrub(req.broad_location_locality).scrubbed_text
-            if not is_usable_manual_spot(candidate, draft.broad_location_taluka):
+            taluka = draft.broad_location_taluka
+            taluka_id = draft.taluka_id
+            if req.broad_location_taluka is not None:
+                resolved = IntakeToolbox(self._repo).resolve_taluka(req.broad_location_taluka)
+                if resolved["status"] != "MATCHED":
+                    raise DraftServiceError("Choose a taluka in Nanded district", 422)
+                taluka, taluka_id = resolved["canonical_name"], resolved["taluka_id"]
+
+            address = draft.address if req.address is None else req.address
+            landmark = draft.nearby_landmark if req.nearby_landmark is None else req.nearby_landmark
+            if req.broad_location_locality is not None:
+                address, landmark = req.broad_location_locality, None
+            address, landmark = (scrub(value).scrubbed_text.strip() or None for value in (address, landmark))
+            address = address if is_usable_manual_spot(address, taluka) else None
+            landmark = landmark if is_usable_manual_spot(landmark, taluka) else None
+            if not (address or landmark or has_verified_gps(draft)):
                 raise DraftServiceError("Enter an exact address or a named nearby landmark", 422)
-            draft.broad_location_locality = candidate
-            draft.address = candidate
-            draft.nearby_landmark = None
+
+            draft.broad_location_taluka, draft.taluka_id = taluka, taluka_id
+            if taluka_id:
+                draft.needs_location_triage = False
+            draft.address, draft.nearby_landmark = address, landmark
+            draft.broad_location_locality = compose_locality(address, landmark, taluka)
+            if address or landmark:
+                draft.location_source = "GPS_AND_MANUAL" if has_verified_gps(draft) else "MANUAL"
             self._sync_location_meta(draft)
         if req.urgency is not None:
             draft.urgency = req.urgency
         if req.scrubbed_summary is not None:
             draft.scrubbed_summary = scrub(req.scrubbed_summary).scrubbed_text
+            draft.ext_metadata["clean_summary"] = draft.scrubbed_summary
 
-        self._recompute_slots(draft)
+        if req.privacy_requested:
+            draft.privacy_mode = PrivacyMode.MASKED_RELAY
+            draft.anon_relay_token = draft.anon_relay_token or new_relay_alias()
+
+        if self._intake_agent is None:
+            self._recompute_slots(draft)
+        elif draft.category_id and draft.intent not in {"STATUS_INQUIRY", "RESOLUTION_FEEDBACK", "OUT_OF_SCOPE", "OUT_OF_JURISDICTION"}:
+            from domain.intake_tools import IntakeToolbox, is_emergency_draft
+
+            toolbox = IntakeToolbox(self._repo)
+            card = toolbox.prepare_confirmation_card(draft)
+            if card.get("status") == "READY":
+                emergency = is_emergency_draft(draft)
+                action = next((
+                    action for action in (draft.ext_metadata.get("ui_actions") or [])
+                    if action.get("type") == "REQUEST_IMAGES"
+                ), None)
+                if not emergency and not (action or draft.images_prompted or draft.images_skipped):
+                    offer = toolbox.request_supporting_images(draft, reason="optional supporting photo")
+                    action = offer.get("ui_action")
+                    if action:
+                        draft.images_prompted = True
+                        draft.ext_metadata["images_prompted"] = True
+                if action and not emergency:
+                    draft.status = DraftStatus.NEEDS_INFO
+                    draft.missing_fields = ["supporting_images_offer"]
+                    draft.pending_questions = [self._location_saved_photo_offer_message(
+                        draft.detected_language or draft.language_code, draft.broad_location_taluka,
+                    )]
+                    draft.ext_metadata["ui_actions"] = [action]
+                else:
+                    self._advance_after_photos_step(draft)
+            else:
+                draft.status = DraftStatus.NEEDS_INFO
+                draft.missing_fields = list(card.get("missing_fields") or [])
+                draft.pending_questions = [tr("exact_place", draft.detected_language or draft.language_code)]
+                draft.ext_metadata["ui_actions"] = []
         self._repo.save_draft(draft)
         self._audit("draft.edited", draft_id=draft.draft_id)
         return self._to_response(draft)
@@ -873,6 +932,24 @@ class DraftService:
         self._audit("draft.attachments.skipped", draft_id=draft.draft_id)
         return self._to_response(draft)
 
+    def request_location_review(self, draft: DraftRecord) -> DraftSessionResponse:
+        from domain.intake_tools import has_concrete_spot
+
+        if (draft.status != DraftStatus.NEEDS_INFO or not draft.taluka_id or not draft.category_id
+            or draft.intent != "NEW_GRIEVANCE" or has_concrete_spot(draft)
+            or "location_spot" not in draft.missing_fields):
+            raise DraftServiceError("Location review is available for a local grievance missing its exact location", 409)
+        draft.needs_location_triage = True
+        draft.location_confidence = "LOW"
+        draft.ext_metadata["citizen_requested_location_review"] = True
+        draft.ext_metadata["ui_actions"] = []
+        draft.missing_fields = []
+        draft.pending_questions = [tr("location_review", draft.detected_language)]
+        draft.status = DraftStatus.AWAITING_CONFIRM
+        self._repo.save_draft(draft)
+        self._audit("draft.location_review_requested", draft_id=draft.draft_id)
+        return self._to_response(draft)
+
     def confirm(self, draft: DraftRecord) -> ConfirmCommitResponse:
         if draft.status == DraftStatus.SUBMITTED and draft.draft_id in self._confirm_cache:
             return self._confirm_cache[draft.draft_id]
@@ -898,7 +975,11 @@ class DraftService:
         if composed:
             draft.broad_location_locality = composed
         emergency = sensitive or is_emergency_draft(draft)
-        if not emergency and not has_concrete_spot(draft):
+        requested_review = (
+            draft.ext_metadata.get("citizen_requested_location_review") is True
+            and draft.needs_location_triage and bool(draft.taluka_id)
+        )
+        if not emergency and not requested_review and not has_concrete_spot(draft):
             raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
         if not draft.broad_location_taluka and not draft.needs_location_triage and not emergency:
             raise DraftServiceError("Cannot confirm a draft without the exact incident location", 409)
@@ -947,6 +1028,7 @@ class DraftService:
                 "intake_confidence": draft.intake_confidence,
                 "location_confidence": draft.location_confidence,
                 "needs_location_triage": draft.needs_location_triage,
+                "citizen_requested_location_review": requested_review,
                 "is_compound": draft.is_compound,
                 "secondary_category_ids": list(draft.secondary_category_ids),
                 "joint_work_order": draft.joint_work_order,
@@ -998,23 +1080,25 @@ class DraftService:
         self._confirm_cache[draft.draft_id] = response
         return response
 
-    def get_status(self, grievance_id: str) -> GrievanceStatusResponse:
+    def get_status(self, grievance_id: str, *, include_citizen_photos: bool = False) -> GrievanceStatusResponse:
         g = self._repo.get_grievance(grievance_id)
         if g is None:
             raise DraftServiceError("Grievance not found", 404)
         atts = self._repo.list_attachments_for_grievance(g.grievance_id)
-        resolution_photos = [
-            {
-                "id": a.id,
-                "preview_url": f"/api/attachments/{a.id}",
-                "mime_type": a.mime_type,
-                "size_bytes": a.size_bytes,
-                "caption": getattr(a, "caption", None),
-                "uploaded_at": a.uploaded_at,
+        citizen_photos, resolution_photos = [], []
+        for attachment in atts:
+            proof = attachment.kind == "resolution_proof"
+            if not proof and (not include_citizen_photos or attachment.kind not in ("citizen", None)):
+                continue
+            photo = {
+                "id": attachment.id,
+                "preview_url": f"/api/attachments/{attachment.id}",
+                "mime_type": attachment.mime_type,
+                "size_bytes": attachment.size_bytes,
+                "caption": attachment.caption,
+                "uploaded_at": attachment.uploaded_at,
             }
-            for a in atts
-            if (getattr(a, "kind", "citizen") or "citizen") == "resolution_proof"
-        ]
+            (resolution_photos if proof else citizen_photos).append(photo)
         dispute_count = int(getattr(g, "dispute_count", 0) or 0)
         tasks, audit = self._repo.case_activity(g.grievance_id)
         progress = build_progress(g, tasks, audit)
@@ -1033,11 +1117,15 @@ class DraftService:
             submitted_at=g.submitted_at,
             resolution_text=getattr(g, "resolution_text", None),
             dispute_count=dispute_count,
-            proof_photo_required=dispute_count >= 1,
+            proof_photo_required=dispute_count >= 1 or any(a.kind == "citizen" for a in atts),
             routing_lane=getattr(g, "routing_lane", None),
             solver_path=getattr(g, "solver_path", None),
             incident_code=getattr(g, "incident_code", None),
+            citizen_photos=citizen_photos,
             resolution_photos=resolution_photos,
+            official_notices=self._repo.notice_citations(grievance_id)
+            if include_citizen_photos and os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1"
+            and not protected and g.status == GrievanceStatus.RESOLVED_PENDING_ACK else [],
             **progress,
             handled_by=why["handled_by"],
             handling_reason_code="POLICY_LOCK_IDENTITY_HIDING" if protected else why["reason_code"],

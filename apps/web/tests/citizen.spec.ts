@@ -13,9 +13,11 @@ async function fixtures(page: Page) {
   const state = {
     calls: [] as { url: string; body: any; auth: string | undefined }[],
     status: "RESOLVED_PENDING_ACK",
-    failReply: false,
+    failEdit: false,
+    dropStream: false,
     confirmed: 0,
     missingLocation: false,
+    locationReview: false,
     stages: null as any[] | null,
   };
   await page.addInitScript(() => {
@@ -70,24 +72,41 @@ async function fixtures(page: Page) {
     } catch {
       body = req.postData();
     }
+    const streaming = url.pathname === "/api/intake/chat/stream";
+    const chat = streaming || url.pathname === "/api/intake/chat";
+    const path = chat
+      ? body?.draft_id
+        ? "/api/intake/session/browser-draft-1/reply"
+        : "/api/intake/session/start"
+      : url.pathname;
+    if (streaming && state.dropStream) {
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: 'event: delta\ndata: {"text":"partial "}\n\n',
+      });
+      return;
+    }
     state.calls.push({
-      url: url.pathname,
+      url: path,
       body,
       auth: req.headers().authorization,
     });
     let result: any = {};
-    if (url.pathname === "/api/reference/talukas")
+    if (path === "/api/reference/talukas")
       result = { talukas: ["Nanded", "Hadgaon"] };
-    else if (url.pathname === "/api/reference/categories")
+    else if (path === "/api/reference/categories")
       result = {
         categories: [
           { category_id: "C003", label: "Water supply", department_id: "D002" },
           { category_id: "C001", label: "Roads", department_id: "D001" },
         ],
       };
-    else if (url.pathname.endsWith("/session/start"))
+    else if (path.endsWith("/session/start"))
       result = draft({
         ui_actions: [{ type: "REQUEST_LOCATION" }],
+        ...(state.locationReview
+          ? { missing_required_fields: ["location_spot"] }
+          : {}),
         ...(state.missingLocation
           ? {
               draft_card: {
@@ -100,43 +119,38 @@ async function fixtures(page: Page) {
             }
           : {}),
       });
-    else if (url.pathname.endsWith("/location"))
+    else if (path.endsWith("/location-review"))
+      result = draft({
+        status: "AWAITING_CONFIRM",
+        needs_location_triage: true,
+        citizen_message: "Review your draft and submit it for officer review.",
+      });
+    else if (path.endsWith("/location"))
       result = draft({
         citizen_message: "You can add photos.",
         ui_actions: [{ type: "REQUEST_IMAGES" }],
       });
-    else if (url.pathname.endsWith("/attachments") && req.method() === "POST")
+    else if (path.endsWith("/attachments") && req.method() === "POST")
       result = draft({
         ui_actions: [{ type: "REQUEST_IMAGES" }],
         attachments: [
           { id: "photo-1", preview_url: "/api/attachments/photo-1" },
         ],
       });
-    else if (
-      url.pathname.includes("/attachments/photo-1") &&
-      req.method() === "DELETE"
-    )
+    else if (path.includes("/attachments/photo-1") && req.method() === "DELETE")
       result = draft({ ui_actions: [{ type: "REQUEST_IMAGES" }] });
-    else if (url.pathname.startsWith("/api/attachments/")) {
+    else if (path.startsWith("/api/attachments/")) {
       await route.fulfill({
         path: "public/images/impact-water.jpg",
         contentType: "image/jpeg",
       });
       return;
-    } else if (/\/attachments\/(done|skip)$/.test(url.pathname))
+    } else if (/\/attachments\/(done|skip)$/.test(path))
       result = draft({
         status: "AWAITING_CONFIRM",
         citizen_message: "Please review your draft.",
       });
-    else if (url.pathname.endsWith("/reply")) {
-      if (state.failReply) {
-        state.failReply = false;
-        await route.fulfill({
-          status: 503,
-          json: { detail: "Temporary service issue" },
-        });
-        return;
-      }
+    else if (path.endsWith("/reply")) {
       result = draft({
         status: "AWAITING_CONFIRM",
         citizen_message: "Your corrected draft is ready.",
@@ -149,7 +163,15 @@ async function fixtures(page: Page) {
           broad_location_locality: "Ward 4",
         },
       });
-    } else if (url.pathname.endsWith("/edit")) {
+    } else if (path.endsWith("/edit")) {
+      if (state.failEdit) {
+        state.failEdit = false;
+        await route.fulfill({
+          status: 503,
+          json: { detail: "Temporary service issue" },
+        });
+        return;
+      }
       result = draft({
         status: "AWAITING_CONFIRM",
         draft_card: {
@@ -159,19 +181,19 @@ async function fixtures(page: Page) {
           broad_location_taluka: "Nanded",
           broad_location_locality: "Ward 4",
           urgency: "MEDIUM",
+          scrubbed_summary: "Water leak at Ward 4",
           ...body,
         },
       });
-    } else if (url.pathname.endsWith("/confirm")) {
+    } else if (path.endsWith("/confirm")) {
       state.confirmed++;
       result = { grievance_id: gid, status: "SUBMITTED", receipt_token: token };
-    } else if (url.pathname.endsWith("/feedback")) {
+    } else if (path.endsWith("/feedback")) {
       state.status = body.decision === "DISPUTE" ? "DISPUTED" : "CLOSED";
       result = { accepted: true, grievance_id: gid, status: state.status };
-    } else if (
-      /\/grievances\/GRV-/.test(url.pathname) &&
-      !url.pathname.endsWith("/claim")
-    )
+    } else if (path.endsWith("/messages")) {
+      result = { messages: [] };
+    } else if (/\/grievances\/GRV-/.test(path) && !path.endsWith("/claim"))
       result = {
         grievance_id: gid,
         status: state.status,
@@ -188,14 +210,14 @@ async function fixtures(page: Page) {
           { key: "closed", state: "pending" },
         ],
       };
-    else if (url.pathname.endsWith("/login"))
+    else if (path.endsWith("/login"))
       result = {
         token: "synthetic-account-token",
         email: "citizen@example.test",
       };
-    else if (url.pathname.endsWith("/me"))
+    else if (path.endsWith("/me"))
       result = { email: "citizen@example.test", is_verified: false };
-    else if (url.pathname === "/api/citizen/grievances")
+    else if (path === "/api/citizen/grievances")
       result = {
         grievances: [
           {
@@ -205,6 +227,13 @@ async function fixtures(page: Page) {
           },
         ],
       };
+    if (streaming) {
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: delta\ndata: ${JSON.stringify({ text: result.citizen_message })}\n\nevent: done\ndata: ${JSON.stringify(result)}\n\n`,
+      });
+      return;
+    }
     await route.fulfill({ json: result });
   });
   return state;
@@ -277,6 +306,7 @@ test("anonymous creation, dictation draft, location, photos, correction, receipt
     .first()
     .click();
   await page.getByRole("button", { name: "Dictate a draft" }).click();
+  await page.waitForFunction(() => Boolean((window as any).__recognition));
   await page.evaluate(() => {
     (window as any).__recognition.onresult({
       results: [[{ transcript: "Water leak near the school" }]],
@@ -303,7 +333,7 @@ test("anonymous creation, dictation draft, location, photos, correction, receipt
   await page
     .getByRole("textbox", { name: "Exact address / place", exact: true })
     .fill("Ward 4 school gate");
-  state.failReply = true;
+  state.failEdit = true;
   await page.getByRole("button", { name: "Update draft" }).click();
   await expect(page.getByRole("dialog")).toContainText(
     "Temporary service issue",
@@ -366,7 +396,15 @@ test("account signup, authenticated filing, history, verification and logout", a
   expect(state.calls.find((c) => c.url.endsWith("/start"))?.auth).toBe(
     "Bearer synthetic-account-token",
   );
-  await page.getByRole("link", { name: "My cases", exact: true }).click();
+  const workspace = page.getByRole("complementary", {
+    name: "Grievance workspace",
+  });
+  await workspace.getByRole("button", { name: "Workspace" }).click();
+  await expect(workspace.getByRole("link", { name: "My cases" })).toHaveCount(
+    0,
+  );
+  await workspace.getByRole("button", { name: "Workspace" }).click();
+  await workspace.getByRole("link", { name: "My cases", exact: true }).click();
   await expect(page.locator(".case-row").first()).toContainText(gid);
   await page.getByRole("button", { name: "Send verification email" }).click();
   await expect(page.getByRole("status")).toContainText("Check your inbox");
@@ -376,7 +414,9 @@ test("account signup, authenticated filing, history, verification and logout", a
   await expect(page.locator(".bubble.user")).toContainText(
     "A broken streetlight",
   );
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await workspace
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
   await page.goto("/cases");
   await expect(
     page.getByRole("heading", { name: "Sign in", exact: true }),
@@ -531,7 +571,9 @@ test("email verification removes its capability from the URL and past-case linki
     ),
   );
   await page.goto("/#verify_email=synthetic-verification-token");
-  await expect(page.getByRole("status")).toContainText("Email verified");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Email verified" }),
+  ).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   expect(
     state.calls.find((c) => c.url.endsWith("/verify-email/confirm"))?.body,
@@ -576,16 +618,15 @@ test("missing taluka and landmark prompt visibly and block submission until expl
   await page.locator("#message").fill("There is a water leak");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   const form = page.locator(".location-details");
+  await expect(form).toHaveCount(0);
+  await page.getByRole("button", { name: "Enter manually" }).click();
   await expect(form).toBeVisible();
   await expect(
     form.getByRole("combobox", { name: "Taluka", exact: true }),
   ).toBeVisible();
-  // Even when the service advances the stage, missing citizen-confirmed location blocks confirm.
-  await page.locator("#message").fill("Please continue");
-  await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Confirm & submit" }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await form
     .getByRole("combobox", { name: "Taluka", exact: true })
     .selectOption("Nanded");
@@ -599,10 +640,12 @@ test("missing taluka and landmark prompt visibly and block submission until expl
   await expect(
     page.getByRole("button", { name: "Confirm & submit" }),
   ).toBeEnabled();
-  const reply = state.calls.filter((c) => c.url.endsWith("/reply")).at(-1);
-  expect(reply?.body.text).toBe(
-    "Ward 4 school gate near Central school, Nanded taluka, the district",
-  );
+  const edit = state.calls.filter((c) => c.url.endsWith("/edit")).at(-1);
+  expect(edit?.body).toEqual({
+    broad_location_taluka: "Nanded",
+    address: "Ward 4 school gate",
+    nearby_landmark: "Central school",
+  });
   expect(state.confirmed).toBe(0);
   expect(
     await page.evaluate(
@@ -636,6 +679,7 @@ test("structured editor saves typed fields and optional dictation without confir
   await dialog
     .getByRole("button", { name: "Dictate Issue description", exact: true })
     .click();
+  await page.waitForFunction(() => Boolean((window as any).__recognition));
   await page.evaluate(() =>
     (window as any).__recognition.onresult({
       results: [[{ transcript: "since yesterday" }]],
@@ -788,4 +832,290 @@ test("Flutter-style timeline shows every supplied step, due dates and pending st
     path: "/private/tmp/nivaran-react-full-timeline.png",
     fullPage: true,
   });
+});
+
+test("Deepgram receives audio and keeps the detected Marathi transcript editable", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => ({ getTracks: () => [{ stop() {} }] }),
+    });
+    window.MediaRecorder = class {
+      static isTypeSupported() {
+        return true;
+      }
+      mimeType = "audio/webm;codecs=opus";
+      state = "inactive";
+      ondataavailable: ((event: { data: Blob }) => void) | undefined;
+      onstop: (() => void) | undefined;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["synthetic audio"]) });
+        this.onstop?.();
+      }
+    } as unknown as typeof MediaRecorder;
+  });
+  await page.route("**/api/speech/status", (route) =>
+    route.fulfill({ json: { available: true } }),
+  );
+  await page.route("**/api/speech/stt?*", async (route) => {
+    expect(route.request().headers()["content-type"]).toBe(
+      "audio/webm;codecs=opus",
+    );
+    expect(route.request().postData()).toBe("synthetic audio");
+    expect(
+      new URL(route.request().url()).searchParams.get("language_hint"),
+    ).toBe("en");
+    await route.fulfill({
+      json: { transcript: "नांदेडमध्ये पाण्याची गळती", language: "mr" },
+    });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Dictate a draft" }).click();
+  await expect(
+    page.getByText("Recording with Deepgram", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Stop dictation" }).click();
+  await expect(page.locator("#message")).toHaveValue("नांदेडमध्ये पाण्याची गळती");
+  expect(state.calls.some((call) => call.url.endsWith("/session/start"))).toBe(
+    false,
+  );
+  await page.locator("#message").press("Enter");
+  await expect
+    .poll(
+      () =>
+        state.calls.find((call) => call.url.endsWith("/session/start"))?.body,
+    )
+    .toMatchObject({
+      language_code: "mr",
+      transcript_source: "server_stt",
+    });
+});
+
+test("location and photo controls appear only for explicit agent actions", async ({
+  page,
+}) => {
+  const report = {
+    draft_id: "tool-sequence",
+    stream_token: "synthetic-stream-token",
+    status: "NEEDS_INFO",
+    draft_card: {},
+  };
+  await page.route(/\/api\/intake\/chat\/stream(?:\?.*)?$/, (route) =>
+    route.fulfill({ status: 503, json: { detail: "Use non-streaming intake" } }),
+  );
+  await page.route(/\/api\/intake\/chat(?:\?.*)?$/, async (route) => {
+    const { text } = route.request().postDataJSON();
+    if (text === "Hello") {
+      await route.fulfill({
+        json: {
+          ...report,
+          citizen_message: "What civic issue would you like to report?",
+          missing_required_fields: ["location_spot"],
+          ui_actions: [],
+        },
+      });
+    } else if (text.includes("water")) {
+      await route.fulfill({
+        json: {
+          ...report,
+          citizen_message: "Where is the leak?",
+          ui_actions: [{ type: "REQUEST_LOCATION", allow_manual: true }],
+        },
+      });
+    } else {
+      await route.fulfill({
+        json: {
+          ...report,
+          citizen_message: "Would you like to add a photo?",
+          ui_actions: [{ type: "REQUEST_IMAGES", max_files: 3 }],
+        },
+      });
+    }
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  const composer = page.locator("#message");
+  await composer.fill("Hello");
+  await composer.press("Enter");
+  await expect(
+    page.getByText("What civic issue would you like to report?"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Share current location" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add photos" })).toHaveCount(0);
+  await composer.fill("A water pipe is leaking");
+  await composer.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Share current location" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add photos" })).toHaveCount(0);
+  await composer.fill("Shivaji Chowk, Nanded");
+  await composer.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Share current location" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add photos" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Continue without photos" }),
+  ).toBeVisible();
+});
+
+test("send finalizes active dictation and submits the combined message once", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page.locator("#message").fill("In Nanded");
+  await page.getByRole("button", { name: "Dictate a draft" }).click();
+  await page.waitForFunction(() => Boolean((window as any).__recognition));
+  await page.evaluate(() => {
+    const recognition = (window as any).__recognition;
+    recognition.onresult({
+      results: [[{ transcript: "there is a broken pipe" }]],
+    });
+    recognition.stop = () => {
+      setTimeout(() => {
+        recognition.onresult({
+          results: [[{ transcript: "there is a leaking water pipe" }]],
+        });
+        recognition.onend();
+      }, 200);
+    };
+  });
+  await expect(page.locator("#message")).toHaveValue(
+    "In Nanded there is a broken pipe",
+  );
+  const send = page.getByRole("button", { name: "Send message" });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(send).toBeDisabled();
+  await expect(page.locator(".bubble.user")).toContainText(
+    "In Nanded there is a leaking water pipe",
+  );
+  await expect
+    .poll(() =>
+      state.calls.filter((call) => call.url.endsWith("/session/start")),
+    )
+    .toHaveLength(1);
+});
+
+test("mobile drawer switches saved receipts and returns to the intact draft", async ({
+  page,
+}) => {
+  const first = "GRV-2026-000124";
+  const second = "GRV-2026-000125";
+  const receipts = [first, second].map((grievance_id) => ({
+    grievance_id,
+    status: "IN_REVIEW",
+  }));
+  await fixtures(page);
+  await page.addInitScript((entries) => {
+    sessionStorage.setItem("nivaran-react-guest", "true");
+    sessionStorage.setItem(
+      "nivaran-react-guest-receipts",
+      JSON.stringify(entries),
+    );
+  }, receipts);
+  await page.route(/\/api\/grievances\/GRV-2026-00012[45]$/, (route) =>
+    route.fulfill({
+      json: {
+        grievance_id: new URL(route.request().url()).pathname.split("/").at(-1),
+        status: "IN_REVIEW",
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/report");
+  await page.locator("#message").fill("An unfinished report");
+  await page.getByRole("button", { name: "Workspace" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("link", { name: new RegExp(first) })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".status-panel")).toContainText(first);
+  await page.getByRole("button", { name: "Workspace" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("link", { name: new RegExp(second) })
+    .click();
+  await expect(page.locator(".status-panel")).toContainText(second);
+  await page.getByRole("button", { name: "Workspace" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("link", { name: "File a grievance" })
+    .click();
+  await expect(page.locator("#message")).toHaveValue("An unfinished report");
+});
+
+test("ask an officer to review an unknown exact location without filing automatically", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  state.locationReview = true;
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page
+    .locator("#message")
+    .fill(
+      "There is a pipeline leak in Nanded taluka, but I don't know the exact place.",
+    );
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page
+    .getByRole("button", {
+      name: "I don’t know the exact location",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Confirm & submit", exact: true }),
+  ).toBeEnabled();
+  expect(
+    state.calls.filter((call) => call.url.endsWith("/location-review")),
+  ).toHaveLength(1);
+  expect(state.confirmed).toBe(0);
+});
+
+test("chat falls back after a partial stream and only shows the final reply once", async ({
+  page,
+}) => {
+  const state = await fixtures(page);
+  state.dropStream = true;
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "File anonymously", exact: true })
+    .first()
+    .click();
+  await page
+    .locator("#message")
+    .fill("Water leak at the school in Loha taluka");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(
+    page.getByText("Please share the location.", { exact: true }),
+  ).toHaveCount(1);
+  await expect(page.getByText("partial", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Share current location" }),
+  ).toBeVisible();
 });

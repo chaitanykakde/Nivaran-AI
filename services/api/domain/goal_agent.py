@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,6 +17,7 @@ from typing import Any
 from nivaran_catalog.sentiment import normalize_sentiment
 
 from nivaran_contracts.i18n import tr
+from config import settings
 from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify_all, compound_from_hits, extract_exact_place
 from domain.goal_llm import AgentLLMError, GoalLLM, LiveGoalLLM
 from domain.intent import detect_intent, wants_file_anyway
@@ -111,6 +113,15 @@ def _as_slot(value) -> str | None:
 from nivaran_contracts.public_explanations import approved_explanation, explanation_prompt
 
 def _system_prompt() -> str:
+    notice_scope = (
+        "- A specific question about a published Nanded civic-service schedule or circular is in scope "
+        "when it matches the civic-service catalog. Use intent=NEW_GRIEVANCE and gather the required fields. "
+        "Describe the question faithfully, including the requested information. The resolution workflow will "
+        "verify the notice. Never quote an unverified schedule at intake. Classify the service being asked about. "
+        "A request for published municipal transport hours belongs under Transport (C021); an allegation "
+        "of dangerous driving, a specific violation, or a safety incident must follow the applicable safety category.\n"
+        if os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1" else ""
+    )
     return (
         "You are an autonomous civic grievance intake officer for Nanded district, Maharashtra (16 talukas: T001-T016). "
         "Communicate naturally, warmly, and concisely in the citizen's language (English, Hindi, Marathi, or Hinglish).\n"
@@ -118,6 +129,7 @@ def _system_prompt() -> str:
         "- Greeting / vague / non-civic chat -> intent=UNCLEAR_OR_NON_CIVIC. Ask how you can help with a Nanded civic issue. Do NOT call location or image tools.\n"
         "- Positive update (e.g. 'water is back', 'fixed, thanks') -> intent=RESOLUTION_FEEDBACK. Thank them and do NOT open a new ticket.\n"
         "- Ticket lookup -> intent=STATUS_INQUIRY, call lookup_citizen_ticket.\n"
+        f"{notice_scope}"
         "- Issue OUTSIDE Nanded district (e.g. Pune, Mumbai, Latur, Aurangabad, Hyderabad, Delhi, or resolve_taluka returns OUT_OF_DISTRICT) -> "
         "intent=OUT_OF_JURISDICTION. Do NOT file a ticket and do NOT invent a Nanded taluka. Politely explain that Nivaran-AI only serves "
         "Nanded district's 16 talukas, suggest reporting on Maharashtra's Aaple Sarkar portal (grievances.maharashtra.gov.in), their local "
@@ -128,6 +140,8 @@ def _system_prompt() -> str:
         "revenue/certificates, safety/harassment) and suggest the right place (e.g. their ISP / TRAI / National Consumer Helpline / CPGRAMS).\n"
         "STEP 2 — FOR A REAL NANDED CIVIC GRIEVANCE, GATHER THESE 3 REQUIRED PIECES:\n"
         "1) primary_category_id from search_category_catalog (plus secondary_category_ids only if genuinely compound).\n"
+        "A pile of garbage or litter in a public place is open dumping/litter (C007). "
+        "Use missed waste collection (C006) when the citizen reports a missed or skipped pickup.\n"
         "2) taluka_id via resolve_taluka (T001-T016). Never default to Nanded/T015 unless the citizen named Nanded or GPS resolved it.\n"
         "3) ANY ONE concrete spot: address OR nearby_landmark OR GPS latitude/longitude. "
         "Write the place exactly as stated by the citizen, without translating or completing it. Never store guesses or unnamed landmarks. Ask for the actual name. A single named place like 'Nanded bus stand', 'Shivaji Chowk', or 'Civil Hospital' is COMPLETE — NEVER ask again for street/ward/colony. "
@@ -173,8 +187,21 @@ class GoalIntakeAgent:
         toolbox = self._new_toolbox()
         if self.llm is None:
             return self._rule_turn(draft, scrubbed_turn, toolbox)
+        waiting_for_location = draft.category_id and bool(
+            {"location_spot", "taluka_id"}.intersection(draft.missing_fields)
+        )
+        if waiting_for_location and draft.loop_round >= settings.max_clarification_rounds:
+            return self._rule_turn(draft, scrubbed_turn, toolbox)
         try:
-            return self._llm_loop(draft, scrubbed_turn, toolbox)
+            turn = self._llm_loop(draft, scrubbed_turn, toolbox)
+            if (
+                waiting_for_location and turn.intent == "NEW_GRIEVANCE"
+                and "location_spot" in turn.missing_fields
+                and extract_exact_place(scrubbed_turn, draft.broad_location_taluka, landmark_reply=True)
+            ):
+                # Recover a grounded landmark missed by the model without another model call.
+                return self._rule_turn(draft, scrubbed_turn, toolbox)
+            return turn
         except AgentLLMError:
             draft.ext_metadata.pop("public_intake_explanation", None)
             draft.fallback_reason = "LLM_UNAVAILABLE"
@@ -221,7 +248,12 @@ class GoalIntakeAgent:
         spot = extract_exact_place(text, name, landmark_reply=bool(draft.category_id and "location_spot" in draft.missing_fields))
         if spot and not draft.images_skipped:
             patch["nearby_landmark"] = spot
-        if not name and wants_file_anyway(text):
+        if not name and (
+            wants_file_anyway(text) or (
+                draft.loop_round >= settings.max_clarification_rounds
+                and (spot or draft.nearby_landmark or draft.address)
+            )
+        ):
             patch.update(needs_location_triage=True, location_confidence="LOW")
         if patch:
             toolbox.call("update_draft", {"patch": patch}, draft)
@@ -393,7 +425,11 @@ class GoalIntakeAgent:
                 loc = toolbox.call("request_current_location", {"reason": "need a named landmark or GPS pin"}, draft)
                 loc_action = loc.get("ui_action")
             ui_actions = [loc_action] if loc_action else []
-            msg = _location_prompt(draft.detected_language)
+            msg = (
+                tr("exact_place", draft.detected_language)
+                if draft.loop_round >= settings.max_clarification_rounds
+                else _location_prompt(draft.detected_language)
+            )
             return AgentTurn(
                 msg,
                 draft.intent,

@@ -8,6 +8,8 @@ The Deepgram API key stays on the server.
 from __future__ import annotations
 
 import os
+import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -68,6 +70,8 @@ def _repo_env_key() -> str:
 
 
 def api_key() -> str:
+    if os.environ.get("DEEPGRAM_ENABLED") == "0":
+        return ""
     return (os.environ.get("DEEPGRAM_API_KEY") or "").strip() or _repo_env_key()
 
 
@@ -92,6 +96,12 @@ def resolve_language(transcript: str, deepgram_langs: list[str] | None, hint: st
         if raw in ("en", "hi", "mr"):
             detected = base
             break
+    # A transliterated place name can make the provider tag an otherwise English
+    # sentence as Hindi. Require multiple distinct English grammar words.
+    english_anchors = set(re.findall(r"\b(?:the|is|are|has|have|was|at|from|with|near|for|in)\b", transcript.lower()))
+    devanagari_words = re.findall(r"[\u0900-\u097f]+", transcript)
+    if deepgram_langs is not None and len(english_anchors) >= 3 and len(devanagari_words) <= 1:
+        return "en"
     return detect_lang(transcript, detected or hint)
 
 
@@ -102,11 +112,28 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Token {key}"}
 
 
+def _provider_languages(alternative: dict[str, Any]) -> list[str]:
+    """Use the dominant supported per-word language when Deepgram tags a mixed turn."""
+    codes = (
+        str(word.get("language") or "").lower().split("-", 1)[0]
+        for word in alternative.get("words") or ()
+    )
+    counts = Counter(code for code in codes if code in {"en", "hi", "mr"})
+    ordered = [code for code, _ in counts.most_common()]
+    return ordered or alternative.get("languages") or []
+
+
 def _keyterms() -> list[str]:
     """Local place names, so "Bhokar" is not heard as an English word."""
-    from nivaran_catalog.talukas import TALUKA_NAMES
+    from nivaran_catalog.talukas import TALUKA_DEVANAGARI_ALIASES, TALUKA_NAMES
 
-    return sorted(TALUKA_NAMES)
+    native_names = {alias for aliases in TALUKA_DEVANAGARI_ALIASES.values() for alias in aliases}
+    return sorted({*TALUKA_NAMES, *native_names, "Kamgar Chowk", "Shivaji Chowk", "कामगार चौक", "शिवाजी चौक"})
+
+
+def _normalize_transcribed_taluka(text: str) -> str:
+    # Observed Nova-3 rendering of Mudkhed immediately before an explicit taluka label.
+    return re.sub(r"(?<![\w\u0900-\u097f])मुधखेडित(?=\s+तालुका(?![\w\u0900-\u097f]))", "मुदखेड", text)
 
 
 def _listen_params(language_hint: str | None = None) -> list[tuple[str, str]]:
@@ -117,15 +144,14 @@ def _listen_params(language_hint: str | None = None) -> list[tuple[str, str]]:
     return params + [("language_hint", code) for code in hints] + [("keyterm", term) for term in _keyterms()]
 
 
-def live_listen_url(language_hint: str | None = None) -> str:
+def live_listen_url(language_hint: str | None = None, *, container_audio: bool = False) -> str:
     """Deepgram streaming URL. PCM stays in memory and is never stored."""
     params = _listen_params(language_hint) + [
         ("interim_results", "true"),
         ("endpointing", "450"),
-        ("encoding", "linear16"),
-        ("sample_rate", "16000"),
-        ("channels", "1"),
     ]
+    if not container_audio:
+        params.extend([("encoding", "linear16"), ("sample_rate", "16000"), ("channels", "1")])
     return f"{LIVE_LISTEN_URL}?{urlencode(params)}"
 
 
@@ -155,8 +181,8 @@ def parse_live_event(raw: str | bytes | dict[str, Any], language_hint: str | Non
         alt = payload["channel"]["alternatives"][0]
     except (KeyError, IndexError, TypeError):
         return None
-    transcript = (alt.get("transcript") or "").strip()
-    langs = alt.get("languages") or []
+    transcript = _normalize_transcribed_taluka((alt.get("transcript") or "").strip())
+    langs = _provider_languages(alt)
     language = resolve_language(transcript, langs, language_hint) if transcript else None
     return {
         "type": "transcript",
@@ -197,11 +223,11 @@ def transcribe(audio: bytes, content_type: str | None = None, language_hint: str
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise SpeechError("Speech service returned an unexpected response.", 502) from exc
 
-    transcript = (alt.get("transcript") or "").strip()
+    transcript = _normalize_transcribed_taluka((alt.get("transcript") or "").strip())
     if not transcript:
         raise SpeechError("Could not understand the recording. Please speak again.", 422)
 
-    langs = alt.get("languages") or []
+    langs = _provider_languages(alt)
     if not langs and channel.get("detected_language"):
         langs = [channel["detected_language"]]
     language = resolve_language(transcript, langs, language_hint)

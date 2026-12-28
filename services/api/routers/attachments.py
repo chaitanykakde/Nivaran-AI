@@ -61,6 +61,11 @@ def _authorize_incident_attachment(record, request: Request, token: str | None, 
             (record.incident_id, record.grievance_id),
         ).fetchone()
         if not i:
+            if record.grievance_id and record.kind == "citizen":
+                _authorize_grievance_attachment(
+                    get_repo(), record.grievance_id, request, token, receipt_token=receipt
+                )
+                return
             raise HTTPException(404, "Incident not found")
         # Citizen before photos are visible only to their own submitter.
         # Incident proof is visible to each citizen attached to that incident.
@@ -119,7 +124,7 @@ def _serve(
             record.grievance_id,
             request,
             token,
-            receipt_token=receipt_token,
+            receipt_token=receipt_token or request.headers.get("X-Case-Receipt"),
         )
     try:
         data = get_attachment_store().read(record.storage_key)

@@ -34,20 +34,22 @@ def private_status(grievance_id: str, req: ReceiptStatusRequest) -> GrievanceSta
     repo = get_repo()
     if not repo.verify_receipt(grievance_id, req.receipt_token):
         raise DraftServiceError('Valid case receipt required', 403)
-    return get_service().get_status(grievance_id)
+    return get_service().get_status(grievance_id, include_citizen_photos=True)
 
 
 @router.get("/{grievance_id}", response_model=GrievanceStatusResponse)
 def get_status(grievance_id: str, request: Request) -> GrievanceStatusResponse:
     """Public projection. Owners and private receipt holders can see protected details."""
-    result = get_service().get_status(grievance_id)
     repo = get_repo()
     record = repo.get_grievance(grievance_id)
-    if not (record and (record.sensitive or record.identity_hiding)):
-        return result
     owner = optional_citizen(request)
     receipt = request.headers.get("X-Case-Receipt")
-    if (owner and owner.citizen_id == record.citizen_id) or (receipt and repo.verify_receipt(grievance_id, receipt)):
+    authorized = bool(record and (
+        (owner and owner.citizen_id == record.citizen_id)
+        or (receipt and repo.verify_receipt(grievance_id, receipt))
+    ))
+    result = get_service().get_status(grievance_id, include_citizen_photos=authorized)
+    if authorized or not (record and (record.sensitive or record.identity_hiding)):
         return result
     return GrievanceStatusResponse(
         grievance_id=grievance_id, status=result.status,

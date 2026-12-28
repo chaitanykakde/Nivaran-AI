@@ -1,9 +1,18 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+/// <reference types="vite/client" />
+import {
+  FormEvent,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowUp,
   Mic,
-  MicOff,
+  Square,
+  LoaderCircle,
   MapPin,
   ImagePlus,
   ShieldCheck,
@@ -20,33 +29,42 @@ import { api, Draft, Receipt, Account } from "./api";
 import DraftEditor, { DraftChanges } from "./DraftEditor";
 import LocationDetails, {
   PlaceDetails,
-  hasExactPlace,
   locationReply,
-  useTalukas,
 } from "./LocationDetails";
 import { Lang, translator, local } from "./i18n";
 import { Notice, useTask, readStore, saveStore, readable } from "./shared";
-type Recognition = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult:
-    | ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void)
-    | null;
-  onerror: ((e: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
+import ReplyPlayback from "./ReplyPlayback";
+import { useDictation } from "./useDictation";
+function PendingPhoto({ file, remove }: { file: File; remove: () => void }) {
+  const [preview, setPreview] = useState("");
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return (
+    <figure>
+      {preview && <img src={preview} alt={file.name} />}
+      <button type="button" aria-label={`Remove ${file.name}`} onClick={remove}>
+        <X size={16} />
+      </button>
+    </figure>
+  );
+}
 export default function Report({
   lang,
   anonymous,
   account,
+  onFiled,
+  newReportRef,
+  visible,
 }: {
   lang: Lang;
   anonymous: boolean;
   account: Account | null;
+  onFiled: (receipt: Receipt) => void;
+  newReportRef: Ref<() => boolean>;
+  visible: boolean;
 }) {
   const t = translator(lang);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -56,180 +74,212 @@ export default function Report({
   const [privacy, setPrivacy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [showLocation, setShowLocation] = useState(false);
-  const [talukaConfirmed, setTalukaConfirmed] = useState(false);
-  const { items: talukas } = useTalukas();
-  const [listening, setListening] = useState(false);
+  const voice = useDictation();
+  const listening = voice.phase !== "idle";
+  const [sending, setSending] = useState(false);
+  const [streamedReply, setStreamedReply] = useState("");
+  const chatRequest = useRef<AbortController | null>(null);
+  const [sendingVoice, setSendingVoice] = useState(false);
+  const sendAfterCapture = useRef(false);
+  const resumeAfterVoice = useRef(false);
+  const source = useRef<{
+    language: Lang;
+    source: "server_stt" | "client_stt";
+  } | null>(null);
+  const [pendingPhotos, setPendingPhotos] = useState<File[]>([]);
+  const [uploading, setUploading] = useState("");
   const [message, setMessage] = useState("");
   const task = useTask();
   const thread = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const speech = useRef<Recognition | null>(null);
-
   const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    return () => {
-      if (speech.current) {
-        speech.current.onend = null;
-        speech.current.onresult = null;
-        speech.current.onerror = null;
-        speech.current.abort();
-      }
-    };
-  }, []);
+    const input = composer.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+  }, [text, voice.liveText]);
   useEffect(() => {
-    if (thread.current?.offsetParent)
-      thread.current.scrollIntoView({ block: "end", behavior: "instant" });
-  }, [turns.length, draft?.status, receipt]);
+    if (!visible) {
+      chatRequest.current?.abort();
+      sendAfterCapture.current = false;
+      if (listening) voice.cancel();
+      setSendingVoice(false);
+    }
+  }, [visible]);
+  useEffect(() => () => chatRequest.current?.abort(), []);
+  useEffect(() => {
+    if (!visible || !thread.current?.offsetParent) return;
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    thread.current.scrollIntoView({
+      block: "nearest",
+      behavior: reducedMotion ? "instant" : "smooth",
+    });
+  }, [turns.length, draft?.status, receipt, visible]);
   function apply(result: Draft) {
-    setDraft((prev) => ({
+    const updated = {
       ...result,
-      stream_token: result.stream_token || prev?.stream_token,
-    }));
+      stream_token: result.stream_token || draft?.stream_token,
+    };
+    setDraft(updated);
+    if (
+      !updated.ui_actions?.some((action) => action.type === "REQUEST_LOCATION")
+    )
+      setShowLocation(false);
     const reply = result.citizen_message || result.questions?.join("\n");
     if (reply) setTurns((prev) => [...prev, { text: reply, user: false }]);
+    return updated;
   }
   async function send(value: string) {
     if (!value.trim() || task.busy || receipt) return;
     await task.run(async () => {
+      const controller = new AbortController();
+      chatRequest.current = controller;
+      setStreamedReply("");
       setMessage("");
-      const result = draft
-        ? await api.reply(draft, value.trim())
-        : await api.start(value.trim(), lang, anonymous || !account, privacy);
-      setTurns((prev) => [...prev, { text: value.trim(), user: true }]);
-      apply(result);
-      const normalized = value.normalize("NFKC").toLocaleLowerCase();
-      if (
-        talukas.some((name) =>
-          normalized.includes(name.normalize("NFKC").toLocaleLowerCase()),
-        )
-      )
-        setTalukaConfirmed(true);
+      setSending(true);
+      const submitted = value.trim();
+      setTurns((prev) => [...prev, { text: submitted, user: true }]);
       setText("");
+      try {
+        const body = { message_id: crypto.randomUUID(), text: submitted };
+        const result = await api.streamChat(
+          draft
+            ? { ...body, draft_id: draft.draft_id }
+            : {
+                ...body,
+                channel: "WEB",
+                language_code: source.current?.language || lang,
+                transcript_source: source.current?.source || "client_stt",
+                privacy_requested: privacy,
+              },
+          {
+            auth: !draft && !anonymous && !!account,
+            token: draft?.stream_token,
+            signal: controller.signal,
+          },
+          (delta) => {
+            if (chatRequest.current === controller)
+              setStreamedReply((current) => current + delta);
+          },
+        );
+        if (chatRequest.current !== controller || controller.signal.aborted)
+          return;
+        source.current = null;
+        apply(result);
+      } catch (error) {
+        if (chatRequest.current === controller) {
+          setTurns((prev) => prev.slice(0, -1));
+          setText(value);
+        }
+        if (!controller.signal.aborted) throw error;
+      } finally {
+        if (chatRequest.current === controller) {
+          chatRequest.current = null;
+          setStreamedReply("");
+          setSending(false);
+        }
+      }
     });
+  }
+  function submitComposer() {
+    if (task.busy || sendAfterCapture.current || voice.phase === "starting")
+      return;
+    if (voice.phase === "recording" || voice.phase === "transcribing") {
+      sendAfterCapture.current = true;
+      setSendingVoice(true);
+      if (voice.phase === "recording") voice.stop();
+      return;
+    }
+    void send(text);
+  }
+  function cancelDictation() {
+    sendAfterCapture.current = false;
+    setSendingVoice(false);
+    voice.cancel();
+    composer.current?.focus();
   }
   async function saveLocation(place: PlaceDetails) {
     if (!draft) return;
     await task.run(async () => {
-      const result = await api.reply(draft, locationReply(place));
+      const details = locationReply(place);
+      const result = await api.draft(
+        draft,
+        "edit",
+        {
+          broad_location_taluka: place.taluka,
+          address: place.address,
+          nearby_landmark: place.landmark,
+        },
+        "PATCH",
+      );
+      setTurns((prev) => [...prev, { text: details, user: true }]);
       apply(result);
-      const confirmed =
-        result.draft_card.broad_location_taluka?.trim().toLocaleLowerCase() ===
-        place.taluka.trim().toLocaleLowerCase();
-      setTalukaConfirmed(confirmed);
-      setShowLocation(!confirmed);
-      setTurns((prev) => [...prev, { text: locationReply(place), user: true }]);
-      if (!confirmed)
-        setMessage(
-          "Please review the service response: the taluka has not yet been confirmed.",
-        );
+      setShowLocation(false);
     });
   }
   async function saveChanges(change: DraftChanges) {
     if (!draft) return;
     await task.run(async () => {
-      let next = draft;
       const before = draft.draft_card;
-      const placeChanged =
+      const patch: Record<string, string> = {};
+      if (
         change.place.taluka !== (before.broad_location_taluka || "") ||
         change.place.address !==
-          (before.address || before.broad_location_locality || "") ||
-        change.place.landmark !== (before.nearby_landmark || "");
-      if (
-        placeChanged &&
-        (!change.place.taluka.trim() ||
-          (!change.place.address.trim() && !change.place.landmark.trim()))
-      )
-        throw new Error(
-          "Enter the taluka and an exact place or named nearby landmark.",
-        );
-      if (placeChanged) {
-        const updated = await api.reply(next, locationReply(change.place));
-        next = {
-          ...updated,
-          stream_token: updated.stream_token || next.stream_token,
-        };
-        setDraft(next);
-        setTalukaConfirmed(
-          next.draft_card.broad_location_taluka?.trim().toLocaleLowerCase() ===
-            change.place.taluka.trim().toLocaleLowerCase(),
-        );
-        if (
-          next.draft_card.broad_location_taluka?.trim().toLocaleLowerCase() !==
-          change.place.taluka.trim().toLocaleLowerCase()
-        )
-          throw new Error(
-            "The service has not yet confirmed this taluka. Please review the location and try again.",
-          );
+          (before.address ||
+            (!before.nearby_landmark ? before.broad_location_locality : "") ||
+            "") ||
+        change.place.landmark !== (before.nearby_landmark || "")
+      ) {
+        patch.broad_location_taluka = change.place.taluka;
+        patch.address = change.place.address;
+        patch.nearby_landmark = change.place.landmark;
       }
-      const patch: Record<string, string> = {};
       if (change.summary !== (before.scrubbed_summary || ""))
         patch.scrubbed_summary = change.summary;
-      if (Object.keys(patch).length) {
-        const updated = await api.draft(next, "edit", patch, "PATCH");
-        next = {
-          ...updated,
-          stream_token: updated.stream_token || next.stream_token,
-        };
-      }
-      apply(next);
+      if (change.urgency && change.urgency !== before.urgency)
+        patch.urgency = change.urgency;
+      if (Object.keys(patch).length)
+        apply(await api.draft(draft, "edit", patch, "PATCH"));
       setEditing(false);
       setMessage("Draft updated. Review the latest details before submission.");
     });
   }
   function dictate() {
-    if (listening) {
-      speech.current?.stop();
+    if (voice.phase === "recording") {
+      voice.stop();
       return;
     }
-    const Ctor =
-      (
-        window as unknown as {
-          SpeechRecognition?: new () => Recognition;
-          webkitSpeechRecognition?: new () => Recognition;
+    setMessage("");
+    const original = text;
+    void voice.start(
+      lang,
+      ({ text: transcript, language, source: provider }) => {
+        if (!transcript.trim()) return;
+        source.current = {
+          language,
+          source: provider === "deepgram" ? "server_stt" : "client_stt",
+        };
+        const combined = [original.trim(), transcript.trim()]
+          .filter(Boolean)
+          .join(" ");
+        if (sendAfterCapture.current) {
+          resumeAfterVoice.current = true;
+          void send(combined);
+        } else {
+          setText(combined);
         }
-      ).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => Recognition })
-        .webkitSpeechRecognition;
-    if (!Ctor) {
-      setMessage(
-        "Voice dictation is not supported in this browser. You can continue typing.",
-      );
-      return;
-    }
-    const recognition = new Ctor();
-    recognition.lang = { en: "en-IN", hi: "hi-IN", mr: "mr-IN" }[lang];
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    const original = text.trim();
-    recognition.onresult = (e) => {
-      const words = Array.from(e.results)
-        .map((r) => r[0].transcript)
-        .join(" ");
-      setText([original, words].filter(Boolean).join(" "));
-    };
-    recognition.onerror = (e) => {
-      setListening(false);
-      setMessage(
-        e.error === "not-allowed"
-          ? "Microphone permission was denied. You can continue typing."
-          : "Dictation stopped. Review your draft or continue typing.",
-      );
-    };
-    recognition.onend = () => {
-      setListening(false);
-      setMessage("Review or edit your dictated text, then press Send.");
-      composer.current?.focus();
-    };
-    speech.current = recognition;
-    try {
-      recognition.start();
-      setListening(true);
-      setMessage(
-        "Listening. Your words will appear in the draft; nothing is sent automatically.",
-      );
-    } catch {
-      setMessage("Could not start dictation. You can continue typing.");
-    }
+      },
+      () => {
+        sendAfterCapture.current = false;
+        setSendingVoice(false);
+        if (resumeAfterVoice.current) voice.clearNotice();
+        else requestAnimationFrame(() => composer.current?.focus());
+        resumeAfterVoice.current = false;
+      },
+    );
   }
   function locate() {
     if (!draft) return;
@@ -252,9 +302,6 @@ export default function Report({
                 })
                 .then((result) => {
                   apply(result);
-                  setTalukaConfirmed(
-                    Boolean(result.draft_card.broad_location_taluka),
-                  );
                   resolve();
                 }, reject);
             },
@@ -269,35 +316,79 @@ export default function Report({
         ),
     );
   }
-  async function upload(files: FileList | null) {
-    if (!files || !draft) return;
-    await task.run(async () => {
-      let next = draft;
-      for (const file of Array.from(files)) {
-        if (
-          !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-          file.size > 10 * 1024 * 1024
-        )
-          throw new Error("Choose a JPG, PNG or WebP photo under 10 MB.");
-        next = {
-          ...(await api.upload(next, file)),
-          stream_token: next.stream_token,
-        };
+  async function uploadToDraft(current: Draft, files: File[]) {
+    let next = current;
+    try {
+      for (const [index, file] of files.entries()) {
+        setUploading(`Uploading photo ${index + 1} of ${files.length}…`);
+        const uploaded = await api.upload(next, file);
+        next = { ...uploaded, stream_token: next.stream_token };
+        setDraft(next);
+        setPendingPhotos((previous) =>
+          previous.filter((item) => item !== file),
+        );
       }
-      apply(next);
-    });
-    if (fileInput.current) fileInput.current.value = "";
+    } finally {
+      setUploading("");
+    }
   }
-  const reviewing =
-    draft?.status === "AWAITING_CONFIRM" &&
-    ![
-      "RESOLUTION_FEEDBACK",
-      "STATUS_INQUIRY",
-      "OUT_OF_JURISDICTION",
-      "OUT_OF_SCOPE",
-      "UNCLEAR_OR_NON_CIVIC",
-      "OTHER",
-    ].includes(draft.intent || "");
+  async function upload(files: FileList | null) {
+    if (!files?.length || task.busy || !draft || !photoAction) return;
+    const selected = Array.from(files);
+    if (fileInput.current) fileInput.current.value = "";
+    await task.run(async () => {
+      const all = [...pendingPhotos, ...selected];
+      const limit =
+        typeof photoAction.max_files === "number" ? photoAction.max_files : 3;
+      if (all.length + (draft.attachments?.length || 0) > limit)
+        throw new Error(`You can attach up to ${limit} photos.`);
+      if (
+        all.some(
+          (file) =>
+            !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+            file.size > 5 * 1024 * 1024,
+        )
+      )
+        throw new Error("Choose a JPG, PNG or WebP photo of 5 MB or less.");
+      setPendingPhotos(all);
+      await uploadToDraft(draft, all);
+    });
+  }
+  const actions = draft?.ui_actions ?? [];
+  const locationAction = actions.find(
+    (action) => action.type === "REQUEST_LOCATION",
+  );
+  const photoAction = actions.find(
+    (action) => action.type === "REQUEST_IMAGES",
+  );
+  const reviewing = draft?.status === "AWAITING_CONFIRM";
+  function newReport() {
+    if (task.busy && !chatRequest.current) return false;
+    if (
+      !receipt &&
+      (draft || text.trim() || pendingPhotos.length || listening) &&
+      !window.confirm("Discard this draft and start a new grievance?")
+    )
+      return false;
+    cancelDictation();
+    chatRequest.current?.abort();
+    chatRequest.current = null;
+    setSending(false);
+    setStreamedReply("");
+    source.current = null;
+    setDraft(null);
+    setShowLocation(false);
+    setReceipt(null);
+    setTurns([]);
+    setText("");
+    setPrivacy(false);
+    setPendingPhotos([]);
+    setMessage("");
+    task.setError("");
+    requestAnimationFrame(() => composer.current?.focus());
+    return true;
+  }
+  useImperativeHandle(newReportRef, () => newReport);
   function saveReceipt() {
     if (!receipt) return;
     const blob = new Blob([JSON.stringify(receipt, null, 2)], {
@@ -321,14 +412,6 @@ export default function Report({
                 : local(lang, "Citizen account", "नागरिक खाता", "नागरिक खाते")}
             </p>
             <h1>{t("chat")}</h1>
-            <p className="chat-heading-description">
-              {local(
-                lang,
-                "Describe the issue. Review your draft. Submit when you are ready.",
-                "समस्या बताएँ। मसौदा जाँचें। तैयार होने पर दर्ज करें।",
-                "समस्या सांगा. मसुदा तपासा. तयार झाल्यावर नोंदवा.",
-              )}
-            </p>
           </div>
         </div>
         <div className="chat-transcript" aria-busy={task.busy}>
@@ -352,16 +435,46 @@ export default function Report({
               </p>
               <div className="suggestions">
                 {[
-                  local(lang, "Water supply", "पानी की समस्या", "पाणीपुरवठा"),
-                  local(lang, "Roads & potholes", "सड़क और गड्ढे", "रस्ते व खड्डे"),
-                  local(lang, "Waste collection", "कचरा संकलन", "कचरा संकलन"),
-                  local(lang, "Drainage", "जल निकासी", "जलनिस्सारण"),
-                  local(lang, "Streetlights", "सड़क की रोशनी", "पथदिवे"),
+                  local(
+                    lang,
+                    "Water pipe leaking near Shivaji Chowk, Nanded",
+                    "शिवाजी चौक, नांदेड़ के पास पाइप लीक है",
+                    "नांदेडच्या शिवाजी चौकाजवळ पाण्याची गळती",
+                  ),
+                  local(
+                    lang,
+                    "Streetlights out near Hadgaon bus stand",
+                    "हदगांव बस स्टैंड के पास स्ट्रीट लाइट बंद हैं",
+                    "हदगाव बसस्थानकाजवळ पथदिवे बंद आहेत",
+                  ),
+                  local(
+                    lang,
+                    "Garbage piling up outside the market",
+                    "बाज़ार के बाहर कचरा जमा है",
+                    "बाजाराबाहेर कचरा साचला आहे",
+                  ),
+                  local(
+                    lang,
+                    "Report a confidential safety issue",
+                    "सुरक्षा की गोपनीय शिकायत",
+                    "सुरक्षेबद्दल गोपनीय तक्रार",
+                  ),
                 ].map((item) => (
                   <button
                     key={item}
                     onClick={() => {
-                      setText(item + ": ");
+                      setText(item);
+                      if (
+                        item.startsWith(
+                          local(
+                            lang,
+                            "Report a confidential",
+                            "सुरक्षा की गोपनीय",
+                            "सुरक्षेबद्दल गोपनीय",
+                          ),
+                        )
+                      )
+                        setPrivacy(true);
                       composer.current?.focus();
                     }}
                   >
@@ -406,68 +519,101 @@ export default function Report({
                   </small>
                 </div>
                 <p>{turn.text}</p>
+                {!turn.user && <ReplyPlayback text={turn.text} lang={lang} />}
               </div>
             ))}
-            {task.busy && (
+            {sending && (
               <div role="status" className="bubble agent pending">
-                <span className="dots">● ● ●</span> Working on your request…
+                {streamedReply ? (
+                  <p>{streamedReply}</p>
+                ) : (
+                  <span className="typing-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
+                <span className="sr-only">Assistant is responding</span>
               </div>
             )}
           </div>
           {draft && !receipt && (
             <>
-              {(showLocation ||
-                !talukaConfirmed ||
-                !draft.draft_card.broad_location_taluka ||
-                !hasExactPlace(draft.draft_card)) && (
-                <LocationDetails
-                  key={draft.draft_id}
-                  card={draft.draft_card}
-                  lang={lang}
-                  busy={task.busy}
-                  onSave={saveLocation}
-                  onGps={locate}
-                />
-              )}
-              <div className="draft-tools">
-                <button
-                  className="button secondary"
-                  disabled={task.busy}
-                  onClick={() => setShowLocation((value) => !value)}
+              {locationAction && (
+                <section
+                  className="intake-action"
+                  aria-label="Location requested"
                 >
-                  <MapPin size={18} />
-                  {local(
-                    lang,
-                    "Location details",
-                    "स्थान का विवरण",
-                    "ठिकाणाचे तपशील",
+                  <div className="intake-action-heading">
+                    <MapPin size={18} />
+                    <h2>
+                      {local(
+                        lang,
+                        "Incident location",
+                        "घटना का स्थान",
+                        "घटनेचे ठिकाण",
+                      )}
+                    </h2>
+                  </div>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={task.busy}
+                      onClick={locate}
+                    >
+                      {t("location")}
+                    </button>
+                    {locationAction.allow_manual !== false && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        aria-expanded={showLocation}
+                        disabled={task.busy}
+                        onClick={() => setShowLocation((open) => !open)}
+                      >
+                        {local(
+                          lang,
+                          "Enter manually",
+                          "स्थान लिखें",
+                          "ठिकाण लिहा",
+                        )}
+                      </button>
+                    )}
+                    {draft.draft_card.broad_location_taluka &&
+                      draft.missing_required_fields?.includes(
+                        "location_spot",
+                      ) && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={task.busy}
+                          onClick={() =>
+                            void task.run(async () => {
+                              apply(await api.draft(draft, "location-review"));
+                            })
+                          }
+                        >
+                          {local(
+                            lang,
+                            "I don’t know the exact location",
+                            "मुझे सही स्थान नहीं पता",
+                            "मला नेमके ठिकाण माहीत नाही",
+                          )}
+                        </button>
+                      )}
+                  </div>
+                  {showLocation && (
+                    <LocationDetails
+                      key={draft.draft_id}
+                      card={draft.draft_card}
+                      lang={lang}
+                      busy={task.busy}
+                      onSave={saveLocation}
+                    />
                   )}
-                </button>
-                <button
-                  className="button secondary"
-                  disabled={task.busy}
-                  onClick={locate}
-                >
-                  <MapPin size={18} />
-                  {t("location")}
-                </button>
-                <button
-                  className="button secondary"
-                  disabled={task.busy}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <ImagePlus size={18} />
-                  {t("photos")}
-                </button>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  hidden
-                  multiple
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => void upload(e.target.files)}
-                />
-              </div>
+                </section>
+              )}
               {draft.attachments?.length ? (
                 <div className="attachments">
                   {draft.attachments.map((a, i) => (
@@ -502,31 +648,54 @@ export default function Report({
                   ))}
                 </div>
               ) : null}
-              {draft.ui_actions?.some((a) => a.type === "REQUEST_IMAGES") && (
-                <div className="actions">
-                  <button
-                    className="button secondary"
-                    disabled={task.busy}
-                    onClick={() =>
-                      void task.run(async () =>
-                        apply(await api.draft(draft, "attachments/skip")),
-                      )
-                    }
-                  >
-                    Continue without photos
-                  </button>
-                  <button
-                    className="button primary"
-                    disabled={task.busy}
-                    onClick={() =>
-                      void task.run(async () =>
-                        apply(await api.draft(draft, "attachments/done")),
-                      )
-                    }
-                  >
-                    {t("continue")}
-                  </button>
-                </div>
+              {photoAction && (
+                <section className="intake-action" aria-label="Optional photos">
+                  <div className="intake-action-heading">
+                    <ImagePlus size={18} />
+                    <h2>
+                      {local(
+                        lang,
+                        "Optional photos",
+                        "वैकल्पिक फ़ोटो",
+                        "ऐच्छिक फोटो",
+                      )}
+                    </h2>
+                  </div>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={task.busy}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      {t("photos")}
+                    </button>
+                    <button
+                      className="button secondary"
+                      disabled={task.busy}
+                      onClick={() =>
+                        void task.run(async () =>
+                          apply(await api.draft(draft, "attachments/skip")),
+                        )
+                      }
+                    >
+                      Continue without photos
+                    </button>
+                    {!!draft.attachments?.length && (
+                      <button
+                        className="button primary"
+                        disabled={task.busy}
+                        onClick={() =>
+                          void task.run(async () =>
+                            apply(await api.draft(draft, "attachments/done")),
+                          )
+                        }
+                      >
+                        {t("continue")}
+                      </button>
+                    )}
+                  </div>
+                </section>
               )}
             </>
           )}
@@ -543,6 +712,9 @@ export default function Report({
                 <div className="notice">
                   <ShieldCheck />
                   Identity protected · Human officer review
+                  {draft.draft_card.anon_relay_token && (
+                    <span>{draft.draft_card.anon_relay_token}</span>
+                  )}
                 </div>
               )}
               <dl className="details-grid">
@@ -556,10 +728,14 @@ export default function Report({
                   [
                     "Location",
                     [
-                      draft.draft_card.broad_location_locality,
+                      draft.draft_card.broad_location_locality ||
+                        [
+                          draft.draft_card.address,
+                          draft.draft_card.nearby_landmark,
+                        ]
+                          .filter(Boolean)
+                          .join(", "),
                       draft.draft_card.broad_location_taluka,
-                      draft.draft_card.address,
-                      draft.draft_card.nearby_landmark,
                     ]
                       .filter(Boolean)
                       .join(", "),
@@ -572,31 +748,29 @@ export default function Report({
                   </div>
                 ))}
               </dl>
-              <p className="caption">
-                Check every detail before submission. Confirm your taluka and
-                exact location above. A draft is not a filed grievance.
-              </p>
+              {typeof draft.draft_card.latitude === "number" &&
+                typeof draft.draft_card.longitude === "number" && (
+                  <p className="caption">
+                    <MapPin size={14} /> GPS pin ·{" "}
+                    {draft.draft_card.latitude.toFixed(5)},{" "}
+                    {draft.draft_card.longitude.toFixed(5)}
+                  </p>
+                )}
+              {draft.needs_location_triage && (
+                <p className="caption">
+                  An officer will confirm the taluka from the location you
+                  provided.
+                </p>
+              )}
               <div className="actions">
                 <button
                   className="button primary"
-                  disabled={
-                    task.busy ||
-                    !talukaConfirmed ||
-                    !draft.draft_card.broad_location_taluka ||
-                    !hasExactPlace(draft.draft_card)
-                  }
+                  disabled={task.busy}
                   onClick={() =>
                     void task.run(async () => {
-                      if (
-                        !talukaConfirmed ||
-                        !draft.draft_card.broad_location_taluka ||
-                        !hasExactPlace(draft.draft_card)
-                      )
-                        throw new Error(
-                          "Please confirm the taluka and exact problem location before submitting.",
-                        );
                       const result = await api.confirm(draft);
                       setReceipt(result);
+                      onFiled(result);
                       const saved = readStore<Receipt[]>(
                         "nivaran-react-receipts",
                         [],
@@ -669,19 +843,7 @@ export default function Report({
                 >
                   {t("track")}
                 </Link>
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    setDraft(null);
-                    setTalukaConfirmed(false);
-                    setShowLocation(false);
-                    setReceipt(null);
-                    setTurns([]);
-                    setText("");
-                    setPrivacy(false);
-                    setMessage("");
-                  }}
-                >
+                <button className="text-button" onClick={newReport}>
                   <Plus size={17} />
                   {t("newReport")}
                 </button>
@@ -704,18 +866,42 @@ export default function Report({
         {!receipt && (
           <form
             className="composer"
+            onDragOver={(event) => {
+              if (event.dataTransfer.types.includes("Files"))
+                event.preventDefault();
+            }}
+            onDrop={(event) => {
+              if (!event.dataTransfer.files.length) return;
+              event.preventDefault();
+              void upload(event.dataTransfer.files);
+            }}
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
-              void send(text);
+              submitComposer();
             }}
           >
-            {!draft && (
+            {draft?.draft_card.privacy_mode !== "MASKED_RELAY" && (
               <label className="check-label">
                 <input
                   type="checkbox"
                   checked={privacy}
                   disabled={task.busy}
-                  onChange={(e) => setPrivacy(e.target.checked)}
+                  onChange={(event) => {
+                    if (!draft) {
+                      setPrivacy(event.target.checked);
+                    } else if (event.target.checked) {
+                      void task.run(async () =>
+                        apply(
+                          await api.draft(
+                            draft,
+                            "edit",
+                            { privacy_requested: true },
+                            "PATCH",
+                          ),
+                        ),
+                      );
+                    }
+                  }}
                 />
                 <ShieldCheck size={16} />
                 {t("privacy")}
@@ -727,111 +913,144 @@ export default function Report({
             <textarea
               id="message"
               ref={composer}
-              value={text}
-              disabled={task.busy || listening}
-              onChange={(e) => setText(e.target.value)}
+              value={
+                listening && voice.liveText
+                  ? [text, voice.liveText].filter(Boolean).join(" ")
+                  : text
+              }
+              readOnly={listening}
+              disabled={task.busy}
+              onChange={(e) => {
+                if (!e.target.value) source.current = null;
+                setText(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  submitComposer();
+                }
+              }}
               maxLength={12000}
               placeholder={t("placeholder")}
-              rows={3}
+              rows={1}
             />
+            <input
+              ref={fileInput}
+              type="file"
+              hidden
+              multiple
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => void upload(event.target.files)}
+            />
+            {pendingPhotos.length > 0 && (
+              <div className="attachments">
+                {pendingPhotos.map((file, index) => (
+                  <PendingPhoto
+                    key={`${file.name}-${index}`}
+                    file={file}
+                    remove={() =>
+                      setPendingPhotos((previous) =>
+                        previous.filter((item) => item !== file),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            {uploading && (
+              <p role="status" className="caption">
+                {uploading}
+              </p>
+            )}
             <div className="composer-actions">
+              <div className="voice-controls">
+                <button
+                  className={`button composer-mic ${listening ? "recording" : ""}`}
+                  type="button"
+                  onClick={dictate}
+                  aria-label={listening ? t("stop") : t("dictate")}
+                  title={listening ? t("stop") : t("dictate")}
+                  disabled={
+                    task.busy ||
+                    voice.phase === "starting" ||
+                    voice.phase === "transcribing"
+                  }
+                >
+                  {listening ? <Square size={17} /> : <Mic size={19} />}
+                </button>
+                {listening && (
+                  <button
+                    className="text-button voice-cancel"
+                    type="button"
+                    onClick={cancelDictation}
+                  >
+                    {t("cancel")}
+                  </button>
+                )}
+                {voice.phase === "recording" && (
+                  <span className="voice-meter" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
+              </div>
               <button
-                className={`button secondary ${listening ? "recording" : ""}`}
-                type="button"
-                onClick={dictate}
-                disabled={task.busy}
+                className="button primary composer-send"
+                aria-label={t("send")}
+                title={
+                  listening
+                    ? local(
+                        lang,
+                        "Finish recording and send",
+                        "रिकॉर्डिंग पूरी करके भेजें",
+                        "रेकॉर्डिंग पूर्ण करून पाठवा",
+                      )
+                    : t("send")
+                }
+                disabled={
+                  task.busy ||
+                  sendingVoice ||
+                  voice.phase === "starting" ||
+                  (!listening && !text.trim())
+                }
               >
-                {listening ? <MicOff size={18} /> : <Mic size={18} />}{" "}
-                {listening ? t("stop") : t("dictate")}
-              </button>
-              <button
-                className="button primary"
-                disabled={!text.trim() || task.busy || listening}
-              >
-                {t("send")}
-                <ArrowUp size={18} />
+                {sendingVoice ? (
+                  <LoaderCircle className="voice-spinner" size={19} />
+                ) : (
+                  <ArrowUp size={21} />
+                )}
               </button>
             </div>
-            <small>
-              {local(
-                lang,
-                "Review your message before sending. You can type or dictate a draft.",
-                "भेजने से पहले संदेश जाँचें। आप लिख सकते हैं या बोलकर मसौदा बना सकते हैं।",
-                "पाठवण्यापूर्वी संदेश तपासा. आपण लिहू शकता किंवा बोलून मसुदा तयार करू शकता.",
-              )}
-            </small>
+            {(voice.notice || sendingVoice) && (
+              <p role="status" className="voice-status">
+                {sendingVoice
+                  ? local(
+                      lang,
+                      "Finishing your recording…",
+                      "रिकॉर्डिंग पूरी हो रही है…",
+                      "रेकॉर्डिंग पूर्ण होत आहे…",
+                    )
+                  : voice.notice}
+                {voice.phase === "recording" &&
+                  !sendingVoice &&
+                  ` ${local(
+                    lang,
+                    "Send when ready, or stop to review.",
+                    "तैयार होने पर भेजें, या जाँचने के लिए रोकें।",
+                    "तयार झाल्यावर पाठवा किंवा तपासण्यासाठी थांबा.",
+                  )}`}
+              </p>
+            )}
           </form>
         )}
       </section>
-      <aside className="report-guide" aria-label="Filing guidance">
-        <p className="eyebrow">
-          {local(
-            lang,
-            "A CLEAR PATH FORWARD",
-            "समाधान की स्पष्ट राह",
-            "निराकरणाची स्पष्ट वाट",
-          )}
-        </p>
-        <h2>
-          {local(
-            lang,
-            "Your report, step by step",
-            "आपकी शिकायत, कदम दर कदम",
-            "आपली तक्रार, टप्प्याटप्प्याने",
-          )}
-        </h2>
-        <ol>
-          <li>
-            <strong>
-              {local(lang, "Describe", "समस्या बताएँ", "समस्या सांगा")}
-            </strong>
-            <p>
-              {local(
-                lang,
-                "Tell us the issue, taluka and exact spot.",
-                "समस्या, तालुका और सटीक जगह बताएँ।",
-                "समस्या, तालुका आणि अचूक ठिकाण सांगा.",
-              )}
-            </p>
-          </li>
-          <li>
-            <strong>{local(lang, "Review", "जाँचें", "तपासा")}</strong>
-            <p>
-              {local(
-                lang,
-                "Edit any detail before confirming.",
-                "पुष्टि करने से पहले विवरण बदलें।",
-                "पुष्टीपूर्वी कोणताही तपशील बदला.",
-              )}
-            </p>
-          </li>
-          <li>
-            <strong>
-              {local(lang, "Keep your receipt", "रसीद सहेजें", "पावती जतन करा")}
-            </strong>
-            <p>
-              {local(
-                lang,
-                "Track progress and respond to the outcome.",
-                "प्रगति देखें और परिणाम पर प्रतिक्रिया दें।",
-                "प्रगती पाहा आणि निकालावर प्रतिक्रिया द्या.",
-              )}
-            </p>
-          </li>
-        </ol>
-        <Link className="button secondary" to="/track">
-          {t("track")}
-          <ArrowUp size={16} />
-        </Link>
-        <p className="caption">
-          {local(
-            lang,
-            "Drafts are not submitted until you confirm.",
-            "आपकी पुष्टि तक मसौदा दर्ज नहीं होता।",
-            "आपल्या पुष्टीशिवाय मसुदा नोंदवला जात नाही.",
-          )}
-        </p>
-      </aside>
       {editing && draft && (
         <DraftEditor
           draft={draft}

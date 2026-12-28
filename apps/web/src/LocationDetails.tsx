@@ -1,5 +1,5 @@
 import { useEffect, useState, FormEvent } from "react";
-import { MapPin, ArrowRight, Landmark } from "lucide-react";
+import { ArrowRight, Landmark } from "lucide-react";
 import { api, Card } from "./api";
 import { Lang, local } from "./i18n";
 import { Notice } from "./shared";
@@ -61,13 +61,11 @@ export default function LocationDetails({
   lang,
   busy,
   onSave,
-  onGps,
 }: {
   card: Card;
   lang: Lang;
   busy: boolean;
   onSave: (place: PlaceDetails) => Promise<void>;
-  onGps: () => void;
 }) {
   const { items, unavailable } = useTalukas();
   const [place, setPlace] = useState<PlaceDetails>({
@@ -106,29 +104,14 @@ export default function LocationDetails({
     void onSave(place);
   }
   return (
-    <section className="location-details" aria-labelledby="location-title">
-      <div className="section-heading">
-        <div>
-          <p className="eyebrow">
-            {c(
-              "HELP US FIND THE RIGHT PLACE",
-              "सही जगह बताएँ",
-              "अचूक ठिकाण कळवा",
-            )}
-          </p>
-          <h2 id="location-title">
-            <MapPin size={20} />
-            {c("Where is the problem?", "समस्या कहाँ है?", "समस्या कुठे आहे?")}
-          </h2>
-        </div>
-      </div>
-      <p>
-        {c(
-          "Choose the taluka and tell us the exact spot. A city name alone may not be enough to locate the issue.",
-          "तालुका और समस्या की सटीक जगह बताएँ। केवल शहर का नाम पर्याप्त नहीं हो सकता।",
-          "तालुका आणि समस्येचे अचूक ठिकाण सांगा. केवळ शहराचे नाव पुरेसे नसू शकते.",
-        )}
-      </p>
+    <section
+      className="location-details"
+      aria-label={c(
+        "Enter incident location",
+        "घटना का स्थान लिखें",
+        "घटनेचे ठिकाण लिहा",
+      )}
+    >
       <form onSubmit={submit}>
         <div className="location-fields">
           <label>
@@ -165,7 +148,7 @@ export default function LocationDetails({
             {c("Exact address / place", "सटीक पता / स्थान", "अचूक पत्ता / ठिकाण")}
             <input
               value={place.address}
-              maxLength={500}
+              maxLength={160}
               disabled={busy}
               onChange={(e) => change("address", e.target.value)}
               placeholder={c(
@@ -179,7 +162,7 @@ export default function LocationDetails({
             {c("Nearby landmark", "पास की पहचान", "जवळची खूण")}
             <input
               value={place.landmark}
-              maxLength={300}
+              maxLength={160}
               disabled={busy}
               onChange={(e) => change("landmark", e.target.value)}
               placeholder={c(
@@ -205,15 +188,6 @@ export default function LocationDetails({
             <Landmark size={18} />
             {c("Save location details", "स्थान सहेजें", "ठिकाणाचे तपशील जतन करा")}
             <ArrowRight size={17} />
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy}
-            onClick={onGps}
-          >
-            <MapPin size={17} />
-            {c("Use current location", "वर्तमान स्थान", "सध्याचे ठिकाण")}
           </button>
         </div>
         <p className="caption">

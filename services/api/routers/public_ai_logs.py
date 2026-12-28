@@ -1,8 +1,12 @@
 """Public projections of workflow decisions. Never serialize internal records."""
+import os
+import re
+
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from .officer import _connect
 from nivaran_contracts.public_explanations import approved_explanation
+from services.tools.notice_read import verified_citations
 
 router = APIRouter(prefix="/api/public/ai-logs", tags=["public transparency"])
 MASK = "[REDACTED FOR CITIZEN SAFETY]"
@@ -24,9 +28,20 @@ FROM grievances g JOIN incidents i USING(incident_id)
 JOIN category_master c ON c.category_id=g.category_id
 LEFT JOIN talukas t ON t.taluka_id=g.taluka_id
 WHERE NOT g.is_historical
+  AND g.grievance_id=ANY(%s)
+  AND NOT EXISTS (
+      SELECT 1 FROM grievances member WHERE member.incident_id=i.incident_id
+          AND NOT member.grievance_id=ANY(%s)
+  )
 """
 FIELDS = ("grievance_code","incident_code","category_code","category_name","taluka_name",
           "routing_lane","status","is_privacy_shielded","total_pipeline_ms","created_at")
+
+def published_demo_cases():
+    return sorted({
+        code for value in os.getenv("NIVARAN_PUBLIC_DEMO_CASE_IDS", "").split(",")
+        if re.fullmatch(r"GRV-\d{4}-\d+", code := value.strip().upper(), flags=re.ASCII)
+    })
 
 
 def summary(row):
@@ -39,9 +54,13 @@ def summary(row):
 @router.get("/recent")
 def recent(response: Response, limit: int = Query(10, ge=1, le=10)):
     response.headers["Cache-Control"] = "no-store"
+    allowed = published_demo_cases()
+    if not allowed:
+        return {"grievances": []}
     with _connect() as db:
         db.read_only = True
-        rows=db.execute(PROJECTION+" ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT %s",(limit,)).fetchall()
+        rows=db.execute(PROJECTION+" ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT %s",
+                        (allowed,allowed,limit)).fetchall()
         return {"grievances":[summary(row) for row in rows]}
 
 
@@ -49,13 +68,15 @@ def recent(response: Response, limit: int = Query(10, ge=1, le=10)):
 def detail(code: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     code=code.lstrip("#")
-    if not code.upper().startswith(("INC-","GRV-")) or len(code)>64:
+    allowed = published_demo_cases()
+    if not allowed or not code.upper().startswith(("INC-","GRV-")) or len(code)>64:
         raise HTTPException(404,"Case not found")
     with _connect() as db:
         db.read_only = True
         row=db.execute(PROJECTION+"""
             AND (g.grievance_id=%s OR g.grievance_id=%s OR i.incident_code=%s OR i.incident_code=%s)
-            ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT 1""",(code,code.upper(),code,code.upper())).fetchone()
+            ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT 1""",
+            (allowed,allowed,code,code.upper(),code,code.upper())).fetchone()
         if not row:
             raise HTTPException(404,"Case not found")
         shield=row["is_privacy_shielded"]
@@ -166,6 +187,7 @@ def detail(code: str, response: Response):
                 item["rationale"] = planner_summary
                 if not shield and decision in {
                     "open_department_work_order","open_joint_work_order","handoff_to_human","auto_resolve_informational",
+                    "resolve_with_official_notice",
                 }:
                     item["proposed_action"] = decision
             elif action == "judge.apply":
@@ -175,6 +197,8 @@ def detail(code: str, response: Response):
                 )
         if shield:
             audit=[{**item,"model":None,"confidence":None,"intake_reply":None} for item in audit]
+        citations = verified_citations(db,row["grievance_code"]) if not shield and os.getenv("NIVARAN_OFFICIAL_NOTICES")=="1" else []
         return {"grievance":summary(row),"stages":stages,"sla_alerts":alerts,"judge_decisions":decisions,"audit":audit,
+                "official_notices":citations,
                 "planner_summary":planner_summary,"work_orders":work,
                 "advisory":"AI-Assisted Verification — Not Verified Fact"}

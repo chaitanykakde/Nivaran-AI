@@ -63,6 +63,9 @@ class Repository(ABC):
         """(department tasks, audit steps) used to build the citizen's timeline."""
         return [], []
 
+    def notice_citations(self, grievance_id: str) -> list[dict]:
+        return []
+
     # attachments
     def add_attachment(self, record: AttachmentRecord) -> AttachmentRecord:
         raise NotImplementedError

@@ -22,6 +22,11 @@ from domain.records import DraftRecord
 from security import new_relay_alias
 
 SENSITIVE_CATEGORY_IDS = frozenset({"C010", "C017", "C018", "C026", "C030"})
+_PIPE_ASSET = re.compile(r"\b(?:pipeline|water main|water pipe)\b|पा[इई]प", re.I)
+_PIPE_FAULT = re.compile(r"\b(?:leak\w*|burst)\b|गळत|गळती|लीक|रिसाव|फट|फुट", re.I)
+_ROAD_FAULT = re.compile(r"\b(?:potholes?|road damage|damaged road|collapsed road|damaged footpath|broken sidewalk)\b|खड्ड|सड़क टूट|रस्ता खराब", re.I)
+_LITTER = re.compile(r"\b(?:garbage|litter|rubbish)\b.{0,45}\b(?:piled up|dumped|accumulated)\b", re.I)
+_OTHER_SERVICE = re.compile(r"\b(?:ration|pds|fair price shop|kerosene|land record|mutation|satbara)\b|राशन|रेशन|फेरफार", re.I)
 
 _GENERIC_TALUKA_SUFFIXES = (
     " district",
@@ -236,6 +241,12 @@ class IntakeToolbox:
         category_id = patch.get("primary_category_id") or patch.get("category_id")
         if category_id:
             upgraded, _ = upgrade_category(str(category_id), draft.scrubbed_text)
+            source = draft.scrubbed_text or ""
+            if (upgraded in {"C001", "C002"} and _PIPE_ASSET.search(source)
+                and _PIPE_FAULT.search(source) and not _ROAD_FAULT.search(source)):
+                upgraded = "C003"
+            elif upgraded in {"C014", "C025"} and _LITTER.search(source) and not _OTHER_SERVICE.search(source):
+                upgraded = "C007"
             cat = self.catalog.get(upgraded)
             if cat:
                 draft.category_id = cat.category_id
@@ -272,12 +283,15 @@ class IntakeToolbox:
             if resolved["status"] == "MATCHED":
                 name = resolved["canonical_name"]
                 if draft.latitude is None:
-                    # The model may misread an id; the citizen's own words win.
-                    name = grounded_taluka(name, draft.scrubbed_text) or name
-                draft.broad_location_taluka = name
-                draft.taluka_id = self.catalog.taluka_id(name)
-                if "needs_location_triage" not in patch:
-                    draft.needs_location_triage = False
+                    # A proposed ID needs grounding in the citizen's text or a saved manual selection.
+                    source = resolve_taluka_query(draft.scrubbed_text or "", self.catalog)
+                    name = (grounded_taluka(name, draft.scrubbed_text)
+                            if source["status"] == "MATCHED" else draft.broad_location_taluka)
+                if name:
+                    draft.broad_location_taluka = name
+                    draft.taluka_id = self.catalog.taluka_id(name)
+                    if "needs_location_triage" not in patch:
+                        draft.needs_location_triage = False
             elif patch.get("needs_location_triage") or raw_taluka.upper() in {"NULL", "NONE", "UNKNOWN"}:
                 draft.broad_location_taluka = None
                 draft.taluka_id = None

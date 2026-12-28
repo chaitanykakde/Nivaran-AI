@@ -13,15 +13,17 @@ npm run preview
 CHROME_PATH="/path/to/chrome" npx playwright test
 ```
 
-Browser tests use intercepted API fixtures; they never create production grievances or send real email. The production website calls the existing same-origin `/api/*` endpoints. Local previews require fixtures or a configured development reverse proxy for API traffic.
+Browser tests use intercepted API fixtures; they never create production grievances or send real email. The production website calls the existing same-origin `/api/*` endpoints. Vite development and preview proxy API calls to `http://127.0.0.1:8000` by default. Set `NIVARAN_LOCAL_API` to use a different local FastAPI address.
 
 ## Features
 
-Localized landing content and five lazy image comparisons; login/signup/password reset; anonymous and confidential reporting; text-first intake; optional browser dictation into editable text; GPS and multiple photos; review/correction and explicit confirmation; downloadable receipts; account history/claiming; public/private tracking, department proof and confirm/dispute responses; email verification links.
+Localized landing content and five lazy image comparisons; login/signup/password reset; anonymous and confidential reporting; text-first intake; optional multilingual Deepgram or browser dictation into editable text; GPS and multiple photos; review/correction and explicit confirmation; downloadable receipts; account history/claiming; public/private tracking, private citizen photos, department proof, officer messages, and confirm/dispute responses; email verification links.
 
-No speech synthesis, automatic microphone use, audio upload, or new speech provider. Dictation availability depends on the browser, its speech service and microphone permissions. Typed chat always remains available.
+The chat displays location and photo controls when the intake API emits `REQUEST_LOCATION` and `REQUEST_IMAGES`. The API also decides when the draft is ready for review.
 
-Drafts stay in memory across client navigation. Account and receipt capabilities use session storage when available. Protected photo requests send authorization in headers; image URLs are restricted to the trusted API origin. Tokens never enter public status URLs.
+Dictation starts after the citizen presses the microphone button. When Deepgram is available, React streams supported browser recordings to `/api/speech/stt/live` and shows interim text. Stop completes the transcript. The app can retry the recording through `/api/speech/stt` if live streaming fails, or use browser dictation when backend STT is unavailable. Citizens review the editable text before sending. The speaker button on an assistant reply plays audio from `/api/speech/tts`. Enable Deepgram in the local API and grant the browser microphone permission to test both paths.
+
+Drafts stay in memory while the report is open. Account and receipt capabilities use session storage when available. Protected photo requests send authorization in headers; image URLs are restricted to the trusted API origin. Tokens never enter public status URLs.
 
 ## Deployment
 

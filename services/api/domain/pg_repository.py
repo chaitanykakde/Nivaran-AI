@@ -326,6 +326,12 @@ class PostgresRepository(Repository):
             ext_metadata=r.get("ext_metadata") or {},
         )
 
+    def notice_citations(self, grievance_id: str) -> list[dict]:
+        from services.tools.notice_read import verified_citations
+
+        with self._conn() as c:
+            return verified_citations(c,grievance_id)
+
     def case_activity(self, grievance_id: str) -> tuple[list[dict], list[dict]]:
         with self._conn() as c:
             tasks = c.execute(
@@ -333,6 +339,19 @@ class PostgresRepository(Repository):
                    FROM department_tasks WHERE grievance_id = %s ORDER BY created_at""",
                 (grievance_id,),
             ).fetchall()
+            from domain.incident_desk import enabled
+
+            if enabled():
+                orders = c.execute(
+                    """SELECT 'department_work' AS action_type,w.status AS work_order_status,
+                              w.due_at,w.created_at,w.updated_at,i.status AS incident_status
+                       FROM grievances g JOIN incidents i USING(incident_id)
+                       JOIN incident_work_orders w ON w.incident_id=i.incident_id AND w.work_round=i.work_round
+                       WHERE g.grievance_id=%s AND w.status<>'RETURNED' ORDER BY w.created_at""",
+                    (grievance_id,),
+                ).fetchall()
+                if orders:
+                    tasks = orders
             audit = c.execute(
                 "SELECT action, created_at FROM audit_logs WHERE grievance_id = %s ORDER BY created_at",
                 (grievance_id,),
@@ -569,8 +588,13 @@ class PostgresRepository(Repository):
             with self._conn() as c:
                 rows = c.execute(
                     """SELECT a.* FROM grievance_attachments a JOIN grievances g ON g.grievance_id=%s
-                       WHERE a.grievance_id=g.grievance_id AND a.incident_id IS NULL
-                          OR a.kind='resolution_proof' AND a.incident_id=g.incident_id
+                       WHERE (a.grievance_id=g.grievance_id AND a.incident_id IS NULL)
+                          OR (a.kind='resolution_proof' AND a.incident_id=g.incident_id AND EXISTS (
+                              SELECT 1 FROM incident_work_orders w JOIN incidents i USING(incident_id)
+                              WHERE w.id=a.work_order_id AND w.work_round=i.work_round
+                                AND w.status IN ('VERIFIED_PASS','WORK_COMPLETED')
+                                AND (g.disputed_at IS NULL OR a.uploaded_at>g.disputed_at)
+                          ))
                        ORDER BY a.uploaded_at""", (grievance_id,),
                 ).fetchall()
             return [self._row_to_attachment(row) for row in rows]

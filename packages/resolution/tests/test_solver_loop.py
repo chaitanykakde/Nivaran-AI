@@ -22,6 +22,12 @@ from nivaran_resolution.tasks import (
 )
 
 
+@pytest.fixture(autouse=True)
+def use_offline_plan(monkeypatch):
+    """These fixtures verify the deterministic solver regardless of local API keys."""
+    monkeypatch.setenv("RESOLUTION_AGENT_LLM", "0")
+
+
 def _solver():
     store = InMemoryResolutionStore()
     notifier = AuditNotifier()

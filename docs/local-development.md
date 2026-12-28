@@ -103,6 +103,8 @@ NIVARAN_LOCAL_SUBMISSION_OUTBOX=1 EMBEDDING_PROVIDER=mock python services/enrich
 python services/routing-worker/worker.py
 ```
 
+Keep the API, enrichment worker, and routing worker running together. With the API alone, filings are saved and the Addressal desk shows them under **Awaiting routing**. After routing they appear under the AI or human queue. Department desks show a case once that department receives a work order. Run the planner worker below when `NIVARAN_AGENT_WORKFLOW=1` so AI-lane cases can proceed.
+
 Run `python services/resolution-worker/worker.py` for a resolution batch.
 The authorized synthetic directory action requires `DEMO_RESOLUTION_ENABLED=1`
 and a recorded authorization for the fixture.
@@ -148,3 +150,72 @@ also carry an order submission version. Workers release database locks during
 model inference and revalidate those versions, the takeover fence, and the
 outbox lease before applying a result. The watchdog evaluates deadlines
 independently of both agents.
+
+### Release checks for incident handoffs and public demos
+
+- The Addressal SLA watchlist shows delayed routing, planning, dispatch,
+  department work, verification, and approval. An officer can requeue an
+  overdue job using the existing event. An overdue Judge submission can
+  move to manual Addressal review, which still requires approval.
+- Set `NIVARAN_PUBLIC_DEMO_CASE_IDS` to a comma-separated list of approved
+  synthetic grievance IDs. The public logs are empty by default. All
+  members of a shared incident must be on that list before publishing it.
+  Keep production trace visibility private in the observability provider.
+- Builds leave credential prefill off by default. Set `DEMO_LOGINS=1`
+  only for the synthetic deployment. Provision individual officer accounts
+  in the pilot environment and retire any existing shared demo accounts
+  before connecting real citizen records.
+- Run `python scripts/benchmark_intake_channels.py --url http://127.0.0.1:8008`
+  against an isolated API with real DeepSeek and Deepgram configuration.
+  The benchmark creates drafts and measures text and synthesized-voice
+  extraction without confirming or filing grievances.
+
+### Daily official notice collector
+
+Run the additive migrations against a local fixture PostgreSQL database, then
+enable `NIVARAN_OFFICIAL_NOTICES=1` in the local API and enrichment/Planner
+processes. The collector CLI checks for a numeric loopback database address.
+Run these commands from the repository root with the existing backend virtual
+environment and its packages installed.
+
+```bash
+export DATABASE_URL='postgresql://USER:PASSWORD@127.0.0.1:55433/nivaran_notices'
+export PYTHONPATH="$PWD:$PWD/services/api"
+.venv/bin/python packages/db/migrate.py
+.venv/bin/python services/notice-collector/worker.py fixtures
+.venv/bin/python services/notice-collector/worker.py serve
+```
+
+`fixtures` loads synthetic water rationing, transport fraud advisory, and
+ration e-KYC notices, plus tender and scanned-PDF review fixtures. Running it
+twice on the same IST day reuses unchanged content. The default `serve` mode
+processes officer jobs and schedules one fixture sync per IST day from 06:00.
+Uploads enter manual summary review in this offline mode. Use the Addressal
+desk's **Official notices** panel to request a sync, view run IDs, or upload and
+review a circular. Uploaded documents are downloadable only through the
+authenticated desk endpoint.
+
+For controlled source onboarding, `registry` seeds all D001–D020 mappings
+disabled. Review the exact feed hosts, permitted talukas and allowed departments
+before enabling any source row. The opt-in `serve --official` mode asks Gemini
+3.8 Flash to research the sites using hosted Google Search and URL Context.
+Gemini 3.6 Flash is the fallback. Set `NIVARAN_NOTICE_GEMINI_API_KEY` or
+`GEMINI_API_KEY`. The collector stores only results with a matching official
+tool citation, and new results enter notice review. Autonomous informational
+resolution requires both source permission and a verified eligible notice.
+Officer-reviewed uploads are advisory. Public trace access continues to use
+`NIVARAN_PUBLIC_DEMO_CASE_IDS`.
+
+To use direct DeepSeek hosted search for the collector, set
+`NIVARAN_NOTICE_PROVIDER=deepseek` and `NIVARAN_NOTICE_DEEPSEEK_API_KEY`.
+This setting applies only to notice research.
+
+Run the offline notice suite with a migrated and seeded `nivaran_notices` fixture
+database and a local API with the incident desks and agent workflow enabled:
+
+```bash
+export NIVARAN_NOTICE_TEST_DSN="$DATABASE_URL"
+export NIVARAN_NOTICE_TEST_URL=http://127.0.0.1:8015
+PYTHONPATH="$PYTHONPATH:$PWD/services/notice-collector" \
+  .venv/bin/python -m pytest -q -s services/notice-collector/tests
+```

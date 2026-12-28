@@ -110,6 +110,7 @@ def build_progress(case: Any, tasks: list[dict], audit: list[dict]) -> dict:
             t for t in tasks
             if t.get("status") in _OPEN_TASK or (t.get("created_at") and t["created_at"] >= disputed_at)
         ]
+    orders = [task for task in tasks if task.get("work_order_status")]
     inspections = [t for t in tasks if "inspect" in (t.get("action_type") or "")]
     works = [t for t in tasks if t not in inspections]
 
@@ -149,7 +150,18 @@ def build_progress(case: Any, tasks: list[dict], audit: list[dict]) -> dict:
     work = work_stage("work", works)
     if inspection:
         stages.append(inspection)
-    if work:
+    if orders:
+        statuses = {item["work_order_status"] for item in orders}
+        completed_orders = statuses <= {"VERIFIED_PASS", "WORK_COMPLETED", "WAIVED"}
+        updated = max(item["updated_at"] for item in orders)
+        stages.append({"key": "work", "state": "done" if completed_orders or finished else "current",
+                       "at": updated, "detail": "Revision requested by verifier" if "REVISION_REQUESTED" in statuses else None})
+        if "PENDING_VERIFICATION" in statuses and not finished:
+            stages[-1]["state"] = "done" if statuses <= {"PENDING_VERIFICATION", "VERIFIED_PASS", "WORK_COMPLETED", "WAIVED"} else "current"
+            stages.append({"key": "verification", "state": "current" if stages[-1]["state"] == "done" else "pending", "at": updated})
+        if completed_orders and not finished:
+            stages.append({"key": "addressal_approval", "state": "current", "at": updated})
+    elif work:
         stages.append(work)
     elif not finished:
         stages.append({"key": "work", "state": "pending", "at": None})

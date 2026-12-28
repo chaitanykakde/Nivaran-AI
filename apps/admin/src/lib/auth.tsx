@@ -1,11 +1,8 @@
 // ---------------------------------------------------------------------------
 // Auth context — holds the officer session (bearer token + role/scope).
 //
-// On load the console AUTO-AUTHENTICATES with a configured demo officer account
-// so the live data shows immediately with no manual login gating the test URL.
-// A manual login screen stays available as a fallback / to switch accounts.
-// The token is kept in React state and mirrored to sessionStorage so a reload
-// keeps the session without a round-trip.
+// The browser keeps the active officer in memory. Deployments may opt into
+// restoring the session after reload, or disable persistence for test account switching.
 // ---------------------------------------------------------------------------
 
 import {
@@ -19,7 +16,7 @@ import {
   type ReactNode,
 } from 'react'
 import { login as apiLogin } from './api'
-import { AUTO_LOGIN, DEMO_OFFICER } from './config'
+import { AUTO_LOGIN, DEMO_OFFICER, EPHEMERAL_OFFICER_SESSION } from './config'
 import type { Session } from './types'
 
 const STORAGE_KEY = 'nivaran-officer-session'
@@ -33,7 +30,7 @@ interface AuthValue {
   loginError: string | null
   isSuperAdmin: boolean
   isReadOnly: boolean
-  login: (username: string, password: string) => Promise<void>
+  login: (username: string, password: string) => Promise<Session>
   logout: () => void
   /** Call when an API returns 401/403 — clears the session. */
   onAuthError: () => void
@@ -43,6 +40,10 @@ const Ctx = createContext<AuthValue | null>(null)
 
 function loadStored(): Session | null {
   try {
+    if (EPHEMERAL_OFFICER_SESSION) {
+      sessionStorage.removeItem(STORAGE_KEY)
+      return null
+    }
     const raw = sessionStorage.getItem(STORAGE_KEY)
     return raw ? (JSON.parse(raw) as Session) : null
   } catch {
@@ -52,7 +53,7 @@ function loadStored(): Session | null {
 
 function store(session: Session | null) {
   try {
-    if (session) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+    if (session && !EPHEMERAL_OFFICER_SESSION) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session))
     else sessionStorage.removeItem(STORAGE_KEY)
   } catch {
     /* ignore */
@@ -64,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>(() => (loadStored() ? 'authed' : 'booting'))
   const [loginError, setLoginError] = useState<string | null>(null)
   const booted = useRef(false)
+  const loginAttempt = useRef(0)
 
   const apply = useCallback((s: Session | null) => {
     store(s)
@@ -74,19 +76,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (username: string, password: string) => {
       setLoginError(null)
+      const attempt = ++loginAttempt.current
       const res = await apiLogin(username, password)
-      apply({
+      if (attempt !== loginAttempt.current) throw new Error('This sign-in attempt was replaced.')
+      const next: Session = {
         token: res.token,
         role: res.role,
         department_id: res.department_id,
         taluka_scope: res.taluka_scope,
         username: res.username,
-      })
+      }
+      apply(next)
+      return next
     },
     [apply],
   )
 
   const logout = useCallback(() => {
+    loginAttempt.current++
     apply(null)
     setLoginError(null)
   }, [apply])

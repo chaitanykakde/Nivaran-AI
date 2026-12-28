@@ -6,6 +6,13 @@ from psycopg.rows import dict_row
 from nivaran_db.conn import connect
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="incident-metrics")
+_NOTICE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="official-notices")
+
+
+def start_notice_lookup(department, category, taluka):
+    from services.tools.notice_read import read_official_notices
+
+    return _NOTICE_POOL.submit(read_official_notices,department,category,taluka)
 
 
 def _query(sql, params):

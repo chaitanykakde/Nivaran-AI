@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from .verification import Confidence, Contract, Identifier, Note, VerificationBrief
+from .notices import NoticeResolution
 
 
 class Informational(Contract):
@@ -40,7 +41,7 @@ class Handoff(Contract):
     draft_brief: Note
 
 
-Tool = Annotated[Informational | Dispatch | Joint | Chronic | Handoff, Field(discriminator="tool")]
+Tool = Annotated[Informational | NoticeResolution | Dispatch | Joint | Chronic | Handoff, Field(discriminator="tool")]
 
 
 class PlannerResult(Contract):

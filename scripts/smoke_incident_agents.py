@@ -89,14 +89,16 @@ if scenario == "revision":
     call('POST',path+'/accept',headers=headers[first],json={})
     for attempt in (1,2):
         assert call('POST',path+'/complete',headers=headers[first],json={
-            'completion_note':'Synthetic missing-proof test'})['status']=='PENDING_VERIFICATION'
-        assert judge.run_once()
+            'completion_note':'Synthetic incomplete repair note'})['status']=='PENDING_VERIFICATION'
+        assert judge.run_once(fixture={'verdict':'REVISION_REQUESTED','confidence':.96,
+            'matched_items':[],'mismatch_reason':'The note does not document the repair.'})
         work=call('GET',path,headers=headers[first])['orders'][0]
         assert work['status']=='REVISION_REQUESTED' and work['verification_attempts']==attempt,work
-    call('POST',path+'/complete',409,headers=headers[first],json={'completion_note':'Try again'})
-    central=call('GET',f"/api/officer/incidents/{incident['incident_code']}",headers=officer('resolver'))
-    assert central['incident']['routing_lane']=='HUMAN_QUEUE'
-    print('PASS two missing-proof rejections with no model calls, Addressal escalation, and resubmit blocked',gid)
+    call('POST',path+'/complete',headers=headers[first],json={
+        'completion_note':'Repaired the defect and confirmed normal service in a field test.'})
+    assert judge.run_once(fixture={'verdict':'PASS','confidence':.98,'matched_items':['repair'],'mismatch_reason':None})
+    assert call('GET',path,headers=headers[first])['orders'][0]['status']=='VERIFIED_PASS'
+    print('PASS corrected completion note after two evidence-based revision requests',gid)
     raise SystemExit(0)
 for index,dept in enumerate((first,second)):
     path=base+str(orders[dept])

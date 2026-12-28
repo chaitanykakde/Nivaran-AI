@@ -15,6 +15,7 @@ SUPPORTED = ("en", "hi", "mr", "hinglish")
 
 QUESTIONS: dict[str, dict[str, str]] = {
     "en": {
+        "location_review": "Review your draft and submit it so an officer can help identify the exact location.",
         "describe": "Please describe your grievance in a sentence — what is the problem, and where is it?",
         "taluka": "Which taluka or area is this about?",
         "exact_place": "What is the exact place — the road, bus stand, apartment, area, or block?",
@@ -29,6 +30,7 @@ QUESTIONS: dict[str, dict[str, str]] = {
         ),
     },
     "hi": {
+        "location_review": "मसौदा जाँचकर जमा करें। एक अधिकारी सही स्थान की पहचान करने में मदद करेंगे।",
         "describe": "कृपया अपनी शिकायत एक वाक्य में बताएं — समस्या क्या है और कहाँ है?",
         "taluka": "यह किस तालुका या क्षेत्र की है?",
         "exact_place": "सटीक जगह क्या है — सड़क, बस स्टैंड, इमारत, इलाका या ब्लॉक?",
@@ -43,6 +45,7 @@ QUESTIONS: dict[str, dict[str, str]] = {
         ),
     },
     "mr": {
+        "location_review": "मसुदा तपासून सादर करा. नेमके ठिकाण शोधण्यासाठी अधिकारी मदत करतील.",
         # Natural, native-sounding Marathi. "तुमची" (conversational) + feminine
         # agreement for समस्या/तक्रार (…झाली/…तातडीची), and a locative taluka ask.
         "describe": "कृपया तुमची तक्रार एका वाक्यात सांगा — समस्या नेमकी काय आहे आणि ती कुठे आहे?",

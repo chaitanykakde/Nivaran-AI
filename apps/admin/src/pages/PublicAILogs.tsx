@@ -9,6 +9,7 @@ type Case = {
   created_at: string; category_name: string | null; taluka_name: string | null; is_privacy_shielded: boolean; total_pipeline_ms: number | null
 }
 type Trace = { grievance: Case; stages: {name:string; [key:string]:unknown}[];
+  official_notices?: {notice_id:string; revision:number; title:string; source_url:string}[];
   audit: {actor_type:string; action:string; stage:string; agent_explanation?:string[]; rationale?:string; proposed_action?:string; intake_decision?:string; intake_reply?:string; model?:string; confidence?:number; created_at:string}[];
   sla_alerts: {tier:string}[]; judge_decisions: {verdict:string|null;reason_code:string; confidence:number|null;verification_attempts:number;explanation:string}[]; planner_summary:string; work_orders:{department_id:string;status:string;proof_required:boolean;depends_on:string[]}[]; advisory:string }
 const readable = (text:unknown) => typeof text === 'string' && text ? text.replace(/_/g,' ') : 'Not recorded'
@@ -46,11 +47,11 @@ export default function PublicAILogs(){
           <label className="desk-field">Grievance or incident ID<input name="code" placeholder="GRV-… or INC-…" required maxLength={65}/></label>
           <button className="desk-primary">Find trace</button>
         </form>
-        <h2 className="mt-5">Last 10 grievances</h2>
-        <p className="desk-muted">Newest first. Select a grievance to open its trace.</p>
+        <h2 className="mt-5">Published demo cases</h2>
+        <p className="desk-muted">Newest first. Select a synthetic grievance to open its trace.</p>
         {recent?.error&&<p role="alert">{recent.error}</p>}
         {!recent&&<p role="status">Loading grievances…</p>}
-        {recent?.data?.grievances.length===0&&<p>No grievances to display.</p>}
+        {recent?.data?.grievances.length===0&&<p>No demo cases are published.</p>}
         {recent?.data?.grievances.map(item=><Link aria-current={code===item.grievance_code?'page':undefined} className="desk-small-row" key={item.grievance_code} to={'/public/ai-logs/'+item.grievance_code}>
           {item.is_privacy_shielded&&<ShieldCheck size={16}/>}<strong>{item.grievance_code}</strong><span>{readable(item.status)}</span><time className="desk-muted" dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
         </Link>)}
@@ -65,6 +66,12 @@ export default function PublicAILogs(){
             <p>{row.total_pipeline_ms==null?'Resolution elapsed time unavailable':`Resolution elapsed time ${(row.total_pipeline_ms/1000).toFixed(1)} s`}</p>
           </div>
           {row.is_privacy_shielded&&<div className="desk-notice desk-shield"><ShieldCheck size={20}/> Privacy shielded · Human review required</div>}
+          {!!trace.data.official_notices?.length && <article className="desk-card">
+            <h2>Verified notice citations</h2>
+            {trace.data.official_notices.map(notice => <p key={notice.notice_id}>
+              <a href={notice.source_url} target="_blank" rel="noopener noreferrer">{notice.title}</a> · Revision {notice.revision}
+            </p>)}
+          </article>}
           {trace.data.stages.map(stage=><article className="desk-card" key={stage.name}><h2>{stage.name}</h2>
             <dl>{Object.entries(stage).filter(([key,value])=>key!=='name'&&value!==null).map(([key,value])=><div className="desk-small-row" key={key}><dt>{readable(key)}</dt><dd>{typeof value==='boolean'?(value?'Yes':'No'):readable(String(value))}</dd></div>)}</dl>
           </article>)}

@@ -486,7 +486,8 @@ class ResolutionSolver:
         # SATISFIED / CONFIRM.
         grievance = self._store.get_grievance(grievance_id) or {}
         entry = self.get_resolution_playbook(grievance.get("category_id"))
-        if entry is None or not entry.ai_closeable or grievance.get("sensitive") or grievance.get("identity_hiding"):
+        if (entry is None or not entry.ai_closeable or grievance.get("sensitive")
+            or grievance.get("identity_hiding") or grievance.get("routing_lane") == LANE_HUMAN):
             self.send_to_human_review(grievance_id, reason_code="HUMAN_CLOSE_REQUIRED")
             return self._store.get_grievance(grievance_id) or {}
         return self.close_ticket(grievance_id, actor=ACTOR_AI_SYSTEM, ai_auto_closed=True)

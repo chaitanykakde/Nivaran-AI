@@ -15,12 +15,14 @@ from domain import incident_desk as desk
 from domain.citizen_auth import optional_citizen
 from guards.officer_auth import OfficerPrincipal, require_officer
 from security import scrub_text
+from services.tools.proof_policy import available_proof, proof_context, requires_proof
+from services.tools.handoffs import HANDOFF
 from .officer import _connect
 
 router = APIRouter(tags=["incident desks"])
 P = Annotated[OfficerPrincipal, Depends(require_officer)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1500)]
-Desk = Literal["human-queue", "ai-handled", "sensitive-disputes", "sla-watchlist", "joint-orders"]
+Desk = Literal["human-queue", "ai-handled", "sensitive-disputes", "sla-watchlist", "joint-orders", "pending-intake"]
 OrderFilter = Literal["all", "disputed", "sla_at_risk", "in_progress", "completed"]
 ADVISORY = "AI-Assisted — Not Verified Fact"
 
@@ -92,7 +94,9 @@ SELECT i.*, c.category, c.sla_days,
        COALESCE(m.protected,false) OR i.is_private_isolated AS protected,
        COALESCE(m.disputed,false) AS disputed,
        COALESCE(m.unmapped,false) OR i.taluka_id='UNMAPPED' AS unmapped,
-       m.receipts, m.citizen_outcome, m.trace_url,
+       m.receipts, m.citizen_outcome, m.trace_url, m.latest_submitted_at,
+       handoff.stage AS handoff_stage, handoff.since AS handoff_since,
+       coalesce(handoff_deadline.due <= now(),false) AS handoff_delayed,
        EXTRACT(EPOCH FROM i.sla_deadline-now()) / 3600 AS remaining_hours,
        h.average_hours AS historical_department_hours,
        CASE WHEN i.sla_deadline <= now() THEN 'BREACHED'
@@ -109,7 +113,8 @@ JOIN LATERAL (
            bool_or(status IN ('DISPUTED','REOPENED') OR routing_reason_code='DISPUTE_REOPEN') AS disputed,
            bool_or(needs_location_triage OR taluka_id IS NULL) AS unmapped,
            (array_agg(priority ORDER BY array_position(ARRAY['CRITICAL','HIGH','MEDIUM','LOW'],priority::text)))[1] AS priority,
-           jsonb_agg(jsonb_build_object('grievance_id',grievance_id,'status',status) ORDER BY grievance_id) AS receipts,
+           jsonb_agg(jsonb_build_object('grievance_id',grievance_id,'status',status) ORDER BY submitted_at DESC,grievance_id DESC) AS receipts,
+           max(submitted_at) AS latest_submitted_at,
            CASE WHEN bool_or(status IN ('DISPUTED','REOPENED') OR routing_reason_code='DISPUTE_REOPEN') THEN 'DISPUTED'
                 WHEN bool_and(citizen_feedback='SATISFIED') THEN 'CONFIRMED' ELSE 'PENDING' END AS citizen_outcome,
            max(langfuse_trace_url) AS trace_url
@@ -120,22 +125,23 @@ LEFT JOIN LATERAL (
     FROM grievances WHERE responsible_department_id=i.department_id AND is_historical AND NOT sensitive
        AND NOT identity_hiding AND NOT precedent_excluded AND resolved_at>submitted_at
 ) h ON true
-"""
+""" + HANDOFF
 
 
 @router.get("/api/officer/incidents/{queue}", include_in_schema=False)
 def queue_or_detail(
     queue: str, p: P, department_id: str | None = None, priority: str | None = None,
     status: str | None = None, unmapped_only: bool = False, search: str = Query("", max_length=100),
-    limit: int = Query(100, ge=1, le=200),
+    limit: int = Query(100, ge=1, le=200), sort: Literal["newest", "deadline"] | None = None,
 ):
     desk.central(p)
     scopes = {
         "human-queue": "routing_lane='HUMAN_QUEUE' AND NOT protected AND NOT disputed AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
         "ai-handled": "routing_lane='AI_LANE'",
         "sensitive-disputes": "routing_lane='HUMAN_QUEUE' AND (protected OR disputed)",
-        "sla-watchlist": "sla_risk<>'ON_TRACK' AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
+        "sla-watchlist": "(handoff_delayed OR sla_risk<>'ON_TRACK') AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
         "joint-orders": "joint_work_order",
+        "pending-intake": "routing_lane IS NULL AND provisional",
     }
     with _connect() as db:
         if queue not in scopes:
@@ -149,12 +155,21 @@ def queue_or_detail(
                 params.append(value)
         if unmapped_only:
             filters.append("unmapped")
-        if search:
-            filters.append("(incident_code ILIKE %s OR receipts::text ILIKE %s OR taluka_id ILIKE %s)")
-            params.extend([f"%{search.strip('#')}%"] * 3)
+        needle = search.strip().lstrip("#").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        if needle:
+            filters.append("""(incident_code ILIKE %s OR EXISTS (
+                SELECT 1 FROM grievances g LEFT JOIN talukas t ON t.taluka_id=g.taluka_id
+                WHERE g.incident_id=queue.incident_id AND NOT g.is_historical
+                  AND (g.grievance_id ILIKE %s OR t.taluka_name ILIKE %s
+                       OR g.broad_location_locality ILIKE %s OR g.nearby_landmark ILIKE %s)
+            ))""")
+            params.extend([f"%{needle}%"] * 5)
+        order = "latest_submitted_at DESC NULLS LAST,incident_code DESC"
+        if sort == "deadline" or (sort is None and queue == "sla-watchlist"):
+            order = "sla_deadline NULLS LAST," + order
         rows = db.execute(
             "SELECT * FROM (" + _INCIDENTS + ") queue WHERE " + " AND ".join(filters)
-            + " ORDER BY sla_deadline LIMIT %s", (*params, limit),
+            + " ORDER BY " + order + " LIMIT %s", (*params, limit),
         ).fetchall()
         for row in rows:
             if queue == "ai-handled":
@@ -288,7 +303,7 @@ def triage(code: str, req: Triage, p: P):
 def dispatch(code: str, req: Dispatch, p: P):
     with _connect() as db:
         i=desk.central_incident(db,code,p,write=True)
-        return {"orders":desk.add_orders(db,i,p,[req.department_id],req.instructions,req.is_redacted,req.proof_required)}
+        return {"orders":desk.add_orders(db,i,p,[req.department_id],req.instructions,req.is_redacted)}
 
 
 @router.post("/api/officer/incidents/{code}/joint-work-order")
@@ -297,7 +312,7 @@ def joint(code: str, req: JointDispatch, p: P):
         raise HTTPException(422,"Choose distinct executing departments; D020 coordinates")
     with _connect() as db:
         i=desk.central_incident(db,code,p,write=True)
-        return {"orders":desk.add_orders(db,i,p,req.departments,req.instructions,False,req.proof_required)}
+        return {"orders":desk.add_orders(db,i,p,req.departments,req.instructions,False)}
 
 
 @router.post("/api/officer/incidents/{code}/transfer")
@@ -363,17 +378,113 @@ def reminder(code: str, p: P):
         return {"recorded":True}
 
 
+@router.post("/api/officer/incidents/{code}/retry-handoff")
+def retry_handoff(code: str, req: Reason, p: P):
+    with _connect() as db:
+        incident = desk.central_incident(db, code, p, write=True)
+        projection = db.execute(
+            "SELECT handoff_stage,handoff_delayed FROM (" + _INCIDENTS + ") q WHERE q.incident_id=%s",
+            (incident["incident_id"],),
+        ).fetchone()
+        if not projection["handoff_delayed"]:
+            raise HTTPException(409, "This handoff is still within its processing window")
+        stage = projection["handoff_stage"]
+        jobs = db.execute(
+            """WITH jobs AS (
+                   SELECT e.event_id FROM outbox_events e
+                   WHERE (e.status='FAILED' OR (e.status='PENDING' AND e.next_attempt_at>now())
+                          OR (%(stage)s='ROUTING' AND
+                              ((e.event_type='ROUTE_READY' AND e.relayed_at<=now()-interval '5 minutes')
+                               OR (e.event_type='grievance.submitted' AND e.status='SENT'
+                                   AND e.sent_at<=now()-interval '5 minutes'
+                                   AND NOT EXISTS (SELECT 1 FROM outbox_events next_job
+                                       WHERE next_job.aggregate_id=e.aggregate_id AND next_job.event_type='ROUTE_READY')))))
+                     AND (e.claim_until IS NULL OR e.claim_until<=now())
+                     AND (
+                         (%(stage)s='ROUTING' AND e.event_type IN ('grievance.submitted','ROUTE_READY')
+                           AND EXISTS (SELECT 1 FROM grievances g WHERE g.grievance_id=e.aggregate_id
+                                       AND g.incident_id=%(iid)s AND NOT g.is_historical))
+                         OR (e.aggregate_id=%(iid)s::text AND e.payload->>'work_round'=%(round)s::text
+                           AND e.payload->>'workflow_version'=%(version)s::text AND
+                           ((%(stage)s='PLANNING' AND e.event_type='INCIDENT_PLANNER_REQUESTED')
+                            OR (%(stage)s='VERIFICATION' AND e.event_type='WORK_ORDER_SUBMITTED'
+                              AND EXISTS (SELECT 1 FROM incident_work_orders w WHERE w.incident_id=%(iid)s
+                                  AND w.id::text=e.payload->>'work_order_id' AND w.work_round=%(round)s
+                                  AND w.submission_version::text=e.payload->>'submission_version'
+                                  AND w.status='PENDING_VERIFICATION'))))
+                     )
+                   FOR UPDATE OF e SKIP LOCKED
+               )
+               UPDATE outbox_events e SET status='PENDING',next_attempt_at=now(),retry_count=0,
+                   claim_until=NULL,claim_token=NULL,relayed_at=NULL,sent_at=NULL
+               FROM jobs WHERE e.event_id=jobs.event_id RETURNING e.event_id""",
+            {"stage": stage, "iid": incident["incident_id"], "round": incident["work_round"],
+             "version": incident["workflow_version"]},
+        ).fetchall()
+        if not jobs:
+            raise HTTPException(409, "No delayed, retryable job was found. Active or ready jobs can run normally.")
+        desk.audit(db, incident, p, "incident_retry_handoff", stage=stage,
+                   reason=scrub_text(req.reason), jobs=len(jobs))
+        return {"retried": len(jobs)}
+
+
+@router.post("/api/officer/incidents/{code}/review-delayed-verification")
+def review_delayed_verification(code: str, req: Reason, p: P):
+    with _connect() as db:
+        incident = desk.central_incident(db, code, p, write=True)
+        if incident["status"] not in ("WAITING_ON_DEPT", "PARTIALLY_RESOLVED"):
+            raise HTTPException(409, "This incident no longer has an active verification handoff")
+        iid, work_round = incident["incident_id"], incident["work_round"]
+        orders = db.execute(
+            """UPDATE incident_work_orders w
+               SET status='WORK_COMPLETED',completion_note=s.completion_note,updated_at=now()
+               FROM work_order_submissions s
+               WHERE w.incident_id=%s AND w.work_round=%s AND w.status='PENDING_VERIFICATION'
+                 AND w.updated_at <= now()-interval '5 minutes' AND s.work_order_id=w.id
+                 AND s.submission_version=w.submission_version
+               RETURNING w.id""", (iid, work_round),
+        ).fetchall()
+        if not orders:
+            raise HTTPException(409, "No current submission is overdue for verification")
+        if all(order["status"] in ("WORK_COMPLETED", "VERIFIED_PASS", "WAIVED")
+               for order in desk.work_orders(db, iid, work_round)):
+            desk.mark_ready_for_approval(db, iid)
+        desk.audit(db, incident, p, "incident_review_delayed_verification",
+                   reason=scrub_text(req.reason), orders=[str(order["id"]) for order in orders])
+        return {"available_for_human_review": len(orders)}
+
+
 @router.get("/api/officer/department/work-orders")
-def inbox(p: P, filter: OrderFilter="all", limit: int=Query(100,ge=1,le=200)):
+def inbox(
+    p: P, filter: OrderFilter="all", limit: int=Query(100,ge=1,le=200),
+    status: str | None = None, search: str = Query("", max_length=100),
+    sort: Literal["newest", "deadline"] | None = None,
+):
     desk.department(p)
-    extra={
+    filters=[{
         "all":"true","disputed":"disputed","sla_at_risk":"due_at <= now()+interval '48 hours' AND status NOT IN ('WORK_COMPLETED','WAIVED')",
         "in_progress":"status IN ('IN_PROGRESS','PARTIALLY_RESOLVED')","completed":"status='WORK_COMPLETED'",
-    }[filter]
+    }[filter]]
+    params = [p.department_id,p.taluka_scope,p.taluka_scope]
+    if status:
+        filters.append("status::text=%s")
+        params.append(status)
+    needle = search.strip().lstrip("#").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    if needle:
+        filters.append("""(incident_code ILIKE %s OR (NOT q.is_redacted AND EXISTS (
+            SELECT 1 FROM grievances g WHERE g.incident_id=q.incident_id AND NOT g.is_historical
+              AND g.grievance_id ILIKE %s
+        )))""")
+        params.extend([f"%{needle}%"] * 2)
+    order = "COALESCE(latest_submitted_at,created_at) DESC,id DESC"
+    if sort == "deadline" or (sort is None and filter == "sla_at_risk"):
+        order = "due_at NULLS LAST," + order
     with _connect() as db:
         rows=db.execute(
             """SELECT * FROM (
                 SELECT w.*, i.incident_code,
+                (SELECT max(g.submitted_at) FROM grievances g
+                 WHERE g.incident_id=i.incident_id AND NOT g.is_historical) AS latest_submitted_at,
                 (SELECT max(a.created_at) FROM audit_logs a WHERE a.incident_id=i.incident_id
                  AND a.action='officer.sla_reminder' AND a.metadata->>'work_round'=w.work_round::text) AS sla_reminded_at,
                 EXISTS(SELECT 1 FROM grievances g WHERE g.incident_id=i.incident_id AND g.disputed_at IS NOT NULL) AS disputed,
@@ -383,8 +494,8 @@ def inbox(p: P, filter: OrderFilter="all", limit: int=Query(100,ge=1,le=200)):
                 FROM incident_work_orders w JOIN incidents i USING (incident_id)
                 WHERE w.department_id=%s AND (%s::text IS NULL OR w.taluka_id=%s)
                    AND w.work_round=i.work_round AND w.status<>'RETURNED'
-            ) q WHERE """+extra+" ORDER BY disputed DESC,due_at LIMIT %s",
-            (p.department_id,p.taluka_scope,p.taluka_scope,limit),
+            ) q WHERE """+" AND ".join(filters)+" ORDER BY "+order+" LIMIT %s",
+            (*params,limit),
         ).fetchall()
     return {"orders":rows}
 
@@ -395,6 +506,9 @@ def work_detail(order_id: UUID, p: P):
         w=desk.order(db,order_id,p)
         i=desk.incident(db,w["incident_code"])
         projection = {**w,"is_redacted":w["is_redacted"] or (desk.protected(db,i) and not p.can_view_sensitive)}
+        context = proof_context(db, w["incident_id"])
+        projection["proof_required"] = requires_proof(context)
+        projection["proof_ready"] = bool(available_proof(db, order_id, context["disputed_at"]))
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
             verdict = db.execute(
                 """SELECT judge_verdict FROM work_order_submissions WHERE work_order_id=%s
@@ -416,7 +530,7 @@ def transition(db, w, p, state, column, note, allowed):
         if db.execute(
             """SELECT 1 FROM work_order_dependencies d JOIN incident_work_orders predecessor
                ON predecessor.id=d.predecessor_id WHERE d.successor_id=%s
-               AND predecessor.status NOT IN ('VERIFIED_PASS','WAIVED')""",(w["id"],),
+               AND predecessor.status NOT IN ('VERIFIED_PASS','WORK_COMPLETED','WAIVED')""",(w["id"],),
         ).fetchone():
             raise HTTPException(409,"A prerequisite department has outstanding work")
     db.execute(f"UPDATE incident_work_orders SET status=%s,{column}=%s,updated_at=now() WHERE id=%s",
@@ -492,11 +606,8 @@ def complete(order_id: UUID, req: Complete, p: P):
             from services.tools.submissions import submit
 
             return submit(db,w,req.completion_note)
-        fresh=db.execute("SELECT max(disputed_at) AS after FROM grievances WHERE incident_id=%s",(w["incident_id"],)).fetchone()["after"]
-        if (fresh or w["proof_required"]) and not db.execute(
-            """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
-               AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",(order_id,fresh,fresh),
-        ).fetchone():
+        context = proof_context(db, w["incident_id"])
+        if requires_proof(context) and not available_proof(db, order_id, context["disputed_at"]):
             raise HTTPException(409,"Upload fresh After-Repair proof for this work order")
         result=transition(db,w,p,"WORK_COMPLETED","completion_note",req.completion_note,{"IN_PROGRESS","PARTIALLY_RESOLVED"})
         db.execute("UPDATE incident_work_orders SET completed_at=now() WHERE id=%s",(order_id,))
@@ -528,7 +639,11 @@ def waive(order_id: UUID, req: Reason, p: P):
         w=next((o for o in desk.work_orders(db,i["incident_id"],i["work_round"]) if o["id"]==order_id),None)
         if not w or not w["joint_work_order_id"] or i["status"]!="WAITING_ON_DEPT":
             raise HTTPException(409,"Waive a current joint sub-task before approval")
-        return transition(db,w,p,"WAIVED","waive_reason",req.reason,{"ASSIGNED","IN_PROGRESS","PARTIALLY_RESOLVED"})
+        result = transition(db,w,p,"WAIVED","waive_reason",req.reason,{"ASSIGNED","IN_PROGRESS","PARTIALLY_RESOLVED","REVISION_REQUESTED"})
+        orders = desk.work_orders(db, i["incident_id"], i["work_round"])
+        if all(order["status"] in ("WORK_COMPLETED", "VERIFIED_PASS", "WAIVED") for order in orders):
+            desk.mark_ready_for_approval(db, i["incident_id"])
+        return result
 
 
 def thread_scope(db, code, principal, work_order_id):

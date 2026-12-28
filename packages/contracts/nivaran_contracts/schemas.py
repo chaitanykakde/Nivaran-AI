@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from .notices import VerifiedNotice
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from .enums import (
@@ -79,7 +81,11 @@ class EditRequest(BaseModel):
 
     category_id: CategoryCode | None = None
     broad_location_locality: str | None = None
+    broad_location_taluka: str | None = Field(default=None, max_length=120)
+    address: str | None = Field(default=None, max_length=160)
+    nearby_landmark: str | None = Field(default=None, max_length=160)
     urgency: Urgency | None = None
+    privacy_requested: bool = False
     scrubbed_summary: str | None = None
 
 
@@ -178,7 +184,9 @@ class GrievanceStatusResponse(BaseModel):
     routing_lane: str | None = None
     solver_path: str | None = None
     incident_code: str | None = None
+    citizen_photos: list[ResolutionPhotoSummary] = Field(default_factory=list)
     resolution_photos: list[ResolutionPhotoSummary] = Field(default_factory=list)
+    official_notices: list[VerifiedNotice] = Field(default_factory=list)
     current_stage: str | None = None
     stages: list[CaseStage] = Field(default_factory=list)
     expected_by: datetime | None = None

@@ -21,10 +21,10 @@ const VIEWS = [
 
 // Every case, including finished ones. Each row opens the full record.
 export default function Cases() {
-  const { t } = useI18n()
+  const { t, statusLabel } = useI18n()
   const { session, isSuperAdmin } = useAuth()
   const central = isSuperAdmin || session?.role === "RESOLVING_OFFICER"
-  const { catLabel, deptName, talukaName, departments } = useReference()
+  const { catLabel, deptName, talukaName, departments, categories, talukas } = useReference()
   const [params, setParams] = useSearchParams()
   const handling = params.get('handling') ?? ''
   const atRisk = params.get('sla_at_risk') === 'true'
@@ -32,7 +32,7 @@ export default function Cases() {
   const q = params.get('q') ?? ''
   const department = params.get('department_id') ?? ''
   const page = Math.max(0, Number(params.get('page') ?? 0) || 0)
-  const [typed, setTyped] = useState(q)
+  const [debouncedSearch, setDebouncedSearch] = useState(q)
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params)
@@ -42,14 +42,12 @@ export default function Cases() {
     setParams(next, { replace: true })
   }
   useEffect(() => {
-    if (typed === q) return
-    const timer = setTimeout(() => set('q', typed), 350)
+    const timer = setTimeout(() => setDebouncedSearch(q), 350)
     return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typed])
+  }, [q])
 
   const query = new URLSearchParams({ view, limit: String(PAGE), offset: String(page * PAGE) })
-  if (q) query.set('q', q)
+  if (debouncedSearch) query.set('q', debouncedSearch)
   if (central && handling) query.set('handling', handling)
   if (atRisk) query.set('sla_at_risk', 'true')
   if (department) query.set('department_id', department)
@@ -102,8 +100,9 @@ export default function Cases() {
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
           <input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
+            value={q}
+            onChange={(e) => set('q', e.target.value)}
+            maxLength={80}
             placeholder="Search #GRV, #INC or words in the complaint"
             aria-label="Search cases"
             className="input w-full pl-9"
@@ -122,6 +121,23 @@ export default function Cases() {
             </option>
           ))}
         </select>
+        <select aria-label={t.filters.category} value={params.get('category_id') ?? ''} onChange={e => set('category_id', e.target.value)} className="input w-auto max-w-[220px]">
+          <option value="">All categories</option>
+          {categories.map(category => <option key={category.category_id} value={category.category_id}>{category.label}</option>)}
+        </select>
+        <select aria-label={t.filters.taluka} value={params.get('taluka_id') ?? ''} onChange={e => set('taluka_id', e.target.value)} className="input w-auto max-w-[160px]">
+          <option value="">All talukas</option>
+          {talukas.map(taluka => <option key={taluka.taluka_id} value={taluka.taluka_id}>{taluka.taluka_name}</option>)}
+        </select>
+        <select aria-label={t.filters.status} value={params.get('status') ?? ''} onChange={e => set('status', e.target.value)} className="input w-auto max-w-[200px]">
+          <option value="">Any status</option>
+          {(['SUBMITTED','IN_REVIEW','WAITING_ON_DEPT','RESOLVED_PENDING_ACK','DISPUTED','REOPENED','RESOLVED','CLOSED'] as const).map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}
+        </select>
+        {params.size > 0 && <button type="button" className="btn-ghost" onClick={() => {
+          setDebouncedSearch('')
+          setParams(new URLSearchParams(), { replace: true })
+        }}>Clear filters</button>}
+
       </div>
 
       {error && !data ? (
@@ -167,6 +183,9 @@ export default function Cases() {
                 <div className="hidden shrink-0 text-right text-[11px] text-zinc-500 sm:block">
                   {c.submitted_at && <div>Submitted {formatDateTime(c.submitted_at)}</div>}
                   {c.resolved_at && <div>Resolved {formatDateTime(c.resolved_at)}</div>}
+                  {c.sla_due_at && !c.is_historical && !['RESOLVED','RESOLVED_PENDING_ACK','CLOSED'].includes(c.status) && (
+                    <div className="font-medium">SLA due {formatDateTime(c.sla_due_at)}</div>
+                  )}
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
               </Link>

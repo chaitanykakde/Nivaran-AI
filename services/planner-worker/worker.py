@@ -1,4 +1,6 @@
 """Claim one planner job, infer outside a transaction, and fence the result."""
+import logging
+
 from psycopg.rows import dict_row
 
 from agents.planner.service import plan
@@ -8,7 +10,9 @@ from nivaran_contracts.messaging import IncidentWorkflowEvent
 from nivaran_db.conn import connect
 from services.tools.incident_actions import apply_plan, audit, handoff
 from services.tools.outbox import claim, fence, finish
+from services.tools.proof_policy import proof_context, requires_proof
 
+logger = logging.getLogger(__name__)
 
 def run_once(*, fixture=None):
     with connect() as db:
@@ -51,13 +55,22 @@ def run_once(*, fixture=None):
                 """SELECT a.entry_id FROM demo_resolution_authorizations a JOIN grievances g USING(grievance_id)
                    WHERE g.incident_id=%s AND a.applied_at IS NULL""",(event.incident_id,),
             ).fetchall()
+        snapshot = dict((incident_context or {}).get("enrichment_snapshot") or {})
+        official_notices = snapshot.pop("official_notices",[]) if os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1" else []
+        if incident_context:
+            incident_context["enrichment_snapshot"] = snapshot
+        # URLs are delivered from database evidence after execution, never through the model.
+        official_notices = [{key:value for key,value in item.items() if key != "source_url"} for item in official_notices]
         context={"members":members,"department_ids":[row["department_id"] for row in catalog],
                  "precedents":precedents,"images":[row["intake_image_summary"] for row in photos],
-                 "incident":incident_context,"informational_reference_ids":[row["entry_id"] for row in references]}
+                 "incident":incident_context,"informational_reference_ids":[row["entry_id"] for row in references],
+                 "photo_required":requires_proof(proof_context(db,event.incident_id)),
+                 "official_notices":official_notices}
 
     try:
         result,usage=plan(context,fixture=fixture)
-    except Exception:
+    except Exception as exc:
+        logger.warning("Planning failed for incident %s (%s)", event.incident_id, type(exc).__name__)
         result,usage=None,Usage("unavailable",None,None)
     if result:
         generation(event.incident_id,"planner",usage,{"reason_code":result.reason_code,"confidence":result.confidence})

@@ -335,6 +335,7 @@ def test_taluka_id_patch_resolves_t015():
         idempotency_key="WEB:1",
         created_at=datetime.now(timezone.utc),
     )
+    draft.scrubbed_text = "The pipeline leaks near Shivaji Chowk in Nanded taluka."
     result = box.update_draft(
         draft,
         {
@@ -348,6 +349,16 @@ def test_taluka_id_patch_resolves_t015():
     assert result["taluka_id"] == "T015"
     assert draft.address == "Shivaji Chowk"
     assert draft.nearby_landmark == "Shivaji Chowk"
+
+
+def test_agent_cannot_supply_a_taluka_missing_from_the_citizen_report():
+    box = IntakeToolbox(InMemoryRepository())
+    draft = DraftRecord(draft_id="d2", channel="WEB", idempotency_key="WEB:2",
+                        created_at=datetime.now(timezone.utc))
+    draft.scrubbed_text = "मुकेले तालुका में शिवाजी चौक के पास पानी की पाइपलाइन फट गई है।"
+    result = box.update_draft(draft, {"taluka_id": "T015", "primary_category_id": "C003"})
+    assert result["taluka"] is None
+    assert result["taluka_id"] is None
 
 
 def test_taluka_asked_once_then_unmapped():

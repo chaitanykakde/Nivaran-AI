@@ -36,6 +36,7 @@ export type Draft = {
   missing_required_fields?: string[];
   draft_card: Card;
   attachments?: Attachment[];
+  needs_location_triage?: boolean;
 };
 export type CaseStage = {
   key: string;
@@ -52,6 +53,14 @@ export type CaseStatus = {
   scrubbed_summary?: string;
   current_stage?: string;
   stages?: CaseStage[];
+  official_notices?: {
+    notice_id: string;
+    revision: number;
+    title: string;
+    summary_en: string;
+    citizen_next_steps: string[];
+    source_url: string;
+  }[];
   resolution_attachments?: Attachment[];
   attachments?: Attachment[];
   [key: string]: unknown;
@@ -63,6 +72,12 @@ export type Receipt = {
   category_label?: string;
   responsible_department_id?: string;
   [key: string]: unknown;
+};
+export type CaseMessage = {
+  id: string;
+  sender_role: string;
+  body: string;
+  created_at: string;
 };
 export type Account = { token: string; email: string; expires_at?: string };
 export class ApiError extends Error {
@@ -92,15 +107,21 @@ export class CitizenApi {
       auth?: boolean;
       method?: string;
       query?: Record<string, string>;
+      headers?: Record<string, string>;
+      signal?: AbortSignal;
     } = {},
   ): Promise<T> {
     const q = options.query ? `?${new URLSearchParams(options.query)}` : "";
-    const headers = new Headers();
+    const headers = new Headers(options.headers);
     if (options.auth && this.token)
       headers.set("Authorization", `Bearer ${this.token}`);
-    if (body !== undefined && !(body instanceof FormData))
+    if (body instanceof Blob) headers.set("Content-Type", body.type);
+    else if (body !== undefined && !(body instanceof FormData))
       headers.set("Content-Type", "application/json");
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) abort();
     const timer = setTimeout(() => controller.abort(), 45000);
     try {
       const response = await this.transport(`${this.base}${path}${q}`, {
@@ -109,7 +130,7 @@ export class CitizenApi {
         body:
           body === undefined
             ? undefined
-            : body instanceof FormData
+            : body instanceof FormData || body instanceof Blob
               ? body
               : JSON.stringify(body),
         signal: controller.signal,
@@ -136,7 +157,37 @@ export class CitizenApi {
       throw error;
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
     }
+  }
+  speechStatus() {
+    return this.request<{ available: boolean; live?: boolean }>(
+      "/api/speech/status",
+    );
+  }
+  transcribe(audio: Blob, language: string) {
+    return this.request<{ transcript: string; language: string }>(
+      "/api/speech/stt",
+      audio,
+      { query: { language_hint: language } },
+    );
+  }
+  messages(id: string, receipt: string) {
+    return this.request<{ messages: CaseMessage[] }>(
+      `/api/grievances/${caseId(id)}/messages`,
+      undefined,
+      {
+        auth: true,
+        headers: receipt ? { "X-Case-Receipt": receipt } : undefined,
+      },
+    );
+  }
+  sendMessage(id: string, body: string, receipt: string) {
+    return this.request(
+      `/api/grievances/${caseId(id)}/messages`,
+      { body, ...(receipt ? { receipt_token: receipt } : {}) },
+      { auth: true },
+    );
   }
   async login(email: string, password: string, create = false) {
     if (create) await this.request("/api/citizen/signup", { email, password });
@@ -161,19 +212,103 @@ export class CitizenApi {
       { auth: true },
     );
   }
-  start(text: string, language: string, anonymous: boolean, privacy: boolean) {
+  start(
+    text: string,
+    language: string,
+    anonymous: boolean,
+    privacy: boolean,
+    transcriptSource = "client_stt",
+  ) {
     return this.request<Draft>(
       "/api/intake/session/start",
       {
         channel: "WEB",
         message_id: crypto.randomUUID(),
         text,
-        transcript_source: "client_stt",
+        transcript_source: transcriptSource,
         language_code: language,
         privacy_requested: privacy,
       },
       { auth: !anonymous },
     );
+  }
+  async streamChat(
+    body: Record<string, unknown>,
+    options: { auth?: boolean; token?: string; signal: AbortSignal },
+    onDelta: (text: string) => void,
+  ): Promise<Draft> {
+    const path = "/api/intake/chat";
+    const query = options.token ? { stream_token: options.token } : undefined;
+    const suffix = query ? `?${new URLSearchParams(query)}` : "";
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    });
+    if (options.auth && this.token)
+      headers.set("Authorization", `Bearer ${this.token}`);
+    const stream = new AbortController();
+    const abort = () => stream.abort();
+    options.signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 45000);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      if (options.signal.aborted)
+        throw new DOMException("Aborted", "AbortError");
+      const response = await this.transport(
+        `${this.base}${path}/stream${suffix}`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: stream.signal,
+          cache: "no-store",
+        },
+      );
+      if (
+        !response.ok ||
+        !response.headers.get("Content-Type")?.includes("text/event-stream") ||
+        !response.body
+      )
+        throw new Error("Intake streaming is unavailable");
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error("The intake stream ended early");
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = /\r?\n\r?\n/.exec(buffer);
+        while (boundary) {
+          const lines = buffer.slice(0, boundary.index).split(/\r?\n/);
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+          const event = lines
+            .find((line) => line.startsWith("event:"))
+            ?.slice(6)
+            .trim();
+          const data = lines
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trimStart())
+            .join("\n");
+          if (event === "error")
+            throw new Error("The intake stream could not finish");
+          if (event === "delta") onDelta(JSON.parse(data).text);
+          if (event === "done") return JSON.parse(data) as Draft;
+          boundary = /\r?\n\r?\n/.exec(buffer);
+        }
+      }
+    } catch (error) {
+      if (options.signal.aborted) throw error;
+      return this.request<Draft>(path, body, {
+        auth: options.auth,
+        query,
+        signal: options.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+      options.signal.removeEventListener("abort", abort);
+      void reader?.cancel().catch(() => {});
+      stream.abort();
+    }
   }
   draft<T = Draft>(
     draft: Draft,

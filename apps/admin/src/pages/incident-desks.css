@@ -159,3 +159,17 @@
 .desk-signin .desk-signin-form .input { color:#182923; background:#fff; border-color:#c5d1c6; }
 .desk-signin .desk-signin-form .btn-primary { background:#236354; color:#fff; }
 .desk-signin a:focus-visible,.desk-signin button:focus-visible,.desk-signin input:focus-visible,.desk-signin select:focus-visible { outline:2px solid #498b76; outline-offset:2px; }
+
+.desk-sla-summary {
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+  gap:12px; margin-block:0 14px; padding:14px 16px;
+  border:1px solid #d7e5da; border-radius:12px; background:#f2f7f1;
+}
+.desk-sla-summary > div:first-child { display:grid; gap:4px; }
+.desk-sla-summary > div:first-child span { color:#4e655a; font-size:.83rem; }
+.desk-deadline { display:grid; gap:3px; color:#31564a; font-variant-numeric:tabular-nums; }
+.desk-deadline strong { display:flex; align-items:center; gap:5px; font-size:.87rem; }
+.desk-deadline time,.desk-queue-identity time { font-size:.77rem; color:#52635c; }
+.desk-deadline progress { width:min(100%,8rem); height:.35rem; accent-color:#236354; }
+.desk-deadline.desk-urgent { color:#9f1239; }
+.desk-deadline.desk-urgent progress { accent-color:#9f1239; }

@@ -1,8 +1,9 @@
 import { useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { LogIn, Loader2, AlertCircle } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useI18n } from '../i18n'
-import { DEMO_PASSWORD } from '../lib/config'
+import { demoPasswordFor } from '../lib/config'
 import { useReference } from '../lib/reference'
 
 /** Hand mark reused from the console chrome. */
@@ -11,12 +12,17 @@ function NivaranMark({ className }: { className?: string }) {
 }
 
 export default function Login() {
-  const { login, loginError } = useAuth()
+  const { login, loginError, session } = useAuth()
   const { t } = useI18n()
   const { departments } = useReference()
-  const [account, setAccount] = useState(DEMO_PASSWORD ? 'superadmin' : '')
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const initialAccount = pathname.startsWith('/addressal/') ? 'resolver'
+    : pathname.startsWith('/resolver/') ? (session?.role === 'OFFICER' ? session.username : '')
+      : demoPasswordFor('officer.d002') ? 'officer.d002' : ''
+  const [account, setAccount] = useState(initialAccount)
   const [username, setUsername] = useState('')
-  const [password, setPassword] = useState(DEMO_PASSWORD)
+  const [password, setPassword] = useState(() => demoPasswordFor(initialAccount))
   const custom = account === 'custom'
   const loginName = custom ? username.trim() : account
   const [submitting, setSubmitting] = useState(false)
@@ -27,7 +33,11 @@ export default function Login() {
     setSubmitting(true)
     setError(null)
     try {
-      await login(loginName, password)
+      const next = await login(loginName, password)
+      const matchingDesk = (next.role === 'RESOLVING_OFFICER' && pathname.startsWith('/addressal/'))
+        || (next.role === 'OFFICER' && pathname.startsWith('/resolver/'))
+      if (!matchingDesk) navigate(next.role === 'RESOLVING_OFFICER' ? '/addressal/queue'
+        : next.role === 'OFFICER' ? '/resolver/work-orders' : '/dashboard', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : t.auth.failed)
     } finally {
@@ -51,7 +61,7 @@ export default function Login() {
       </section>
       <section className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <h2 className="text-2xl font-semibold text-[#182923]">{t.auth.signIn}</h2>
+          <h2 className="text-2xl font-semibold text-[#182923]">{session ? 'Switch officer account' : t.auth.signIn}</h2>
 
           <p className="mb-6 mt-2 text-sm text-[#53665e]">{t.auth.signInSubtitle}</p>
           <form onSubmit={submit} className="desk-signin-form space-y-4 rounded-xl border border-[#dde3d8] p-6">
@@ -60,12 +70,12 @@ export default function Login() {
             <select id="login-account" className="input w-full" value={account} required
               onChange={(event) => {
                 setAccount(event.target.value)
-                setPassword(event.target.value === 'custom' ? '' : DEMO_PASSWORD)
+                setPassword(demoPasswordFor(event.target.value))
                 setError(null)
               }}>
               <option value="" disabled>Select an account</option>
               <option value="superadmin">Super Admin</option>
-              {DEMO_PASSWORD && <option value="superadmin_readonly">Super Admin (view only)</option>}
+              <option value="superadmin_readonly">Super Admin (view only)</option>
               <option value="resolver">Addressal Officer (Central Desk)</option>
               <optgroup label="Department Resolver Officers">
                 {departments.map(({ department_id, department_name }) => (
@@ -89,7 +99,7 @@ export default function Login() {
               <input id="login-password" type="password" value={password}
                 onChange={(e) => setPassword(e.target.value)} autoComplete="current-password"
                 className="input w-full" required />
-              {DEMO_PASSWORD && !custom && (
+              {demoPasswordFor(account) && !custom && (
                 <p className="mt-2 text-xs text-zinc-500">
                   Demo credentials are filled in for {account}.
                 </p>
@@ -109,6 +119,9 @@ export default function Login() {
           </button>
 
           </form>
+          {session && <Link className="mt-4 inline-block text-sm text-[#236354] underline"
+            to={session.role === 'RESOLVING_OFFICER' ? '/addressal/queue'
+              : session.role === 'OFFICER' ? '/resolver/work-orders' : '/dashboard'}>Back to current workspace</Link>}
           <a href="/public/ai-logs" className="mt-5 inline-block text-sm font-medium text-[#236354] underline underline-offset-4">Public AI Transparency</a>
         </div>
       </section>

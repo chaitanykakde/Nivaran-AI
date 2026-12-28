@@ -118,6 +118,7 @@ export interface DirectGrievance {
   routing_reason_code: string | null
   reason_code: string | null
   anon_relay_token: string | null
+  submitted_at?: string | null
   sla_due_at: string | null
   assigned_officer: string | null
   context_health: string | null
@@ -200,6 +201,7 @@ export interface CaseRow {
   identity_hiding: boolean
   is_historical: boolean
   routing_lane: string | null
+  sla_due_at?: string | null
   sla_at_risk?: boolean
   summary: string | null
   resolution_text: string | null

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import {
   Link,
   NavLink,
@@ -9,11 +9,12 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { Menu, X, ArrowUpRight, LogOut } from "lucide-react";
-import { api, Account as Session } from "./api";
+import { api, Account as Session, Receipt } from "./api";
 import Landing from "./Landing";
 import { imageProps } from "./images";
 import MyCases, { Auth } from "./Account";
 import Report from "./Report";
+import CitizenSidebar from "./CitizenSidebar";
 import Track from "./Track";
 import { Lang, translator, local } from "./i18n";
 import { Notice, Skeleton, readStore, saveStore } from "./shared";
@@ -25,13 +26,24 @@ export default function App() {
     readStore("nivaran-react-account", null),
   );
   const [checking, setChecking] = useState(!!account);
-  const [anonymous, setAnonymous] = useState(false);
-  const [entered, setEntered] = useState(false);
+  const [anonymous, setAnonymous] = useState(() =>
+    readStore("nivaran-react-guest", false),
+  );
+  const [entered, setEntered] = useState(anonymous);
+  const [guestHistory, setGuestHistory] = useState<
+    Pick<Receipt, "grievance_id" | "status" | "category_label">[]
+  >(() => readStore("nivaran-react-guest-receipts", []));
+  const [filed, setFiled] = useState(0);
+  const newReport = useRef<(() => boolean) | null>(null);
   const [menu, setMenu] = useState(false);
   const [message, setMessage] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
   const t = translator(lang);
+  const workspace =
+    !checking &&
+    (entered || account) &&
+    ["/report", "/track", "/cases"].includes(location.pathname);
   useEffect(() => {
     document.documentElement.lang = lang;
     saveStore("nivaran-react-language", lang);
@@ -96,9 +108,11 @@ export default function App() {
     setAnonymous(false);
     setEntered(true);
     saveStore("nivaran-react-account", a);
+    saveStore("nivaran-react-guest", false);
   }
   function guest() {
     setAnonymous(true);
+    saveStore("nivaran-react-guest", true);
     setEntered(true);
     navigate("/report");
   }
@@ -109,14 +123,39 @@ export default function App() {
     setEntered(false);
     setAnonymous(false);
     saveStore("nivaran-react-account", null);
+    saveStore("nivaran-react-guest", false);
     navigate("/");
   }
+  function recordFiled(receipt: Receipt) {
+    setFiled((version) => version + 1);
+    if (account && !anonymous) return;
+    const next = [
+      {
+        grievance_id: receipt.grievance_id,
+        category_label: receipt.category_label,
+        status: receipt.status,
+      },
+      ...guestHistory.filter(
+        (entry) => entry.grievance_id !== receipt.grievance_id,
+      ),
+    ].slice(0, 20);
+    setGuestHistory(next);
+    saveStore("nivaran-react-guest-receipts", next);
+  }
+  function startNewReport() {
+    if (newReport.current && !newReport.current()) return false;
+    navigate("/report");
+    return true;
+  }
+
   return (
     <>
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
-      <header className="site-header wrap">
+      <header
+        className={`site-header wrap ${workspace ? "intake-site-header" : ""}`}
+      >
         <Link to="/" className="brand" aria-label="Nanded citizen portal home">
           <img
             {...imageProps("/images/nwcmc-emblem.png", "44px")}
@@ -197,81 +236,108 @@ export default function App() {
           </button>
         </div>
       )}
-      <div id="main-content" tabIndex={-1}>
-        {checking ? (
-          <main className="wrap">
-            <Skeleton />
-          </main>
-        ) : (
-          <Suspense
-            fallback={
-              <main className="wrap">
-                <Skeleton />
-              </main>
-            }
-          >
-            <Routes>
-              <Route
-                path="/"
-                element={<Landing lang={lang} anonymous={guest} />}
-              />
-              <Route
-                path="/signin"
-                element={<Auth lang={lang} onAuth={login} anonymous={guest} />}
-              />
-              <Route
-                path="/report"
-                element={
-                  entered || account ? null : <Navigate to="/signin" replace />
-                }
-              />
-              <Route path="/track" element={<Track lang={lang} />} />
-              <Route
-                path="/cases"
-                element={
-                  account ? (
-                    <MyCases lang={lang} />
-                  ) : (
-                    <Navigate to="/signin" replace />
-                  )
-                }
-              />
-              <Route
-                path="*"
-                element={
-                  <main className="wrap empty">
-                    <h1>Page not found</h1>
-                    <p>
-                      Return to the citizen portal to file or track a grievance.
-                    </p>
-                    <Link className="button primary" to="/">
-                      {t("home")}
-                    </Link>
-                  </main>
-                }
-              />
-            </Routes>
-            {(entered || account) && (
-              <div hidden={location.pathname !== "/report"}>
-                <Report
-                  key={`${anonymous}-${account?.email || "guest"}`}
-                  lang={lang}
-                  anonymous={anonymous}
-                  account={account}
-                />
-              </div>
-            )}
-          </Suspense>
+      <div
+        id="main-content"
+        className={workspace ? "intake-layout" : undefined}
+        tabIndex={-1}
+      >
+        {workspace && (
+          <CitizenSidebar
+            key={account?.token || "guest"}
+            account={account}
+            lang={lang}
+            filed={filed}
+            guestHistory={guestHistory}
+            onNew={startNewReport}
+            onLogout={logout}
+          />
         )}
+        <div className="citizen-page">
+          {checking ? (
+            <main className="wrap">
+              <Skeleton />
+            </main>
+          ) : (
+            <Suspense
+              fallback={
+                <main className="wrap">
+                  <Skeleton />
+                </main>
+              }
+            >
+              <Routes>
+                <Route
+                  path="/"
+                  element={<Landing lang={lang} anonymous={guest} />}
+                />
+                <Route
+                  path="/signin"
+                  element={
+                    <Auth lang={lang} onAuth={login} anonymous={guest} />
+                  }
+                />
+                <Route
+                  path="/report"
+                  element={
+                    entered || account ? null : (
+                      <Navigate to="/signin" replace />
+                    )
+                  }
+                />
+                <Route path="/track" element={<Track lang={lang} />} />
+                <Route
+                  path="/cases"
+                  element={
+                    account ? (
+                      <MyCases lang={lang} />
+                    ) : (
+                      <Navigate to="/signin" replace />
+                    )
+                  }
+                />
+                <Route
+                  path="*"
+                  element={
+                    <main className="wrap empty">
+                      <h1>Page not found</h1>
+                      <p>
+                        Return to the citizen portal to file or track a
+                        grievance.
+                      </p>
+                      <Link className="button primary" to="/">
+                        {t("home")}
+                      </Link>
+                    </main>
+                  }
+                />
+              </Routes>
+              {(entered || account) && (
+                <div hidden={location.pathname !== "/report"}>
+                  <Report
+                    key={`${anonymous}-${account?.email || "guest"}`}
+                    lang={lang}
+                    anonymous={anonymous}
+                    account={account}
+                    newReportRef={newReport}
+                    onFiled={recordFiled}
+                    visible={location.pathname === "/report"}
+                  />
+                </div>
+              )}
+            </Suspense>
+          )}
+        </div>
       </div>
-      <footer className="site-footer wrap">
-        <p>Nanded City Municipal Corporation · Citizen grievance portal</p>
-        <p>
-          Report thoughtfully. Keep your receipt. Help make your neighbourhood
-          better.
-        </p>
-        <Link to="/track">{t("track")}</Link>
-      </footer>
+      {!workspace && (
+        <footer className="site-footer wrap">
+          <p>Nanded City Municipal Corporation · Citizen grievance portal</p>
+          <p>
+            Report thoughtfully. Keep your receipt. Help make your neighbourhood
+            better.
+          </p>
+          <Link to="/track">{t("track")}</Link>
+        </footer>
+      )}
     </>
   );
 }

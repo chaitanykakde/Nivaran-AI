@@ -1,3 +1,4 @@
+import { useDictation } from "./useDictation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Check, X, ShieldCheck } from "lucide-react";
 import { Draft } from "./api";
@@ -6,20 +7,8 @@ import { PlaceDetails, useTalukas } from "./LocationDetails";
 import { Notice } from "./shared";
 export type DraftChanges = {
   summary: string;
+  urgency: string;
   place: PlaceDetails;
-};
-type Recognition = {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult:
-    | ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void)
-    | null;
-  onend: (() => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
 };
 export default function DraftEditor({
   draft,
@@ -42,110 +31,45 @@ export default function DraftEditor({
   const { items } = useTalukas();
   const original = useRef<DraftChanges>({
     summary: card.scrubbed_summary || "",
+    urgency: card.urgency || "",
     place: {
       taluka: card.broad_location_taluka || "",
-      address: card.address || card.broad_location_locality || "",
+      address:
+        card.address ||
+        (!card.nearby_landmark ? card.broad_location_locality : "") ||
+        "",
       landmark: card.nearby_landmark || "",
     },
   });
   const [value, setValue] = useState(original.current);
   const [field, setField] = useState("");
-  const [notice, setNotice] = useState("");
+  const voice = useDictation();
+  const notice = voice.notice;
   const dialog = useRef<HTMLDialogElement>(null);
-  const recognition = useRef<Recognition | null>(null);
   const changed =
     JSON.stringify({ ...value, summary: value.summary.trim() }) !==
     JSON.stringify(original.current);
   useEffect(() => {
     dialog.current?.showModal();
-    return () => {
-      if (recognition.current) {
-        recognition.current.onend = null;
-        recognition.current.onresult = null;
-        recognition.current.onerror = null;
-        recognition.current.abort();
-      }
-    };
   }, []);
   function update(key: string, text: string) {
     if (key === "address" || key === "landmark" || key === "taluka")
       setValue((v) => ({ ...v, place: { ...v.place, [key]: text } }));
     else setValue((v) => ({ ...v, [key]: text }));
   }
-  function dictate(key: string) {
+  function dictate(key: "summary" | "address" | "landmark") {
     if (field) {
-      recognition.current?.stop();
+      voice.stop();
       return;
     }
-    const browser = window as unknown as {
-      SpeechRecognition?: new () => Recognition;
-      webkitSpeechRecognition?: new () => Recognition;
-    };
-    const Ctor = browser.SpeechRecognition || browser.webkitSpeechRecognition;
-    if (!Ctor) {
-      setNotice(
-        c(
-          "Dictation is not available in this browser. You can edit every field by typing.",
-          "इस ब्राउज़र में श्रुतलेखन उपलब्ध नहीं है। लिखकर विवरण बदलें।",
-          "या ब्राउझरमध्ये श्रुतलेखन उपलब्ध नाही. लिहून तपशील बदला.",
-        ),
-      );
-      return;
-    }
-    const r = new Ctor();
-    r.lang = { en: "en-IN", hi: "hi-IN", mr: "mr-IN" }[lang];
-    r.continuous = false;
-    r.interimResults = true;
-    const initial =
-      key === "address" || key === "landmark" || key === "taluka"
-        ? value.place[key]
-        : value.summary;
-    r.onresult = (e) =>
-      update(
-        key,
-        [
-          initial.trim(),
-          Array.from(e.results)
-            .map((result) => result[0].transcript)
-            .join(" "),
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
-    r.onend = () => {
-      setField("");
-      setNotice(
-        c(
-          "Review the dictated field before saving.",
-          "सहेजने से पहले बोला गया विवरण जाँचें।",
-          "जतन करण्यापूर्वी बोललेला तपशील तपासा.",
-        ),
-      );
-    };
-    r.onerror = () => {
-      setField("");
-      setNotice(
-        c(
-          "Could not capture speech. Your typed changes are safe.",
-          "आवाज़ नहीं मिली। आपके लिखे बदलाव सुरक्षित हैं।",
-          "आवाज नोंदवता आला नाही. लिहिलेले बदल सुरक्षित आहेत.",
-        ),
-      );
-    };
-    recognition.current = r;
-    try {
-      r.start();
-      setField(key);
-      setNotice(
-        c(
-          "Listening — speech fills this field only. Nothing is saved automatically.",
-          "सुन रहे हैं — केवल यह फ़ील्ड भरेगा। अपने आप कुछ नहीं सहेजा जाएगा।",
-          "ऐकत आहोत — फक्त हा तपशील भरला जाईल. आपोआप काही जतन होणार नाही.",
-        ),
-      );
-    } catch {
-      setNotice("Could not start dictation. Please type your correction.");
-    }
+    setField(key);
+    const initial = key === "summary" ? value.summary : value.place[key];
+    void voice.start(
+      lang,
+      ({ text }) =>
+        update(key, [initial.trim(), text].filter(Boolean).join(" ")),
+      () => setField(""),
+    );
   }
   function textField(
     key: "summary" | "address" | "landmark",
@@ -290,10 +214,35 @@ export default function DraftEditor({
             "प्राधान्य, प्रकार आणि विभाग सेवा ठरवते.",
           )}
         </p>
+        <label>
+          {c("Urgency", "तात्कालिकता", "तातडी")}
+          <select
+            value={value.urgency}
+            disabled={busy || Boolean(field)}
+            onChange={(event) => update("urgency", event.target.value)}
+          >
+            {!value.urgency && <option value="">Select urgency</option>}
+            {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
         {(notice || field) && (
-          <p role="status" className="notice">
+          <div role="status" className="notice">
             {notice}
-          </p>
+            {field && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  voice.cancel();
+                  setField("");
+                }}
+              >
+                Cancel recording
+              </button>
+            )}
+          </div>
         )}
         {error && <Notice>{error}</Notice>}
         <footer className="editor-actions">
