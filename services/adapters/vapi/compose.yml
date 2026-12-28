@@ -1,0 +1,17 @@
+# Standalone optional service; does not alter either existing compose stack.
+services:
+  vapi-adapter:
+    build:
+      context: ../../..
+      dockerfile: services/adapters/vapi/Dockerfile
+    env_file: .env
+    ports:
+      - "127.0.0.1:8002:8002"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    # Container localhost is not the host backend; use an explicit HTTPS origin in .env.
+    # No restart policy: an operator must understand active-call loss before restarting.

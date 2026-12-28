@@ -1,0 +1,20 @@
+# REVIEW ONLY. Not used by staging. Start only after credentials and stub validation approval.
+# Run on the existing Linux EC2 host. Does not join/change existing compose stacks.
+name: nivaran-vapi
+services:
+  adapter:
+    image: ${VAPI_REVIEWED_IMAGE:?set the staged image tag or approved digest}
+    network_mode: host
+    # Dedicated file, never the API/MCP environment. No values supplied in this example.
+    env_file: /opt/nivaran/vapi-private/runtime.env
+    # For the approved private origin, explicitly set VAPI_BIND_HOST to this EC2's
+    # private IPv4. Never bind a public interface without the reviewed SG restriction.
+    command: ["uvicorn", "vapi_adapter.main:app", "--host", "${VAPI_BIND_HOST:-127.0.0.1}", "--port", "8002", "--workers", "1", "--no-access-log"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.25
+    init: true
+    # No published ports or automatic restart: state is one-worker and ephemeral.
