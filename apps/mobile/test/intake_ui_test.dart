@@ -21,9 +21,8 @@ Future<void> pumpApp(WidgetTester tester, IntakeController controller) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
-  await tester
-      .pumpWidget(NivaranApp(
-          controller: controller, useGoogleFonts: false, showSplash: false));
+  await tester.pumpWidget(NivaranApp(
+      controller: controller, useGoogleFonts: false, showSplash: false));
   await tester.pumpAndSettle();
 }
 
@@ -48,7 +47,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2000));
     speech.emitPartial(speech.transcript);
     await tester.pump();
-    expect(api.startCalls, 0, reason: 'a short pause is still the same sentence');
+    expect(api.startCalls, 0,
+        reason: 'a short pause is still the same sentence');
     await tester.pump(const Duration(milliseconds: 1200));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -83,8 +83,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(api.startCalls, 1);
     expect(find.text('Which taluka is this in?'), findsOneWidget);
+    expect(tts.spoken, contains('Okay, I am checking that.'));
     expect(tts.lastText, 'Which taluka is this in?');
-    expect(tts.speakCalls, greaterThanOrEqualTo(2));
+    expect(tts.speakCalls, greaterThanOrEqualTo(3));
     expect(controller.voiceSession, isTrue);
     expect(controller.dictating, isTrue);
     await controller.endVoiceSession();
@@ -310,6 +311,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('track-result')), findsOneWidget);
     expect(find.textContaining('IN_REVIEW'), findsWidgets);
+  });
+
+  testWidgets('mic starts a new voice complaint after a grievance is submitted',
+      (tester) async {
+    final api = FakeApi(
+      startHandler: (_) => session(
+        status: 'AWAITING_CONFIRM',
+        message: 'Please review.',
+      ),
+    );
+    final controller = controllerFor(api);
+    await pumpApp(tester, controller);
+    await tester.enterText(
+      find.byKey(const Key('composer-field')),
+      'Water leak at Shivaji Chowk Nanded',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-submit')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('receipt-card')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('mic-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(controller.submitted, isNull);
+    expect(controller.voiceSession, isTrue);
+    expect(find.byKey(const Key('receipt-card')), findsNothing);
+    expect(find.byKey(const Key('dictation-strip')), findsOneWidget);
+    await controller.endVoiceSession();
+    await tester.pump(const Duration(milliseconds: 400));
   });
 
   testWidgets('Listening is shown only once the microphone is open',
