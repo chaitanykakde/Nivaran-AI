@@ -63,8 +63,7 @@ class IntakeController extends ChangeNotifier {
 
   Future<void> signIn(String email, String password,
       {required bool create}) async {
-    final session =
-        await accountApi!.signIn(email, password, create: create);
+    final session = await accountApi!.signIn(email, password, create: create);
     citizenEmail = session.email;
     await _sessions.save(session);
     notifyListeners();
@@ -136,6 +135,7 @@ class IntakeController extends ChangeNotifier {
   bool agentSpeaking = false;
   bool voiceSession = false;
   bool _holdListenForPhoto = false;
+  int _speakEpoch = 0;
   bool get hearing => voiceSession && _heardSpeech;
   bool _heardSpeech = false;
   bool _finishingVoiceTurn = false;
@@ -184,6 +184,7 @@ class IntakeController extends ChangeNotifier {
   bool get canSend =>
       composerText.trim().isNotEmpty &&
       !busy &&
+      !agentSpeaking &&
       !openingMic &&
       !dictating &&
       !finishingDictation;
@@ -267,10 +268,14 @@ class IntakeController extends ChangeNotifier {
       return;
     }
     if (agentSpeaking) {
-      await _tts?.stop();
-      agentSpeaking = false;
+      await _interruptSpeech();
     }
-    if (busy || submitted != null) return;
+    if (busy) return;
+    // After a grievance is filed, the mic starts the next complaint instead of
+    // ignoring the tap.
+    if (submitted != null) {
+      await resetSession();
+    }
     voiceSession = true;
     micBanner = null;
     notifyListeners();
@@ -286,8 +291,7 @@ class IntakeController extends ChangeNotifier {
     _finishingVoiceTurn = false;
     _cancelResumeWait();
     _stopVoiceWatch();
-    await _tts?.stop();
-    agentSpeaking = false;
+    await _interruptSpeech();
     await cancelDictation();
   }
 
@@ -533,6 +537,13 @@ class IntakeController extends ChangeNotifier {
     turns.add(ChatTurn(text: trimmed, fromUser: true));
     turns.add(ChatTurn(text: '', fromUser: false, pending: true));
     notifyListeners();
+    // The live API returns the finished reply only. While that reply is being
+    // generated, a voice chat starts a short spoken acknowledgement.
+    final acknowledge = voiceSession;
+    if (acknowledge) {
+      unawaited(
+          _speakAgent(t('voiceChecking'), detectedSpeechLang ?? languageCode));
+    }
 
     try {
       final DraftSessionResponse resp;
@@ -553,15 +564,21 @@ class IntakeController extends ChangeNotifier {
           text: trimmed,
         );
       }
-      await _applySession(resp);
+      if (acknowledge) await _interruptSpeech();
+      _showSession(resp);
       _pendingRetryText = null;
       detectedSpeechLang = null;
+      busy = false;
+      notifyListeners();
+      await _speakShownSession(resp);
     } on ApiException catch (e) {
+      if (acknowledge) await _interruptSpeech();
       _failTurn(e.isRateLimited ? t('rateLimited') : e.message, retry: true);
     } catch (_) {
+      if (acknowledge) await _interruptSpeech();
       _failTurn(t('networkError'), retry: true);
     } finally {
-      busy = false;
+      _releaseBusyIfIdle();
       notifyListeners();
     }
   }
@@ -614,7 +631,11 @@ class IntakeController extends ChangeNotifier {
             '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
         fromUser: true,
       ));
-      await _applySession(resp);
+      _showSession(resp);
+      locating = false;
+      busy = false;
+      notifyListeners();
+      await _speakShownSession(resp);
     } on LocationCaptureException catch (e) {
       switch (e.code) {
         case LocationCaptureError.serviceDisabled:
@@ -641,7 +662,7 @@ class IntakeController extends ChangeNotifier {
       statusBanner = t('locationDenied');
     } finally {
       locating = false;
-      busy = false;
+      _releaseBusyIfIdle();
       notifyListeners();
     }
     if (voiceSession && submitted == null) await _resumeVoiceListen();
@@ -731,7 +752,7 @@ class IntakeController extends ChangeNotifier {
     } finally {
       uploadingPhotos = false;
       uploadProgressText = null;
-      busy = false;
+      _releaseBusyIfIdle();
       notifyListeners();
     }
     _holdListenForPhoto = false;
@@ -780,13 +801,16 @@ class IntakeController extends ChangeNotifier {
           fromUser: true,
         ));
       }
-      await _applySession(resp);
+      _showSession(resp);
+      busy = false;
+      notifyListeners();
+      await _speakShownSession(resp);
     } on ApiException catch (e) {
       errorBanner = e.message;
     } catch (_) {
       errorBanner = t('networkError');
     } finally {
-      busy = false;
+      _releaseBusyIfIdle();
       notifyListeners();
     }
     _holdListenForPhoto = false;
@@ -806,13 +830,16 @@ class IntakeController extends ChangeNotifier {
         streamToken: streamToken!,
       );
       turns.add(ChatTurn(text: t('skipPhoto'), fromUser: true));
-      await _applySession(resp);
+      _showSession(resp);
+      busy = false;
+      notifyListeners();
+      await _speakShownSession(resp);
     } on ApiException catch (e) {
       errorBanner = e.message;
     } catch (_) {
       errorBanner = t('networkError');
     } finally {
-      busy = false;
+      _releaseBusyIfIdle();
       notifyListeners();
     }
     _holdListenForPhoto = false;
@@ -973,8 +1000,7 @@ class IntakeController extends ChangeNotifier {
     _cancelResumeWait();
     _stopVoiceWatch();
     await _speech.cancel();
-    await _tts?.stop();
-    agentSpeaking = false;
+    await _interruptSpeech();
     draftId = null;
     _draftIsAccountLinked = false;
     streamToken = null;
@@ -998,7 +1024,7 @@ class IntakeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _applySession(DraftSessionResponse resp) async {
+  void _showSession(DraftSessionResponse resp) {
     session = resp;
     turns.removeWhere((t) => t.pending);
     final text = resp.agentText;
@@ -1008,32 +1034,54 @@ class IntakeController extends ChangeNotifier {
         fromUser: false,
         languageBadge: resp.languageBadge,
       ));
-      notifyListeners();
-      await _speakAgent(text, resp.detectedLanguage ?? languageCode);
     }
     if (resp.wantsImages) {
       _holdListenForPhoto = true;
-      await _pauseVoiceListen();
+      unawaited(_pauseVoiceListen());
     }
+    notifyListeners();
+  }
+
+  Future<void> _speakShownSession(DraftSessionResponse resp) async {
+    final text = resp.agentText;
+    if (text.isEmpty) return;
+    await _speakAgent(text, resp.detectedLanguage ?? languageCode);
+  }
+
+  void _releaseBusyIfIdle() {
+    if (locating || uploadingPhotos) return;
+    busy = false;
+  }
+
+  Future<void> _interruptSpeech() async {
+    _speakEpoch++;
+    await _tts?.stop();
+    agentSpeaking = false;
+    notifyListeners();
   }
 
   Future<void> _speakAgent(String text, String language) async {
     final tts = _tts;
     if (tts == null || text.trim().isEmpty) return;
+    final epoch = ++_speakEpoch;
     agentSpeaking = true;
     notifyListeners();
     try {
       try {
         await tts.speakText(text, language);
       } catch (_) {
+        if (epoch != _speakEpoch) return;
         final bytes = await _api.synthesize(text, language);
+        if (epoch != _speakEpoch) return;
         if (bytes.isNotEmpty) await tts.speak(bytes);
       }
     } catch (_) {
       // The written reply is already in the chat if speech playback fails.
     } finally {
-      agentSpeaking = false;
-      notifyListeners();
+      if (epoch == _speakEpoch) {
+        agentSpeaking = false;
+        notifyListeners();
+      }
     }
   }
 

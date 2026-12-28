@@ -97,8 +97,7 @@ class _IntakeShellState extends State<IntakeShell> {
       backgroundColor: AppColors.canvas,
       drawer: Drawer(
         width: 300,
-        child: SafeArea(
-            child: _Sidebar(controller: c, onAbout: _openAbout)),
+        child: SafeArea(child: _Sidebar(controller: c, onAbout: _openAbout)),
       ),
       bottomNavigationBar: _CitizenNav(
         controller: c,
@@ -126,61 +125,61 @@ class _IntakeShellState extends State<IntakeShell> {
               },
             )
           : Row(
-        children: [
-          Expanded(
-            child: c.tab == 2
-                ? CitizenAccountPage(
-                    controller: c,
-                    onAbout: _openAbout,
-                    onAnonymous: () {
-                      c.setAnonymousReport(true);
-                      setState(() => _entered = true);
-                      c.selectTab(0);
-                    },
-                  )
-                : c.tab == 1
-                    ? TrackPage(controller: c, query: c.trackQuery)
-                    : Column(
-                        children: [
-                          _TopBar(
-                            controller: c,
-                            showMenu: true,
-                          ),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.topCenter,
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                    maxWidth: AppTheme.chatMaxWidth),
-                                child: c.showWelcome
-                                    ? _Welcome(controller: c)
-                                    : _Conversation(
-                                        controller: c,
-                                        scroll: _scroll,
-                                        onTrack: c.openTracking,
-                                        onManualLocation: () =>
-                                            _composerFocus.requestFocus(),
-                                      ),
-                              ),
+              children: [
+                Expanded(
+                  child: c.tab == 2
+                      ? CitizenAccountPage(
+                          controller: c,
+                          onAbout: _openAbout,
+                          onAnonymous: () {
+                            c.setAnonymousReport(true);
+                            setState(() => _entered = true);
+                            c.selectTab(0);
+                          },
+                        )
+                      : c.tab == 1
+                          ? TrackPage(controller: c, query: c.trackQuery)
+                          : Column(
+                              children: [
+                                _TopBar(
+                                  controller: c,
+                                  showMenu: true,
+                                ),
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                          maxWidth: AppTheme.chatMaxWidth),
+                                      child: c.showWelcome
+                                          ? _Welcome(controller: c)
+                                          : _Conversation(
+                                              controller: c,
+                                              scroll: _scroll,
+                                              onTrack: c.openTracking,
+                                              onManualLocation: () =>
+                                                  _composerFocus.requestFocus(),
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                                Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                        maxWidth: AppTheme.chatMaxWidth),
+                                    child: _ComposerBar(
+                                      controller: c,
+                                      textController: _composer,
+                                      focusNode: _composerFocus,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                          Align(
-                            alignment: Alignment.bottomCenter,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                  maxWidth: AppTheme.chatMaxWidth),
-                              child: _ComposerBar(
-                                controller: c,
-                                textController: _composer,
-                                focusNode: _composerFocus,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-          ),
-        ],
-      ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -313,8 +312,7 @@ class _Sidebar extends StatelessWidget {
                     const SizedBox(width: 12),
                     Text(controller.t('about'),
                         style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.ink)),
+                            fontWeight: FontWeight.w600, color: AppColors.ink)),
                   ],
                 ),
               ),
@@ -597,16 +595,16 @@ class _Conversation extends StatelessWidget {
           Text(
             controller.agentSpeaking
                 ? controller.t('agentSpeaking')
-                : controller.finishingDictation || controller.busy
-                    ? controller.t('finishingDictation')
-                    : controller.openingMic
-                        ? controller.t('openingMic')
-                        : controller.hearing
-                            ? controller.t('agentHearing')
-                            : controller.t('voiceSpeakNow'),
+                : controller.openingMic
+                    ? controller.t('openingMic')
+                    : controller.hearing
+                        ? controller.t('agentHearing')
+                        : controller.t('voiceSpeakNow'),
             textAlign: TextAlign.center,
             style: const TextStyle(
-                fontWeight: FontWeight.w700, fontSize: 18, color: AppColors.ink),
+                fontWeight: FontWeight.w700,
+                fontSize: 18,
+                color: AppColors.ink),
           ),
           if (controller.composerText.trim().isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -1019,6 +1017,7 @@ class _ComposerBar extends StatelessWidget {
         !dictating &&
         !finishing &&
         !controller.busy &&
+        !controller.agentSpeaking &&
         textController.text.trim().isNotEmpty;
     return SafeArea(
       top: false,
@@ -1127,9 +1126,11 @@ class _ComposerBar extends StatelessWidget {
                         tooltip: controller.voiceSession
                             ? controller.t('endVoice')
                             : controller.t('dictate'),
-                        onPressed: controller.busy && !controller.voiceSession
-                            ? null
-                            : controller.toggleVoiceChat,
+                        onPressed:
+                            (controller.busy || controller.agentSpeaking) &&
+                                    !controller.voiceSession
+                                ? null
+                                : controller.toggleVoiceChat,
                         style: IconButton.styleFrom(
                           backgroundColor: controller.voiceSession
                               ? AppColors.indigo
@@ -1142,10 +1143,7 @@ class _ComposerBar extends StatelessWidget {
                             ? Icons.pause_rounded
                             : Icons.mic_none),
                       ),
-                      if (controller.voiceSession ||
-                          opening ||
-                          dictating ||
-                          finishing) ...[
+                      if (controller.voiceSession || opening || dictating) ...[
                         const SizedBox(width: 8),
                         if (dictating)
                           _ListeningWave(
@@ -1155,7 +1153,7 @@ class _ComposerBar extends StatelessWidget {
                                 ? controller.t('agentHearing')
                                 : controller.t('voiceSpeakNow'),
                           )
-                        else
+                        else if (controller.agentSpeaking || opening)
                           Expanded(
                             child: Row(
                               key: const Key('dictation-strip'),
@@ -1169,9 +1167,7 @@ class _ComposerBar extends StatelessWidget {
                                   child: Text(
                                     controller.agentSpeaking
                                         ? controller.t('agentSpeaking')
-                                        : controller.t(opening
-                                            ? 'openingMic'
-                                            : 'finishingDictation'),
+                                        : controller.t('openingMic'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -1286,43 +1282,43 @@ class _CitizenNav extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.fromLTRB(18, 4, 18, bottomInset > 0 ? 18 : 10),
         child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(26),
-              border: Border.all(color: const Color(0xFFE4E9E1)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x120F241C),
-                  blurRadius: 28,
-                  offset: Offset(0, 10),
-                ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
-              child: Row(
-                children: [
-                  for (final item in items)
-                    Expanded(
-                      child: _NavItem(
-                        key: item.key,
-                        icon: controller.tab == item.tab
-                            ? item.selectedIcon
-                            : item.icon,
-                        label: item.label,
-                        selected: controller.tab == item.tab,
-                        onTap: () {
-                          onNavigate?.call();
-                          controller.selectTab(item.tab);
-                        },
-                      ),
-                    ),
-                ],
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: const Color(0xFFE4E9E1)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x120F241C),
+                blurRadius: 28,
+                offset: Offset(0, 10),
               ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
+            child: Row(
+              children: [
+                for (final item in items)
+                  Expanded(
+                    child: _NavItem(
+                      key: item.key,
+                      icon: controller.tab == item.tab
+                          ? item.selectedIcon
+                          : item.icon,
+                      label: item.label,
+                      selected: controller.tab == item.tab,
+                      onTap: () {
+                        onNavigate?.call();
+                        controller.selectTab(item.tab);
+                      },
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
-      );
+      ),
+    );
   }
 }
 
@@ -1464,9 +1460,7 @@ class _ListeningWaveState extends State<_ListeningWave>
   Widget _bar(int index, double energy, bool reduceMotion) {
     final wave = reduceMotion
         ? 0.55
-        : 0.5 +
-            0.5 *
-                math.sin((_motion.value * math.pi * 2) + index * 0.72);
+        : 0.5 + 0.5 * math.sin((_motion.value * math.pi * 2) + index * 0.72);
     final height = 6.0 + 20.0 * energy * (0.35 + 0.65 * wave);
     return Container(
       width: 3.5,
@@ -1523,7 +1517,8 @@ class _TypingDotsState extends State<_TypingDots>
   }
 
   Widget _dot(int index, bool reduceMotion) {
-    final phase = reduceMotion ? 1.0 : _bounce((_motion.value + index * 0.18) % 1);
+    final phase =
+        reduceMotion ? 1.0 : _bounce((_motion.value + index * 0.18) % 1);
     return Transform.translate(
       offset: Offset(0, -3.5 * phase),
       child: Opacity(

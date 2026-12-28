@@ -34,7 +34,8 @@ class FakeApi implements NivaranApi {
   ConfirmCommitResponse Function()? confirmHandler;
   GrievanceStatus Function(String id)? statusHandler;
   DraftSessionResponse Function(double lat, double lng)? locationHandler;
-  DraftSessionResponse Function(Uint8List bytes, String filename, String mimeType)? uploadHandler;
+  DraftSessionResponse Function(
+      Uint8List bytes, String filename, String mimeType)? uploadHandler;
   DraftSessionResponse Function(String attachmentId)? deleteAttachmentHandler;
   DraftSessionResponse Function()? finishAttachmentsHandler;
   ApiException? nextError;
@@ -149,7 +150,8 @@ class FakeApi implements NivaranApi {
   }
 
   @override
-  String attachmentUrl(String previewPath, {String? streamToken}) => previewPath;
+  String attachmentUrl(String previewPath, {String? streamToken}) =>
+      previewPath;
 
   @override
   Future<GrievanceStatus> getGrievance(String grievanceId) async {
@@ -171,10 +173,12 @@ class FakeApi implements NivaranApi {
   }) async {}
 
   @override
-  Future<Map<String, String>> getDepartments() async => {'D002': 'Water Supply'};
+  Future<Map<String, String>> getDepartments() async =>
+      {'D002': 'Water Supply'};
 
   @override
-  Future<SpeechTranscript> transcribe(Uint8List audio, {String contentType = 'audio/wav', String? languageHint}) async {
+  Future<SpeechTranscript> transcribe(Uint8List audio,
+      {String contentType = 'audio/wav', String? languageHint}) async {
     return const SpeechTranscript(transcript: 'typed from stt', language: 'mr');
   }
 
@@ -187,7 +191,8 @@ class FakeApi implements NivaranApi {
   String? lastSpoken;
 
   @override
-  Uri liveSpeechUri({String? languageHint}) => Uri.parse('wss://example.test/api/speech/stt/live');
+  Uri liveSpeechUri({String? languageHint}) =>
+      Uri.parse('wss://example.test/api/speech/stt/live');
 }
 
 DraftSessionResponse session({
@@ -268,7 +273,8 @@ class FakeImageCapture implements ImageCapture {
 }
 
 class FakeSpeech implements SpeechCapture {
-  FakeSpeech({this.transcript = 'Shivaji Chowk जवळ पाण्याची पाइपलाइन फुटली आहे'});
+  FakeSpeech(
+      {this.transcript = 'Shivaji Chowk जवळ पाण्याची पाइपलाइन फुटली आहे'});
 
   final String transcript;
   bool listening = false;
@@ -318,16 +324,21 @@ class FakeSpeech implements SpeechCapture {
 class FakeTts implements TtsPlayer {
   int speakCalls = 0;
   String? lastText;
+  final List<String> spoken = [];
+  Duration delay = Duration.zero;
 
   @override
   Future<void> speak(Uint8List mpegBytes) async {
     speakCalls++;
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
   }
 
   @override
   Future<void> speakText(String text, String language) async {
     speakCalls++;
     lastText = text;
+    spoken.add(text);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
   }
 
   @override

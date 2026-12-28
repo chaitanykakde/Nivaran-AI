@@ -11,8 +11,22 @@ import 'package:provider/provider.dart';
 import 'fakes.dart';
 
 final _samplePng = Uint8List.fromList([
-  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
 ]);
 
 Widget _wrap(IntakeController controller) {
@@ -23,9 +37,12 @@ Widget _wrap(IntakeController controller) {
 }
 
 void main() {
-  testWidgets('Share Current Location works and handles permission denial cleanly', (tester) async {
+  testWidgets(
+      'Share Current Location works and handles permission denial cleanly',
+      (tester) async {
     final location = FakeLocationCapture(
-      error: const LocationCaptureException(LocationCaptureError.permissionDenied),
+      error:
+          const LocationCaptureException(LocationCaptureError.permissionDenied),
     );
     final api = FakeApi(
       startHandler: (_) => session(
@@ -71,13 +88,17 @@ void main() {
     expect(find.byKey(const Key('image-action-card')), findsOneWidget);
   });
 
-  testWidgets('Multi-photo attach, remove, and Continue to Review work end-to-end', (tester) async {
+  testWidgets(
+      'Multi-photo attach, remove, and Continue to Review work end-to-end',
+      (tester) async {
     final attached = <Map<String, dynamic>>[];
     var nextId = 1;
     final images = FakeImageCapture(
       galleryPhotos: [
-        PickedPhoto(bytes: _samplePng, filename: 'a.png', mimeType: 'image/png'),
-        PickedPhoto(bytes: _samplePng, filename: 'b.png', mimeType: 'image/png'),
+        PickedPhoto(
+            bytes: _samplePng, filename: 'a.png', mimeType: 'image/png'),
+        PickedPhoto(
+            bytes: _samplePng, filename: 'b.png', mimeType: 'image/png'),
       ],
     );
     final api = FakeApi(
@@ -90,7 +111,11 @@ void main() {
       ),
       uploadHandler: (_, __, ___) {
         final id = 'att-${nextId++}';
-        attached.add({'id': id, 'preview_url': '/api/attachments/$id', 'mime_type': 'image/png'});
+        attached.add({
+          'id': id,
+          'preview_url': '/api/attachments/$id',
+          'mime_type': 'image/png'
+        });
         return session(
           status: 'NEEDS_INFO',
           message: 'Would you like to attach photos?',
@@ -150,12 +175,15 @@ void main() {
     expect(find.byKey(const Key('image-action-card')), findsNothing);
   });
 
-  testWidgets('OUT_OF_JURISDICTION and OUT_OF_SCOPE hide confirm and tool cards', (tester) async {
+  testWidgets(
+      'OUT_OF_JURISDICTION and OUT_OF_SCOPE hide confirm and tool cards',
+      (tester) async {
     final api = FakeApi(
       startHandler: (_) => session(
         status: 'NEEDS_INFO',
         intent: 'OUT_OF_JURISDICTION',
-        message: 'Nivaran-AI only serves Nanded district. Please use Aaple Sarkar.',
+        message:
+            'Nivaran-AI only serves Nanded district. Please use Aaple Sarkar.',
         card: const {},
       ),
     );
@@ -174,5 +202,83 @@ void main() {
     expect(find.byKey(const Key('review-card')), findsNothing);
     expect(find.byKey(const Key('share-location')), findsNothing);
     expect(find.byKey(const Key('image-action-card')), findsNothing);
+  });
+
+  testWidgets(
+      'location and photo actions stay available while the agent is speaking',
+      (tester) async {
+    final tts = FakeTts()..delay = const Duration(seconds: 3);
+    final images = FakeImageCapture(
+      galleryPhotos: [
+        PickedPhoto(
+            bytes: _samplePng, filename: 'a.png', mimeType: 'image/png'),
+      ],
+    );
+    final api = FakeApi(
+      startHandler: (_) => session(
+        status: 'NEEDS_INFO',
+        message: 'Are you at the spot right now?',
+        uiActions: const [
+          {'type': 'REQUEST_LOCATION', 'reason': 'need spot'},
+        ],
+      ),
+      locationHandler: (_, __) => session(
+        status: 'NEEDS_INFO',
+        message: 'Location saved. Would you like to attach photos?',
+        uiActions: const [
+          {'type': 'REQUEST_IMAGES', 'optional': true, 'max_files': 3},
+        ],
+      ),
+      uploadHandler: (_, __, ___) => session(
+        status: 'NEEDS_INFO',
+        message: 'Location saved. Would you like to attach photos?',
+        uiActions: const [
+          {'type': 'REQUEST_IMAGES', 'optional': true, 'max_files': 3},
+        ],
+        attachments: const [
+          {
+            'id': 'att-1',
+            'preview_url': '/api/attachments/att-1',
+            'mime_type': 'image/png',
+          },
+        ],
+      ),
+    );
+    final controller = IntakeController(
+      api: api,
+      speech: FakeSpeech(),
+      receipts: memoryStore(),
+      locationCapture: FakeLocationCapture(),
+      imageCapture: images,
+      tts: tts,
+    )..setLanguage('en');
+
+    await tester.pumpWidget(_wrap(controller));
+    final asking = controller.sendText('pipe leak at nanded bus stand');
+    await tester.pump();
+    await tester.pump();
+    expect(controller.agentSpeaking, isTrue);
+    expect(controller.busy, isFalse);
+    final locationButton =
+        tester.widget<FilledButton>(find.byKey(const Key('share-location')));
+    expect(locationButton.onPressed, isNotNull);
+
+    await tester.tap(find.byKey(const Key('share-location')));
+    await tester.pump();
+    await tester.pump();
+    expect(api.locationCalls, 1);
+    expect(controller.agentSpeaking, isTrue);
+    final photoButton =
+        tester.widget<FilledButton>(find.byKey(const Key('attach-photo')));
+    expect(photoButton.onPressed, isNotNull);
+
+    await tester.tap(find.byKey(const Key('attach-photo')));
+    await tester.pump();
+    await tester.pump();
+    expect(api.uploadCalls, 1);
+
+    await tester.pump(const Duration(seconds: 3));
+    await asking;
+    await tester.pump(const Duration(seconds: 3));
   });
 }
