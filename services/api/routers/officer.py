@@ -492,6 +492,15 @@ def edit_case(
             f"UPDATE grievances SET {assignments}, updated_at = NOW() WHERE grievance_id = %s",
             [*changes.values(), grievance_id],
         )
+        from nivaran_catalog.live_policy import current
+        engine = current(conn)
+        if engine and not record["is_historical"]:
+            from services.tools.policy_runtime import apply_case, refresh_incident
+            if record.get("incident_id"):
+                refresh_incident(conn,record["incident_id"])
+            else:
+                corrected = conn.execute("SELECT * FROM grievances WHERE grievance_id=%s",(grievance_id,)).fetchone()
+                apply_case(conn,corrected,engine,record_history=False)
         _, store = _resolution_solver(conn)
         store.write_audit_log(
             "officer.edit_case",

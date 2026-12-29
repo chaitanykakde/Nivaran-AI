@@ -28,6 +28,7 @@ for _key in (
     os.environ.pop(_key, None)
 
 os.environ["LLM_PROVIDER"] = "mock"
+os.environ["NIVARAN_POLICY_RUNTIME"] = "0"
 os.environ["NIVARAN_USE_AGENT"] = "0"
 os.environ["NIVARAN_ALLOW_INMEMORY"] = "1"
 os.environ["EMBEDDING_PROVIDER"] = "mock"

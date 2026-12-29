@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       policy-postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_DB: nivaran_policy_test
           POSTGRES_USER: policy_test

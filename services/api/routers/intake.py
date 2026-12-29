@@ -246,6 +246,15 @@ def confirm(
     return get_service().confirm(draft)
 
 
+from nivaran_contracts.schemas import PolicyAnswersRequest
+
+
+@router.post("/{draft_id}/policy-answers", response_model=DraftSessionResponse)
+def policy_answers(draft_id: str, req: PolicyAnswersRequest, request: Request,
+                   stream_token: str | None = Query(default=None)):
+    return get_service().policy_answers(_authorized_draft(request,draft_id,stream_token),req)
+
+
 @router.post("/{draft_id}/location", response_model=DraftSessionResponse)
 def share_location(
     draft_id: str,

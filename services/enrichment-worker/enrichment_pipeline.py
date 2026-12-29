@@ -75,6 +75,8 @@ class EnrichmentPipeline:
     def process_event(self, conn, event, *, message_id: str, worker_name: str = "enrichment-worker") -> EnrichmentResult:
         if conn is None:
             raise RuntimeError("database connection required; refusing to ACK")
+        from nivaran_catalog import live_policy
+        live_policy.current(conn,lock=True)
 
         gid = event.payload.grievance_id
         idem = f"enrich:{gid}:{event.event_id}"
@@ -129,6 +131,8 @@ class EnrichmentPipeline:
             misconduct=misconduct,
         )
 
+        from services.tools.policy_runtime import overlay_routing
+        decision = overlay_routing(conn,record,decision)
         scrubbed = scrub_text(raw_text)
         embed_input = embedding_text(scrubbed)
         digest = content_hash(embed_input)
@@ -185,8 +189,11 @@ class EnrichmentPipeline:
             misconduct=misconduct,
         )
 
+        decision = overlay_routing(conn,{**record,"context_health":context_health},decision)
         occurred_at = record.get("submitted_at") or datetime.now(timezone.utc)
         sla_deadline = record.get("sla_due_at") or occurred_at + timedelta(days=decision.sla_days)
+        if live_policy.enabled():
+            sla_deadline = live_policy.assess(live_policy.current(conn),{**record,"context_health":context_health}).sla_due_at
 
         advisory_xact_lock(conn, cluster_taluka, decision.category_id)
         original_incident = record.get("incident_id")

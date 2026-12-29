@@ -60,7 +60,13 @@ def activate(version: Version, request: ActivatePolicy, p: Principal):
     access(p, write=True)
     try:
         with _connect() as db:
-            return policy_store.activate_snapshot(db, version, request.checksum, request.expected_active_version, p.user_id)
+            result = policy_store.activate_snapshot(db, version, request.checksum, request.expected_active_version, p.user_id)
+            from services.tools.policy_runtime import apply_active
+            application = apply_active(db)
+            if application is not None:
+                result.update(policy_store.current_policy(db))
+                result["application"] = application
+            return result
     except policy_store.PolicyNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except policy_store.PolicyConflict as exc:

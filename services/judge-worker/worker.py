@@ -18,7 +18,7 @@ from nivaran_contracts.verification import JudgeVerdict, VerificationBrief
 from nivaran_db.conn import connect
 from services.tools.incident_actions import audit, close
 from services.tools.outbox import claim, fence, finish
-from services.tools.proof_policy import requires_visual_checklist
+from services.tools.proof_policy import requires_visual_checklist, proof_context
 
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,12 @@ def _assess(row, before, after, fixture):
     checklist = brief.department_checklists[row["department_id"]]
     cutoff = row["disputed_at"]
     visual = bool(before or cutoff or requires_visual_checklist(row["verification_brief"], row["department_id"]))
+    if row.get("policy_evidence_mode") == "before_after":
+        if not before:
+            return _revision("Current policy requires before and after evidence."), Usage("deterministic-precheck",None,None)
+        visual = True
+    elif row.get("policy_evidence_mode") == "officer_note":
+        visual = bool(cutoff)
     storage = get_attachment_store() if visual else None
     if storage:
         for photo in before + after:
@@ -75,6 +81,8 @@ def run_once(*, fixture=None):
                WHERE s.work_order_id=%s AND s.submission_version=%s""",
             (event.work_order_id,event.submission_version),
         ).fetchone()
+        if row:
+            row["policy_evidence_mode"] = proof_context(db,event.incident_id).get("evidence_mode")
         before=after=[]
         if row and not (row["is_redacted"] or row["protected"]):
             before=db.execute(
@@ -107,6 +115,8 @@ def run_once(*, fixture=None):
         generation(event.incident_id,"judge",usage,{"verdict":verdict.verdict,"confidence":verdict.confidence})
     with connect() as db:
         db.row_factory=dict_row
+        from nivaran_catalog.live_policy import current
+        current(db,lock=True)
         if not fence(db,job):
             return True
         incident=db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(event.incident_id,)).fetchone()

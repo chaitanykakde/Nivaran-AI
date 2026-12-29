@@ -1,3 +1,4 @@
+import { PolicyFields } from "./PolicyFields";
 /// <reference types="vite/client" />
 import {
   FormEvent,
@@ -37,12 +38,7 @@ import { Lang, translator, local } from "./i18n";
 import { Notice, useTask, readStore, saveStore, readable } from "./shared";
 import ReplyPlayback from "./ReplyPlayback";
 import { useDictation } from "./useDictation";
-import {
-  clearSavedDraft,
-  readSavedDraft,
-  saveDraft,
-  Turn,
-} from "./savedDraft";
+import { clearSavedDraft, readSavedDraft, saveDraft, Turn } from "./savedDraft";
 type PhotoUpload = {
   file: File;
   state: "uploading" | "failed";
@@ -262,10 +258,13 @@ export default function Report({
     setDraft(null);
     onFiled(result);
     const saved = readStore<Receipt[]>("nivaran-react-receipts", []);
-    saveStore("nivaran-react-receipts", [
-      result,
-      ...saved.filter((entry) => entry.grievance_id !== result.grievance_id),
-    ].slice(0, 20));
+    saveStore(
+      "nivaran-react-receipts",
+      [
+        result,
+        ...saved.filter((entry) => entry.grievance_id !== result.grievance_id),
+      ].slice(0, 20),
+    );
   }
 
   function apply(result: Draft) {
@@ -290,7 +289,12 @@ export default function Report({
       setShowLocation(false);
     setLocationFailure(null);
     const reply = result.citizen_message || result.questions?.join("\n");
-    if (reply) setTurns((prev) => [...prev, { text: reply, user: false }]);
+    if (reply)
+      setTurns((prev) =>
+        prev[prev.length - 1]?.text === reply && !prev[prev.length - 1]?.user
+          ? prev
+          : [...prev, { text: reply, user: false }],
+      );
     return updated;
   }
   async function send(value: string) {
@@ -544,7 +548,11 @@ export default function Report({
   async function uploadToDraft(current: Draft, files: File[]) {
     setPendingPhotos((previous) => [
       ...previous.filter((item) => !files.includes(item.file)),
-      ...files.map((file): PhotoUpload => ({ file, state: "uploading", error: "" })),
+      ...files.map((file): PhotoUpload => ({
+        file,
+        state: "uploading",
+        error: "",
+      })),
     ]);
     await Promise.all(
       files.map(async (file) => {
@@ -587,7 +595,9 @@ export default function Report({
       const limit =
         typeof photoAction.max_files === "number" ? photoAction.max_files : 3;
       if (
-        pendingPhotos.length + selected.length + (draft.attachments?.length || 0) >
+        pendingPhotos.length +
+          selected.length +
+          (draft.attachments?.length || 0) >
         limit
       )
         throw new Error(`You can attach up to ${limit} photos.`);
@@ -678,9 +688,7 @@ export default function Report({
             onClick={() => setShowGuide(true)}
           >
             <HelpCircle size={16} />
-            <span>
-              {local(lang, "How it works", "कैसे दर्ज करें", "कसे नोंदवावे")}
-            </span>
+            <span>{local(lang, "How it works", "कैसे दर्ज करें", "कसे नोंदवावे")}</span>
           </button>
         </div>
         <div className="chat-transcript" aria-busy={task.busy}>
@@ -836,6 +844,23 @@ export default function Report({
               </div>
             )}
           </div>
+          {draft && !receipt && (
+            <PolicyFields
+              key={`${draft.draft_id}:${draft.policy_version}:${JSON.stringify(draft.policy_answers)}`}
+              policy={draft}
+              busy={task.busy}
+              save={(answers) =>
+                task.run(async () => {
+                  apply(
+                    await api.draft(draft, "policy-answers", {
+                      policy_answers: answers,
+                      policy_version: draft.policy_version,
+                    }),
+                  );
+                })
+              }
+            />
+          )}
           {draft && !receipt && (
             <>
               {locationAction && (
@@ -1159,8 +1184,14 @@ export default function Report({
                   disabled={task.busy}
                   onClick={() =>
                     void task.run(async () => {
-                      const result = await api.confirm(draft);
-                      showReceipt(result);
+                      try {
+                        const result = await api.confirm(draft);
+                        showReceipt(result);
+                      } catch (error) {
+                        if (error instanceof ApiError && error.status === 409)
+                          apply(await api.resume(draft));
+                        throw error;
+                      }
                     })
                   }
                 >

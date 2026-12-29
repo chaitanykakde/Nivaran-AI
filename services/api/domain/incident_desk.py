@@ -201,6 +201,8 @@ def reopen_resolution(db, row, principal, reason):
            citizen_feedback='NONE', updated_at=now()
            WHERE incident_id=%s AND NOT is_historical""", (iid,),
     )
+    from services.tools.policy_runtime import refresh_incident
+    refresh_incident(db,iid)
     audit(db, row, principal, "incident_resolution_reopened", reason=scrub_text(reason))
     return {"status": "REOPENED"}
 
@@ -223,6 +225,8 @@ def approve(db, row, principal, note):
     ):
         raise HTTPException(409, "Complete or waive all current work orders before approval")
     context = proof_context(db, row["incident_id"])
+    if context.get("evidence_mode") == "before_after" and not context["has_before"]:
+        raise HTTPException(409, "Current policy requires a before photo as well as fresh after-repair proof")
     memory = verification_brief(db, row["incident_id"], row["work_round"])
     brief = memory["verification_brief"] if memory else None
     photo_policy = requires_proof(context)
@@ -231,7 +235,7 @@ def approve(db, row, principal, note):
         raise HTTPException(409, "This incident requires after-repair proof before approval")
     cutoff = context["disputed_at"]
     for order in completed:
-        if (photo_policy or requires_visual_checklist(brief, order["department_id"])) and not db.execute(
+        if (photo_policy or (context.get("evidence_mode") != "officer_note" and requires_visual_checklist(brief, order["department_id"]))) and not db.execute(
             """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
                AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
             (order["id"], cutoff, cutoff),
@@ -251,8 +255,11 @@ def can_resolve_directly(row, orders):
 
 
 def direct_proof_required(db, row, prior_orders):
-    if requires_proof(proof_context(db, row["incident_id"])):
+    context = proof_context(db, row["incident_id"])
+    if requires_proof(context):
         return True
+    if context.get("evidence_mode") == "officer_note":
+        return False
     if not prior_orders or os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
         return False
     memory = verification_brief(db, row["incident_id"], prior_orders[0]["work_round"])

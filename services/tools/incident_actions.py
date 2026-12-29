@@ -34,6 +34,11 @@ def handoff(db, iid, reason):
 
 def close(db, incident, note, *, verify=None):
     iid = incident["incident_id"]
+    from nivaran_catalog.live_policy import enabled
+    if enabled():
+        from services.tools.policy_runtime import assert_incident_current
+        if not assert_incident_current(db,iid):
+            raise ValueError("Current policy requires information or human review")
     db.execute("UPDATE incidents SET status='RESOLVED_PENDING_ACK',resolved_at=now(),updated_at=now() WHERE incident_id=%s",(iid,))
     db.execute("UPDATE joint_work_orders SET status='COMPLETED' WHERE incident_id=%s AND status='ACTIVE'",(iid,))
     rows = db.execute(
@@ -54,6 +59,12 @@ def close(db, incident, note, *, verify=None):
 
 def apply_plan(db, incident, plan, usage, context):
     iid = incident["incident_id"]
+    from nivaran_catalog.live_policy import enabled
+    if enabled():
+        from services.tools.policy_runtime import assert_incident_current
+        if not assert_incident_current(db,iid):
+            handoff(db,iid,"POLICY_REVIEW_REQUIRED")
+            return
     action = next(tool for tool in plan.tool_calls if not isinstance(tool, Chronic))
     for tool in plan.tool_calls:
         if isinstance(tool, Chronic):

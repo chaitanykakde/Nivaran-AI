@@ -798,3 +798,144 @@ and reference readers to this evaluator; revalidate open cases; consume durable
 application jobs once; and fence stale work without changing original IDs/dates or
 discarding earlier decisions. The original overall completion estimate is still the
 baseline review estimate, not an updated percentage or end-to-end certification.
+
+## 20. Phase 4 implementation: live intake and active cases
+
+Phase 4 connects the approved snapshot to the running system on `phase5ui`.
+The runtime is opt-in through `NIVARAN_POLICY_RUNTIME=1`; policy management also
+requires `NIVARAN_POLICY_UPDATES=1`. Both default to off. Production was not
+updated: the requested verification is local first.
+
+| Area | Before this phase | Implemented now | Simple example / how it works |
+| --- | --- | --- | --- |
+| Current policy | A saved evaluator stays on its original snapshot | Read the database active pointer on every operation; cache only immutable evaluators by checksum | An already running API or worker sees V4 after activation without restarting |
+| Citizen intake | Category/location/photo questions only | Current field definitions, typed answers, validation errors and scrubbed text answers | A C001 citizen answers `access_blocked: false` and `days_seen: 3`; `false` is an answer, not missing data |
+| Citizen website | No generic policy form | Text, integer range, yes/no and exact enum controls; editable saved answers | V4 asks the additional question supplied by the CSV; no new hardcoded category screen |
+| Conversational channels | Could ask the original intake questions | Shared reply handler accepts a policy text/integer/enum/yes-no answer | “No” answers the current boolean question; existing chat streaming remains in use |
+| Confirmation | Original draft safeguards | Re-evaluate at review and again inside the PostgreSQL commit with an active-pointer lock | A V2 review cannot silently file after V3 activates; return 409 and refresh the same draft |
+| Urgent/protected reports | Existing privacy and emergency safeguards | Protected reports may submit despite missing policy details, with mandatory human review and follow-up | A sensitive C060 report is masked and receives a receipt immediately |
+| Active-case updates | Application job stayed pending | Snapshot, master projection, open-case decisions, deadlines, audit and job completion commit atomically | If any case update fails, the active pointer and all changes roll back |
+| Existing references | Case data already persisted | Preserve grievance ID, original submission date, evidence and completed history | C001 gets its V3 deadline from its original date; it does not become a new grievance |
+| Decision history | Current metadata only | Immutable per-case/per-version decision record plus safe old/new deadline audit | Review what changed during activation without putting citizen answer text in events |
+| Missing new information | No follow-up for an existing case | Owner JWT or private receipt authorizes follow-up on the same open case | After V3, the owner supplies `access_blocked`; the original case resumes routing |
+| Privacy | Cached catalogs and existing flags | Immediate live-case protection, protected incident flags, current-policy status projections and RAG filters | Historical source rows stay unchanged, but newly protected categories are excluded from retrieval/display |
+| In-flight field work | Old jobs could finish with old rules | Increment workflow version; return active orders for explicit Addressal handoff; retain old work/evidence | An old planner or judge result is fenced out; an officer reviews the new requirements |
+| Officer corrections | Category/location could outgrow the saved decision | Re-evaluate corrected or reopened live cases and refresh parent deadline/department | Correcting the taluka reapplies that taluka's local override |
+| Evidence | Original photo/checklist rules only | Current `before_after` / `officer_note` mode in submit, judge and central approval | `before_after` needs both a baseline and fresh after photo; a missing baseline goes to review, never an automatic pass |
+| Officer policy controls | Authorized APIs only | Basic policy page for import reports, CSV diff/preview and explicit activation | Select V2/V3/V4, upload exactly the four config CSVs, review the checksum/diff, activate |
+| Local operation | Separate manually started processes | Repeatable loopback API/web/admin/worker launcher with isolated logs and secrets | Mock planner hands work to an officer; mock judge never approves field work |
+
+### 20.1 Activation behavior and boundaries
+
+The local/hackathon implementation applies the complete open set synchronously
+inside the activation transaction. This avoids serving an active pointer while
+privacy or case migration is still pending. The durable application job becomes
+`COMPLETE` only when everything commits. An exact retry returns the completed
+result without replaying case migration or creating orders.
+
+Open means nonhistorical cases outside `RESOLVED` / `CLOSED`, including cases
+awaiting citizen acknowledgement. Completed live cases receive additive privacy
+protection without changing their dates or outcomes. Historical source rows are
+not rewritten. Old orders, submission evidence and audit history remain available.
+Outstanding orders return to Addressal review on every version change; this is
+intentionally conservative. Completed orders keep their recorded dates.
+
+A database guard rejects stale-version metadata, privacy downgrades, stale
+completion and AI completion when current policy requires review or information.
+The confirmation transaction and planner/judge write transactions share-lock the
+active pointer; activation locks it exclusively. A lock-conflict test verifies
+that an activation cannot pass a confirmation holding that lock.
+
+For a large production backlog, measure transaction duration and contention before
+rollout. This phase does not claim a scalable batched migration design. Do not
+turn the runtime flag off after a live rollout as a substitute for policy rollback;
+versions remain monotonic V2 → V3 → V4.
+
+### 20.2 Run locally
+
+Use a migrated and seeded loopback PostgreSQL database with pgvector and pg_trgm.
+Apply all SQL, including `98f-policy-snapshots.sql` and `98g-policy-runtime.sql`,
+before starting the runtime. PostgreSQL's built-in UUID generator is accepted
+when the optional pgcrypto extension is unavailable; no UUID substitute is added.
+
+```bash
+DATABASE_URL='<your isolated local database URL>' PYTHONPATH=packages/db \
+  .venv/bin/python packages/db/migrate.py
+DATABASE_URL='<your isolated local database URL>' DEMO_ACCOUNTS_ENABLED=1 \
+  .venv/bin/python packages/seed-data/seed.py
+.venv/bin/python scripts/run_policy_local.py --database-url '<your isolated local database URL>'
+# Later, reuse the saved local environment:
+.venv/bin/python scripts/run_policy_local.py --restart
+.venv/bin/python scripts/run_policy_local.py --stop
+```
+
+Seed only a fresh local database before activating policies. Do not reseed the
+legacy CSV catalog over an activated database. The launcher never seeds or
+reimports policies and never starts/stops PostgreSQL itself.
+
+| Local service | URL / location |
+| --- | --- |
+| Citizen website | http://127.0.0.1:5175 |
+| Officer console | http://127.0.0.1:5174 |
+| Superadmin policy page | http://127.0.0.1:5174/policies |
+| Addressal policy page | http://127.0.0.1:5174/addressal/policies |
+| API documentation | http://127.0.0.1:8008/docs |
+| Logs, process IDs, local environment | `.local/phase4/` — ignored; environment file mode 0600 |
+
+For the synthetic local seed, use `superadmin` / `nivaran_officer_dev_only` or
+`resolver` / `nivaran_officer_dev_only`. These are local demo credentials from the
+existing seed. The launcher uses fresh/saved local signing secrets, offline
+providers, local uploads, and no production credentials. External geocoding,
+email, paid models and voice services are not enabled by this launcher. Normal
+browser text intake, streaming and officer review work locally; external-service
+behavior needs separate configured integration testing.
+
+### 20.3 Verification evidence
+
+The tests use random schemas in the explicitly named loopback
+`nivaran_policy_test` database. They cover all three full-schema catalog
+projections, retry idempotence, forced rollback after case mutation, same-reference
+follow-up, owner/receipt authorization, cache refresh, stale draft consent,
+transaction fencing, in-flight work handoff, AI completion refusal and historical
+privacy projection. Intake tests cover false/zero transport, invalid types, null
+answer clearing, text scrubbing, conversational answers and urgent masked filing.
+
+```bash
+NIVARAN_POLICY_TEST_DSN='<loopback nivaran_policy_test DSN>' .venv/bin/python -m pytest -ra
+npm test --prefix apps/web
+npm run build --prefix apps/web
+npm run build --prefix apps/admin
+CHROME_PATH='<local Chrome executable>' \
+  CITIZEN_TEST_URL=http://127.0.0.1:5175 ADMIN_TEST_URL=http://127.0.0.1:5174 \
+  npm run test:e2e --prefix apps/web
+```
+
+Local HTTP smoke: imported/activated V2, filed `GRV-2026-000001`, processed actual
+local enrichment/routing, activated V3 and V4, supplied each new follow-up, and
+verified the public response omitted answers. The active local snapshot is V4.
+Real Chrome also loaded the citizen policy form and authenticated officer policy
+page against the local API without page errors. Screenshots are kept locally in
+`.local/phase4/`; they contain synthetic data only and are not committed.
+
+Backend suite: **921 passed, 32 skipped**. Browser regression: **31 passed**.
+Browser API contracts: **10 passed**. Both
+production browser builds pass. Native Flutter/Dart SDK is unavailable on this
+machine, so no native build/device verification is claimed. Native conversational
+intake uses the shared API; dedicated native form controls, translations and full
+screen polish remain Phase 8. Other environment-dependent test skips remain
+listed by pytest; they are not counted as passed.
+
+### 20.4 Next implementation
+
+**Next: Phase 5 — escalation.** Persist the active duty/supervisor/senior assignment,
+use each case's evaluated V4 escalation windows (24/12 defaults for V2/V3), and
+write ownership transitions and notification events atomically with retry keys.
+A dispute or SLA trigger must advance the same case; it must never create a new
+reference. Test deadline boundaries, duplicate delivery, process restart and
+missed-supervisor escalation before adding the timeline controls.
+
+Phases 1–4 are implemented. This does not mean the whole extension is 100%
+complete: Phase 5 escalation, Phase 6 offline recovery/reminders, Phase 7 stronger
+workflow/evidence checks, the remaining Phase 8 UI and Phase 9 final demo matrix
+still require implementation/verification. Four of nine phase rows are complete;
+that count is not a weighted percentage of the complete system.

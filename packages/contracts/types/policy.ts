@@ -19,7 +19,7 @@ export type PolicyFieldError = {
 export type PolicyDraftMetadata = {
   policy_version?: PolicyVersion | null;
   field_definitions?: PolicyFieldDefinition[];
-  policy_answers?: Record<string, PolicyAnswer>;
+  policy_answers?: Record<string, PolicyAnswer | null>;
   field_errors?: PolicyFieldError[];
 };
 

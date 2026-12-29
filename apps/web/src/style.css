@@ -1490,6 +1490,7 @@ textarea {
 }
 .location-fields input,
 .location-fields select,
+.policy-fields select,
 .editor-grid input,
 .editor-grid textarea,
 .editor-grid select {

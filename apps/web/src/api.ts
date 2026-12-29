@@ -55,7 +55,7 @@ export type CaseStage = {
   detail?: string | null;
   due_at?: string | null;
 };
-export type CaseStatus = {
+export type CaseStatus = PolicyDraftMetadata & {
   policy_version?: PolicyVersion | null;
   grievance_id: string;
   status: string;
@@ -366,6 +366,20 @@ export class CitizenApi {
           receipt_token: receipt,
         })
       : this.request<CaseStatus>(path, undefined, { auth: true });
+  }
+  casePolicyAnswers(
+    id: string,
+    answers: NonNullable<PolicyDraftMetadata["policy_answers"]>,
+    receipt: string,
+  ) {
+    return this.request<CaseStatus>(
+      `/api/grievances/${caseId(id)}/policy-answers`,
+      {
+        policy_answers: answers,
+        ...(receipt ? { receipt_token: receipt } : {}),
+      },
+      { auth: true },
+    );
   }
   feedback(id: string, decision: string, receipt: string, note: string) {
     return this.request(

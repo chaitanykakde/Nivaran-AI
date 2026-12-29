@@ -145,16 +145,21 @@ class PolicyEvaluator:
     def checksum(self):
         return self._snapshot.checksum
 
+    @property
+    def document(self):
+        return self._snapshot.document
+
     def evaluate(self, *, category_id: str, taluka: str, submitted_on: date | datetime,
                  answers: str | dict | None = None, as_of: date | datetime | None = None,
                  context: EvaluationContext | None = None) -> PolicyEvaluation:
         if not isinstance(category_id, str) or category_id not in self._categories:
             raise PolicyInputError("unknown_category")
-        if not isinstance(taluka, str) or taluka not in TALUKA_NAMES:
-            raise PolicyInputError("unknown_taluka")
         if context is not None and not isinstance(context, EvaluationContext):
             raise PolicyInputError("invalid_context")
         context = context or EvaluationContext()
+        if not isinstance(taluka, str) or (taluka not in TALUKA_NAMES and not
+                (taluka == "UNMAPPED" and context.unmapped_location)):
+            raise PolicyInputError("unknown_taluka")
         primary = self._categories[category_id]
         secondary = []
         for secondary_id in context.secondary_category_ids:

@@ -1,3 +1,4 @@
+import PolicyUpdates from './PolicyUpdates'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Clock3, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert } from 'lucide-react'
@@ -238,6 +239,7 @@ function DeskLayout({ central }: { central: boolean }) {
         <span>{session?.username}{LOCAL_DEMO ? ' · Local workspace' : ''}</span>
         {!central && <span className="desk-scope"><LockKeyhole size={13} /> Department scoped · {session?.taluka_scope ? talukaName(session.taluka_scope) : 'All talukas'}</span>}
       </div>
+      {central && <NavLink to="/addressal/policies">Policy updates</NavLink>}
       <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
         <NavLink to={central ? "/addressal/official-notices" : "/resolver/official-notices"}><span><Inbox size={17}/>Official notices</span></NavLink>
         {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
@@ -250,6 +252,7 @@ function DeskLayout({ central }: { central: boolean }) {
         {central ? <>
           {queues.map(q => <Route key={q.key} path={`/addressal/${q.slug}`} element={<CentralQueue key={q.key} queue={q.key} title={q.label} />} />)}
           <Route path="/addressal/incidents/:code" element={<IncidentWorkspace />} />
+          <Route path="/addressal/policies" element={<PolicyUpdates />} />
           <Route path="/addressal/official-notices" element={<OfficialNotices />} />
           <Route path="*" element={<Navigate to="/addressal/queue" replace />} />
         </> : <>

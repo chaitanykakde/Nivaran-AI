@@ -12,6 +12,18 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+def prepare_live_policy():
+    """Finish a registry-only activation before constructing intake/catalog readers."""
+    from nivaran_catalog.live_policy import enabled
+    if enabled():
+        from nivaran_db.conn import connect
+        from services.tools.policy_runtime import apply_active
+        with connect() as db:
+            apply_active(db)
+
+
+prepare_live_policy()
+
 from domain.draft_service import DraftServiceError
 from guards.ratelimit import RateLimitMiddleware
 from routers import admin, agent, attachments, citizen, grievances, incident_desks, intake, officer, official_notices, reference, speech, public_ai_logs, public_telemetry

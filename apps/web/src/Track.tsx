@@ -1,3 +1,4 @@
+import { PolicyFields } from "./PolicyFields";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import {
@@ -262,15 +263,35 @@ export default function Track({ lang }: { lang: Lang }) {
   const workStage: Record<string, [string, string]> = {
     work: [
       c("With the department", "विभाग के पास", "विभागाकडे"),
-      c("The assigned department is working on your grievance.", "संबंधित विभाग आपकी शिकायत पर काम कर रहा है।", "संबंधित विभाग आपल्या तक्रारीवर काम करत आहे."),
+      c(
+        "The assigned department is working on your grievance.",
+        "संबंधित विभाग आपकी शिकायत पर काम कर रहा है।",
+        "संबंधित विभाग आपल्या तक्रारीवर काम करत आहे.",
+      ),
     ],
     verification: [
-      c("Department work submitted", "विभाग ने काम जमा किया", "विभागाने काम सादर केले"),
-      c("The department’s submission is being checked.", "विभाग की रिपोर्ट की जाँच हो रही है।", "विभागाच्या अहवालाची पडताळणी होत आहे."),
+      c(
+        "Department work submitted",
+        "विभाग ने काम जमा किया",
+        "विभागाने काम सादर केले",
+      ),
+      c(
+        "The department’s submission is being checked.",
+        "विभाग की रिपोर्ट की जाँच हो रही है।",
+        "विभागाच्या अहवालाची पडताळणी होत आहे.",
+      ),
     ],
     addressal_approval: [
-      c("Awaiting officer approval", "अधिकारी की मंज़ूरी की प्रतीक्षा", "अधिकाऱ्याच्या मंजुरीची प्रतीक्षा"),
-      c("An Addressal Officer will review the department’s work before asking you to confirm the outcome.", "समाधान की पुष्टि माँगने से पहले निवारण अधिकारी विभाग के काम की समीक्षा करेंगे।", "निकालाची पुष्टी मागण्यापूर्वी निवारण अधिकारी विभागाच्या कामाचा आढावा घेतील."),
+      c(
+        "Awaiting officer approval",
+        "अधिकारी की मंज़ूरी की प्रतीक्षा",
+        "अधिकाऱ्याच्या मंजुरीची प्रतीक्षा",
+      ),
+      c(
+        "An Addressal Officer will review the department’s work before asking you to confirm the outcome.",
+        "समाधान की पुष्टि माँगने से पहले निवारण अधिकारी विभाग के काम की समीक्षा करेंगे।",
+        "निकालाची पुष्टी मागण्यापूर्वी निवारण अधिकारी विभागाच्या कामाचा आढावा घेतील.",
+      ),
     ],
   };
   const currentWorkStage = workStage[result?.current_stage ?? ""];
@@ -371,6 +392,26 @@ export default function Track({ lang }: { lang: Lang }) {
           </Link>
         </section>
       )}
+      {result &&
+        !["RESOLVED", "CLOSED"].includes(result.status) &&
+        !!result.field_errors?.length && (
+          <PolicyFields
+            key={`${result.grievance_id}:${result.policy_version}:${JSON.stringify(result.policy_answers)}`}
+            policy={result}
+            busy={task.busy}
+            save={(answers) =>
+              task.run(async () => {
+                setResult(
+                  await api.casePolicyAnswers(
+                    result.grievance_id,
+                    answers,
+                    receipt,
+                  ),
+                );
+              })
+            }
+          />
+        )}
       {result && !task.busy && (
         <section className="panel status-panel">
           <div className="section-heading">
@@ -399,7 +440,8 @@ export default function Track({ lang }: { lang: Lang }) {
             </button>
           </div>
           <p className="status-next-step">
-            {currentWorkStage?.[1] || statusText[result.status] ||
+            {currentWorkStage?.[1] ||
+              statusText[result.status] ||
               c(
                 "See the latest status and available department updates below.",
                 "नवीनतम स्थिति और विभागीय अपडेट नीचे देखें।",
@@ -443,17 +485,37 @@ export default function Track({ lang }: { lang: Lang }) {
               Detailed stages are not available in this view.
             </div>
           )}
-          {Boolean(result.resolution_text) && !result.official_notices?.length && (
-            <div className="notice">{String(result.resolution_text)}</div>
-          )}
-          {result.status === "RESOLVED_PENDING_ACK" && result.official_notices?.map((notice) => (
-            <section className="notice official-notice" key={notice.notice_id}>
-              <h3>{notice.title}</h3>
-              <p>{notice.summary_en}</p>
-              <ul>{notice.citizen_next_steps.map((step) => <li key={step}>{step}</li>)}</ul>
-              <a href={notice.source_url} target="_blank" rel="noopener noreferrer">{local(lang, "Open official source", "आधिकारिक स्रोत खोलें", "अधिकृत स्रोत उघडा")}</a>
-            </section>
-          ))}
+          {Boolean(result.resolution_text) &&
+            !result.official_notices?.length && (
+              <div className="notice">{String(result.resolution_text)}</div>
+            )}
+          {result.status === "RESOLVED_PENDING_ACK" &&
+            result.official_notices?.map((notice) => (
+              <section
+                className="notice official-notice"
+                key={notice.notice_id}
+              >
+                <h3>{notice.title}</h3>
+                <p>{notice.summary_en}</p>
+                <ul>
+                  {notice.citizen_next_steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ul>
+                <a
+                  href={notice.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {local(
+                    lang,
+                    "Open official source",
+                    "आधिकारिक स्रोत खोलें",
+                    "अधिकृत स्रोत उघडा",
+                  )}
+                </a>
+              </section>
+            ))}
           {before.length > 0 && (
             <section>
               <h3>Citizen photos</h3>

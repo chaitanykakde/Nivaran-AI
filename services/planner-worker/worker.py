@@ -63,6 +63,7 @@ def run_once(*, fixture=None):
         precedents = db.execute(
             """SELECT grievance_id,left(scrubbed_summary,350) AS summary,left(resolution_text,550) AS resolution
                FROM grievances WHERE grievance_id=ANY(%s) AND status IN ('RESOLVED','CLOSED')
+               AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
                AND NOT sensitive AND NOT identity_hiding AND NOT precedent_excluded""",(precedent_ids,),
         ).fetchall()
         photos = db.execute(
@@ -115,6 +116,8 @@ def run_once(*, fixture=None):
         generation(event.incident_id,"planner",usage,{"reason_code":result.reason_code,"confidence":result.confidence})
     with connect() as db:
         db.row_factory=dict_row
+        from nivaran_catalog.live_policy import current
+        current(db,lock=True)
         if not fence(db,job):
             return True
         incident=db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(event.incident_id,)).fetchone()

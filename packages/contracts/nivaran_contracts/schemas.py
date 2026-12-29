@@ -93,6 +93,13 @@ class EditRequest(BaseModel):
     scrubbed_summary: str | None = None
 
 
+class PolicyAnswersRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy_answers: dict[PolicyFieldId, PolicyAnswer | None]
+    policy_version: PolicyVersion | None = None
+    receipt_token: str | None = None
+
+
 # --- Responses ------------------------------------------------------------
 
 
@@ -220,6 +227,9 @@ class GrievanceStatusResponse(_PolicyResponse):
     handled_by: str | None = None
     handling_reason_code: str | None = None
     department_reason_code: str | None = None
+    field_definitions: list[PolicyFieldDefinition] = Field(default_factory=list)
+    policy_answers: dict[PolicyFieldId, PolicyAnswer] = Field(default_factory=dict)
+    field_errors: list[PolicyFieldError] = Field(default_factory=list)
 
 
 class FeedbackRequest(BaseModel):

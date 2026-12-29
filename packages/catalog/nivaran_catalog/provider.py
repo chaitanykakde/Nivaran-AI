@@ -81,7 +81,30 @@ class CatalogProvider:
         self._departments: dict[str, DepartmentRecord] = {}
         self._talukas_by_name: dict[str, TalukaRecord] = {}
         self._talukas_by_id: dict[str, TalukaRecord] = {}
+        self.policy_version = None
+        self._policy_checksum = None
         self.reload()
+
+    def _refresh_live(self):
+        from . import live_policy
+        if not live_policy.enabled():
+            return False
+        engine = live_policy.current()
+        if engine is None:
+            return False
+        if engine.checksum != self._policy_checksum:
+            files = engine.document["files"]
+            self._categories = {r["category_id"]: CategoryPolicy(
+                category_id=r["category_id"],category_name=r["category"]+" — "+r["subcategory"],
+                department_id=r["responsible_department_id"],sla_days=r["sla_days"],sensitive=r["sensitive"],
+                identity_hiding=r["identity_hiding"],auto_resolution_allowed=r["auto_resolution_allowed"],
+                default_priority=r["default_priority"]) for r in files["grievance_category_master.csv"]}
+            self._departments = {r["department_id"]: DepartmentRecord(r["department_id"],r["department_name"],False)
+                                 for r in files["department_directory.csv"]}
+            self._talukas_by_name = {name:TalukaRecord(tid,name) for name,tid in TALUKA_IDS.items()}
+            self._talukas_by_id = {r.taluka_id:r for r in self._talukas_by_name.values()}
+            self._policy_checksum,self.policy_version = engine.checksum,engine.version
+        return True
 
     def _redis(self):
         url = os.environ.get("REDIS_URL")
@@ -97,6 +120,8 @@ class CatalogProvider:
             return None
 
     def reload(self) -> None:
+        if self._refresh_live():
+            return
         client = self._redis()
         if client is not None:
             try:
@@ -148,6 +173,8 @@ class CatalogProvider:
         self.reload()
 
     def _maybe_refresh(self) -> None:
+        if self._refresh_live():
+            return
         if (time.monotonic() - self._loaded_at) >= self._ttl:
             self.reload()
 

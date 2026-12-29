@@ -226,7 +226,8 @@ def detail(db, i, *, order=None):
     precedents = db.execute(
         """SELECT grievance_id,scrubbed_summary,resolution_text FROM grievances
            WHERE grievance_id=ANY(%s) AND status IN ('RESOLVED','CLOSED')
-             AND NOT sensitive AND NOT identity_hiding AND NOT precedent_excluded""", (pids,),
+             AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
+               AND NOT sensitive AND NOT identity_hiding AND NOT precedent_excluded""", (pids,),
     ).fetchall() if pids else []
     if redacted:
         row = {k:row[k] for k in ("incident_code","status","taluka_id","sla_deadline","remaining_hours","sla_risk","disputed")}
@@ -321,6 +322,8 @@ def triage(code: str, req: Triage, p: P):
              category["identity_hiding"],category["sensitive"],category["identity_hiding"],
              category["sensitive"],category["identity_hiding"],desk.safe_alias(),i["incident_id"]),
         )
+        from services.tools.policy_runtime import refresh_incident
+        refresh_incident(db,i["incident_id"])
         desk.audit(db,i,p,"incident_triage",**req.model_dump(exclude_none=True))
         return {"updated":True}
 
@@ -375,6 +378,11 @@ async def resolve_direct(
             iid = incident["incident_id"]
             if not desk.can_resolve_directly(incident, desk.work_orders(db, iid, incident["work_round"])):
                 raise HTTPException(409, "Direct resolution is available during Addressal review without current work orders")
+            from nivaran_catalog.live_policy import enabled
+            if enabled():
+                context = proof_context(db,iid)
+                if context.get("evidence_mode") == "before_after" and not context["has_before"]:
+                    raise HTTPException(409, "Current policy requires both before and after evidence; review the missing baseline")
             if image is None and desk.direct_proof_required(db, incident, desk.previous_orders(db, incident)):
                 raise HTTPException(409, "Upload a fresh after-repair photo before sending this resolution to the citizen")
             if image is not None:

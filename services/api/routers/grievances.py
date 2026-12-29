@@ -14,9 +14,31 @@ from nivaran_contracts import (
 )
 
 from deps import get_repo, get_service
+from nivaran_contracts.schemas import PolicyAnswersRequest
 from domain.citizen_auth import optional_citizen
 
 router = APIRouter(prefix="/api/grievances", tags=["grievances"])
+
+
+@router.post('/{grievance_id}/policy-answers',response_model=GrievanceStatusResponse)
+def update_policy_answers(grievance_id: str, req: PolicyAnswersRequest, request: Request):
+    from nivaran_catalog.live_policy import enabled
+    from routers.officer import _connect
+    from services.tools.policy_runtime import update_answers
+    if not enabled():
+        raise DraftServiceError('Policy runtime is disabled',404)
+    repo = get_repo()
+    record = repo.get_grievance(grievance_id)
+    owner = optional_citizen(request)
+    if not record or not ((owner and owner.citizen_id == record.citizen_id) or
+                          (req.receipt_token and repo.verify_receipt(grievance_id,req.receipt_token))):
+        raise DraftServiceError('Valid case owner or private receipt required',403)
+    try:
+        with _connect() as db:
+            update_answers(db,grievance_id,req.policy_answers)
+    except ValueError:
+        raise DraftServiceError('Check the active policy fields and whether this report is still open',422) from None
+    return get_service().get_status(grievance_id,include_citizen_photos=True)
 
 
 class ReceiptStatusRequest(BaseModel):

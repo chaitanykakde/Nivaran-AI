@@ -7,6 +7,13 @@ LOCKED = {"C010", "C017", "C018", "C026", "C030"}
 
 def route(db, incident):
     iid = incident["incident_id"]
+    from nivaran_catalog.live_policy import enabled
+    if enabled():
+        from services.tools.policy_runtime import assert_incident_current
+        if not assert_incident_current(db,iid):
+            db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE' WHERE incident_id=%s",(iid,))
+            db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true WHERE incident_id=%s AND NOT is_historical",(iid,))
+            return True
     members = db.execute(
         """SELECT g.category_id,g.sensitive,g.identity_hiding,g.disputed_at,g.context_health,g.needs_location_triage,
                   c.sensitive AS catalog_sensitive,c.identity_hiding AS catalog_hidden

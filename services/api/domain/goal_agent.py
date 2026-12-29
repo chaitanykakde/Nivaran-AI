@@ -244,6 +244,9 @@ class GoalIntakeAgent:
         )
 
     def _new_toolbox(self) -> IntakeToolbox:
+        from nivaran_catalog.live_policy import enabled
+        if enabled():
+            return IntakeToolbox(self.repo)
         catalog = getattr(self.toolbox, "catalog", None)
         return IntakeToolbox(self.repo, catalog=catalog)
 
