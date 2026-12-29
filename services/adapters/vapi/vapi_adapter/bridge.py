@@ -89,6 +89,27 @@ class Session:
         self.disarm()
 
 
+def _filter_model_fields(raw, model_cls):
+    if not isinstance(raw, dict):
+        return raw
+    return {key: value for key, value in raw.items() if key in model_cls.model_fields}
+
+
+def _project_backend_draft(raw):
+    if not isinstance(raw, dict):
+        return raw
+    filtered = _filter_model_fields(raw, DraftSessionResponse)
+    card = filtered.get("draft_card")
+    card_model = DraftSessionResponse.model_fields["draft_card"].annotation
+    if isinstance(card, dict) and hasattr(card_model, "model_fields"):
+        filtered["draft_card"] = _filter_model_fields(card, card_model)
+    return filtered
+
+
+def _project_backend_confirm(raw):
+    return _filter_model_fields(raw, ConfirmCommitResponse)
+
+
 class Bridge:
     def __init__(self, settings: Settings, backend: IntakeBackend, clock=time.time):
         self.settings, self.backend, self.clock = settings, backend, clock
@@ -268,7 +289,7 @@ class Bridge:
             session.disarm()  # consume authorization before the only irreversible operation
             raw = await self.backend.request("confirm", draft_id=session.draft_id, token=session.stream_token)
             try:
-                confirmed = ConfirmCommitResponse.model_validate(raw)
+                confirmed = ConfirmCommitResponse.model_validate(_project_backend_confirm(raw))
                 if confirmed.status.value != "SUBMITTED" or not re.fullmatch(r"GRV-\d{4}-\d{6,}", confirmed.grievance_id):
                     raise ValueError
             except ValueError:
@@ -303,7 +324,7 @@ class Bridge:
                         body[key] = scrub_text(body[key])
         raw = await self.backend.request(operation, draft_id=session.draft_id, token=session.stream_token, body=body)
         try:
-            draft = DraftSessionResponse.model_validate(raw)
+            draft = DraftSessionResponse.model_validate(_project_backend_draft(raw))
             UUID(draft.draft_id)
             if operation == "start":
                 if not draft.stream_token:

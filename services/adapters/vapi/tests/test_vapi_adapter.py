@@ -326,3 +326,46 @@ async def test_concurrent_confirm_retries_only_submit_once(h):
         responses = await asyncio.gather(*(bridge.handle(message("nivaran_confirm", f"confirm-{i}")) for i in range(5)))
         assert all("result" in r["results"][0] for r in responses)
         assert sum(r.url.path.endswith("/confirm") for r in h.requests) == 1
+
+
+def test_ignores_newer_optional_backend_fields_without_exposing_them(h):
+    def backend_with_extra_fields(request):
+        h.requests.append(request)
+        if request.url.path.endswith("/confirm"):
+            return httpx.Response(200, json={
+                "grievance_id": "GRV-2027-000042",
+                "status": "SUBMITTED",
+                "receipt_token": "synthetic-private-receipt",
+                "submitted_at": "2027-01-15T08:00:00Z",
+                "future_confirm_field": "ignored",
+            })
+        draft_id = str(uuid4()) if request.url.path.endswith("/start") else request.url.path.split("/")[-2]
+        data = DraftSessionResponse(
+            draft_id=draft_id,
+            status="AWAITING_CONFIRM",
+            stream_token="synthetic-private-stream" if request.url.path.endswith("/start") else None,
+            draft_card={
+                "category_id": "C008",
+                "scrubbed_summary": "Blocked drainage pipe at Shivaji Chowk",
+                "broad_location_taluka": "Nanded",
+                "broad_location_locality": "Shivaji Chowk",
+            },
+        ).model_dump(mode="json")
+        data["google_address_suggestion"] = {"formatted_address": "Shivaji Chowk, Nanded"}
+        data["receipt"] = {"private": "never-expose"}
+        data["draft_card"]["address_from_gps"] = False
+        return httpx.Response(200, json=data)
+
+    h.app = create_app(h.config, transport=httpx.MockTransport(backend_with_extra_fields), clock=lambda: h.now)
+    with TestClient(h.app) as client:
+        call = {**h.call(), "type": "webCall"}
+        started = result(h.tool(client, call, args={"text": "Blocked drainage pipe at Nanded Shivaji Chowk"}))
+        assert "result" in started
+        assert "address_from_gps" not in started["result"]
+        assert "google_address_suggestion" not in started["result"]
+        assert "never-expose" not in started["result"]
+        assert "result" in result(h.tool(client, call, "nivaran_review"))
+        h.transcript(client, call)
+        confirmed = result(h.tool(client, call, "nivaran_confirm"))
+        assert json.loads(confirmed["result"])["grievance_id"] == "GRV-2027-000042"
+        assert "future_confirm_field" not in confirmed["result"]
