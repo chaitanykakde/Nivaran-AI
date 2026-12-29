@@ -17,7 +17,7 @@ for path in (ROOT,ROOT/'services/api',ROOT/'packages/contracts',ROOT/'packages/c
 def main():
     if os.getenv('NIVARAN_LIVE_MODEL_TEST')!='1':
         raise SystemExit('Set NIVARAN_LIVE_MODEL_TEST=1 for this small synthetic live-model check.')
-    os.environ['NIVARAN_POLICY_RUNTIME']='0'
+    os.environ.setdefault('NIVARAN_POLICY_RUNTIME','0')
     os.environ['NIVARAN_ESCALATION']='0'
     os.environ['LANGFUSE_ENABLED']='0'
     from domain.goal_llm import build_goal_llm

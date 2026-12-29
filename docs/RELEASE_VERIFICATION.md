@@ -8,12 +8,12 @@ excluded from this release at the user’s explicit request.
 | --- | --- | --- |
 | Functional | Intake, junk guards, consent, compatibility | 58 focused checks passed before changes |
 | Unit | Contracts, policy evaluator, planner/reviewer safeguards | 325 focused checks passed before changes; final suite repeated after edits |
-| Integration | Real PostgreSQL activation, privacy, timers, recovery, task ownership | Full suite passes; final count recorded after merge |
+| Integration | Real PostgreSQL activation, privacy, timers, recovery, task ownership | 1,007 passed, 54 environment-dependent skips; includes email and Telegram helpers |
 | System | Existing manual and agent-assisted officer workflows over local HTTP | 5 manual + 6 agent workflow checks passed |
-| Acceptance | React citizen and officer browser flows, response-loss recovery | Final browser run in progress |
+| Acceptance | React citizen and officer browser flows, response-loss recovery | 34 browser acceptance tests passed |
 | Independent policy comparison | 8,000 supplied cases per V2/V3/V4 | 24,000 compared, zero mismatches, no invalid inputs |
 | Live models | Small synthetic intake, injection, resolver and reviewer behavior checks | 5 passed on configured provider; no grievance writes or plan execution |
-| Deployment | Exact commit, additive migrations, matching runtime flags and live health | Pending final release checks |
+| Deployment | Exact commit, additive migrations, matching runtime flags and live health | Built-image verification and deployment pending |
 
 The 24,000 comparison is deterministic policy validation, not LLM accuracy.
 Live model behavior is reported separately. Five synthetic checks are a smoke

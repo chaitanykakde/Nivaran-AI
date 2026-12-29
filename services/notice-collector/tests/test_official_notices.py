@@ -18,6 +18,15 @@ from nivaran_contracts.agent_tools import PlannerResult
 from nivaran_contracts.notices import IST, NoticeResolution, official_url
 from nivaran_db.conn import connect
 
+# This command-line component has sibling modules named fixtures/store.
+# Load its own fixtures explicitly; other suites may import a namespace with that name.
+import sys
+_SOURCE=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(_SOURCE))
+_fixture_spec=importlib.util.spec_from_file_location('fixtures',_SOURCE/'fixtures.py')
+_fixture_module=importlib.util.module_from_spec(_fixture_spec)
+sys.modules['fixtures']=_fixture_module
+_fixture_spec.loader.exec_module(_fixture_module)
 from fixtures import FIXTURE_ID, fixture_documents
 from store import grounded_dates
 from services.tools import notice_read
