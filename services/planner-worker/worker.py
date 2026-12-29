@@ -9,6 +9,7 @@ from agents.telemetry import generation
 from nivaran_contracts.messaging import IncidentWorkflowEvent
 from nivaran_db.conn import connect
 from services.tools.incident_actions import apply_plan, audit, handoff
+from services.tools.notice_read import read_official_notices
 from services.tools.outbox import claim, fence, finish
 from services.tools.proof_policy import proof_context, requires_proof
 
@@ -38,6 +39,8 @@ def run_once(*, fixture=None):
         event=IncidentWorkflowEvent.model_validate(job["payload"])
         members=db.execute(
             """SELECT scrubbed_summary,intake_confidence,category_id,responsible_department_id,secondary_category_ids,precedent_ids,
+                      taluka_id, sensitive OR identity_hiding OR is_compound OR disputed_at IS NOT NULL AS notice_blocked,
+                      COALESCE(NULLIF(complaint_text, ''), scrubbed_summary) AS notice_question,
                       priority,broad_location_taluka,broad_location_locality,address,nearby_landmark,
                       latitude IS NOT NULL AND longitude IS NOT NULL AS has_gps_pin
                FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id LIMIT 20""",
@@ -77,11 +80,25 @@ def run_once(*, fixture=None):
                    WHERE g.incident_id=%s AND a.applied_at IS NULL""",(event.incident_id,),
             ).fetchall()
         snapshot = dict((incident_context or {}).get("enrichment_snapshot") or {})
-        official_notices = snapshot.pop("official_notices",[]) if os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1" else []
+        snapshot.pop("official_notices", None)
+        official_notices = []
+        if os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1" and len(members) == 1 and not members[0]["notice_blocked"]:
+            member = members[0]
+            official_notices = read_official_notices(
+                member["responsible_department_id"],member["category_id"],member["taluka_id"],
+                member["notice_question"] or "",fresh=True,
+            )
+        for member in members:
+            member.pop("notice_question")
+            member.pop("notice_blocked")
         if incident_context:
             incident_context["enrichment_snapshot"] = snapshot
         # URLs are delivered from database evidence after execution, never through the model.
-        official_notices = [{key:value for key,value in item.items() if key != "source_url"} for item in official_notices]
+        official_notices = [
+            {**{key:value for key,value in item.items() if key not in {"source_url","effective_from","valid_until"}},
+             "effective_from":item["effective_from"].isoformat(), "valid_until":item["valid_until"].isoformat()}
+            for item in official_notices
+        ]
         context={"members":members,"department_ids":list(dict.fromkeys(row["department_id"] for row in catalog)),
                  "departments":catalog,
                  "precedents":precedents,"images":[row["intake_image_summary"] for row in photos],

@@ -60,7 +60,8 @@ class FakeDb:
         if "scrubbed_summary,intake_confidence" in sql:
             return Rows([{
                 "scrubbed_summary": "Pipe leaking. Need a concrete spot.", "intake_confidence": "HIGH", "category_id": "C003",
-                "responsible_department_id": "D002", "secondary_category_ids": [], "precedent_ids": [], "priority": "HIGH",
+                "responsible_department_id": "D002", "taluka_id": "T015",
+                "notice_question": "Pipe leaking. Need a concrete spot.", "notice_blocked": False, "secondary_category_ids": [], "precedent_ids": [], "priority": "HIGH",
                 "broad_location_taluka": "Nanded", "broad_location_locality": "Shivaji Chowk, Nanded",
                 "address": "GPS pin (19.1, 77.3)", "nearby_landmark": "Shivaji Chowk, call 9876543210", "has_gps_pin": True}])
         if "FROM category_master" in sql:

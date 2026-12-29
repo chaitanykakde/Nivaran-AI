@@ -47,15 +47,23 @@ def execute_run(db, run, *, fixture_mode=False, discover=research, source_ids=No
     total = Counter()
     results = []
     db.execute("UPDATE official_dept_notices SET status='EXPIRED',auto_resolve_eligible=false WHERE status='ACTIVE' AND valid_until<=now()")
-    if run["trigger"] == "UPLOAD":
+    requested = run.get("requested_source_id")
+    if fixture_mode and requested:
+        sources = []
+        results.append({"source_id":requested,"status":"SYNC_DEGRADED","error":"OFFICIAL_SYNC_DISABLED"})
+    elif run["trigger"] == "UPLOAD":
         sources = db.execute("SELECT * FROM department_notice_sources WHERE source_kind='UPLOAD' AND enabled").fetchall()
     elif fixture_mode or run["trigger"] == "FIXTURE":
         sources = db.execute("SELECT * FROM department_notice_sources WHERE source_id=%s AND enabled",(FIXTURE_ID,)).fetchall()
     else:
+        if requested:
+            source_ids = [requested]
         sources = db.execute(
-            """SELECT * FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
+            """SELECT * FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled AND index_url IS NOT NULL
                AND (%s::text[] IS NULL OR source_id=ANY(%s)) ORDER BY source_id""", (source_ids, source_ids),
         ).fetchall()
+        if requested and not sources:
+            results.append({"source_id":requested,"status":"SYNC_DEGRADED","error":"SOURCE_UNAVAILABLE"})
     for source in sources:
         try:
             if run["trigger"] == "UPLOAD":
