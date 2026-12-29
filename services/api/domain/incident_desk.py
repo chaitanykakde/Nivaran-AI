@@ -51,6 +51,9 @@ def protected(db, row) -> bool:
 
 def central_incident(db, code: str, principal: OfficerPrincipal, *, write: bool = False):
     central(principal, write=write)
+    if write:
+        from nivaran_catalog.live_policy import current
+        current(db,lock=True)
     row = incident(db, code, lock=write)
     if protected(db, row) and not principal.can_view_sensitive:
         raise HTTPException(403, "Protected incident access required")
@@ -203,6 +206,10 @@ def reopen_resolution(db, row, principal, reason):
     )
     from services.tools.policy_runtime import refresh_incident
     refresh_incident(db,iid)
+    from services.tools.escalation import enabled as escalation_enabled, dispute
+    if escalation_enabled():
+        for member in db.execute("SELECT grievance_id FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id",(iid,)).fetchall():
+            dispute(db,member["grievance_id"],trigger=f"officer-reopen:{row['workflow_version']+1}")
     audit(db, row, principal, "incident_resolution_reopened", reason=scrub_text(reason))
     return {"status": "REOPENED"}
 

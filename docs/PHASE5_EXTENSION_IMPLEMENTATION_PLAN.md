@@ -939,3 +939,154 @@ complete: Phase 5 escalation, Phase 6 offline recovery/reminders, Phase 7 strong
 workflow/evidence checks, the remaining Phase 8 UI and Phase 9 final demo matrix
 still require implementation/verification. Four of nine phase rows are complete;
 that count is not a weighted percentage of the complete system.
+
+## 21. Phase 5 implementation: escalation ownership, timers and notifications
+
+Phase 5 is implemented on `phase5ui`. The opt-in flag is
+`NIVARAN_ESCALATION=1`, with `NIVARAN_POLICY_RUNTIME=1` and an applied managed
+policy required. The default remains off. The local launcher enables both.
+Production deployment and real contact delivery were not changed.
+
+| Area | Previously | Implemented now | What / how / simple example |
+| --- | --- | --- | --- |
+| Ownership | Department, human lane and SLA alerts | Separate department-scoped duty/supervisor/senior demo owner mapping | D021 uses `demo:D021:duty`, then its supervisor and senior owners. A local rule choosing D001 uses D001's ladder |
+| Owner directory | CSV labels and existing login roles | `escalation_owners` contains explicit synthetic responsibility labels for every executing department | “Demo senior officer — Road Inspection Cell.” These labels never create accounts or grant login authority |
+| Duty timer | Original service due date | Duty starts at the original submission timestamp and ends at the current effective service deadline | Activation and escalation never reset complaint age |
+| Supervisor timer | No durable ownership timer | A dispute or service breach advances duty → supervisor; supervisor gets the active first window | V4 C001 gets 12 hours; V4 C002 gets 48 hours; V2/V3 default to 24 |
+| Senior timer | No durable ownership timer | A missed supervisor deadline advances supervisor → senior; senior gets the second window | V4 C001 gets 6 hours; V4 C002 gets 24 hours; V2/V3 default to 12 |
+| Top of ladder | Repeated alerts only | One intervention-required event; senior keeps responsibility | The senior deadline is missed: flag intervention once and stop adding levels |
+| Dispute/reopen | Existing same-reference reopen | Citizen feedback and officer reopening call the same transactional escalation function | The grievance reference stays the same; evidence, submission date and prior deadlines remain |
+| Duplicate triggers | Some outbox deduplication | Case + dispute count / level revision + deadline keys; row locks and immutable events | Retrying the same dispute cannot advance twice. A genuinely later dispute has a separate trigger |
+| Dispute plus old SLA | Could become two unrelated actions | Record a reconciliation event when the original SLA is already overdue at dispute time | A watchdog scan after that dispute waits for the supervisor timer; it does not immediately send the case to senior |
+| Missed scans / restart | No persisted timer ladder | Persist state and deadlines in PostgreSQL; resume from them after restart | A late poll advances one level, gives the next owner a full window from actual handoff time, and does not skip the ladder |
+| Policy update during escalation | No active window reconciliation | Keep current level/start; recompute deadline from that start with new active windows; update effective-department owner | V2 supervisor started 09:00, due next day 09:00. V4 C001 changes that deadline to 21:00 the same day; start does not change |
+| Human control | Existing human queue and AI fencing | Escalation marks human review and increments incident workflow version | Inference from an older workflow cannot complete an escalated case |
+| Completed / pending acknowledgement | Existing lifecycle | Automatic timer advancement pauses for pending acknowledgement and completed cases | Waiting for a citizen reply never silently closes the report. A valid later dispute resumes responsibility on the same case |
+| Notifications | Events alone did not establish delivery | Transactional `ESCALATION_NOTIFY` outbox → durable officer and citizen in-app inbox receipts | The event is marked SENT only when both inbox receipts commit. No complaint text or citizen identity enters its payload |
+| Delivery failure | No escalation-specific handler | Savepoint rollback, retry after 30 seconds, FAILED after five unsuccessful attempts | A failure after the first inbox write leaves neither receipt committed; repeated delivery creates no duplicates |
+| Officer UI | Existing queues and audit | Escalation page with scoped inbox, named current owner, both deadlines, history and pending/failed delivery status | Open `/escalations` or the Addressal/resolver equivalent; inbox refreshes every 15 seconds and on request |
+| Citizen UI | Existing private tracking | Private owner level, service/current-level deadlines, escalation timeline and delivered-update count | Public ID-only responses omit escalation details. Owner login or private receipt unlocks the case inbox |
+
+### 21.1 Storage and transaction rules
+
+`98h-escalation.sql` adds four tables: `escalation_owners`, `case_escalations`,
+`escalation_events` and `escalation_notifications`. Event records are immutable.
+A stable insertion order resolves events sharing a timestamp. State records retain
+level, owner key, department, level start/due dates, current service due date,
+policy version/windows, revision and intervention flag. The original grievance's
+submission timestamp remains authoritative and is never replaced by a timer.
+
+Intake confirmation initializes duty ownership in its submission transaction.
+Policy application updates ownership/windows inside the same activation
+transaction. The watchdog initializes older open cases when the feature is first
+enabled, including pending-ack cases, and scans due timers. Historical cases are
+excluded. Reopening a completed older-policy case reapplies the current policy
+before establishing its escalation state.
+
+The mutation lock order is active policy → parent incident → grievance →
+escalation state. Watchdogs skip busy parents/members. Trigger records,
+ownership changes, audit and notification events commit together. Citizen
+feedback retains its existing optimistic status/dispute-count guard. Watchdog
+clock injection is an internal testing facility; there is no public API to change
+the clock or force a level transition.
+
+The duty service deadline and the current higher-owner deadline are deliberately
+separate. Changing policy windows at an existing higher level recomputes from its
+saved start, not activation time. A shorter window can already be due; the next
+watchdog poll advances it once. A later distinct dispute can advance one more
+level, with its own recorded trigger. Once intervention is flagged, later events
+are reconciled without more top-level notifications. Resolution never resets the
+ownership history or discards old timers.
+
+### 21.2 Notification delivery and access
+
+This phase delivers **in-app notifications**. It does not claim email, SMS,
+WhatsApp or real webhook delivery. Officer notifications are scoped using the
+existing department/taluka permissions, plus current privacy flags and category
+protection. Central officers have oversight within their existing protected-case
+permission. Demo owner keys describe responsible positions, not authenticated
+individual staff accounts. Provisioning a real staff directory remains an
+explicit operational task before a real rollout.
+
+The citizen notification inbox is accessible only through the existing owner JWT
+or receipt-authorized status endpoint. Its projection excludes owner keys, staff
+names and contacts. The outbox contains only the immutable event ID. Delivery
+inserts one officer and one citizen receipt under a unique event/audience key,
+then marks the outbox row SENT atomically. A database/process failure before
+commit leaves the job retryable. Replaying even a previously delivered event does
+not create additional inbox entries. FAILED events remain visible to central
+staff; no automatic endless retry is performed.
+
+| Read endpoint | Purpose / scope |
+| --- | --- |
+| `GET /api/officer/escalations/owners` | Central view of synthetic responsibility mappings |
+| `GET /api/officer/escalations/notifications` | Delivered officer inbox; current department/taluka/privacy scope |
+| `GET /api/officer/escalations/delivery-status` | Central view of pending, SENT and FAILED delivery with retries |
+| `GET /api/officer/escalations/{grievance_id}` | Authorized case owner, timers, full event timeline and delivery status |
+| Existing private grievance status | Citizen-safe escalation summary and delivered case-inbox updates |
+
+### 21.3 Run and verify locally
+
+Apply `98h-escalation.sql` using the normal migration runner before enabling the
+flag. Set the same flags on API, watchdog, policy workers and outbox dispatcher.
+The normal watchdog runs the ladder alongside the existing handoff/work-order
+alerts. The normal outbox dispatcher consumes escalation notifications alongside
+existing notification types. The isolated local launcher runs both new functions
+in its background worker loop without external services.
+
+```bash
+# With the existing isolated local PostgreSQL database:
+DATABASE_URL='<isolated loopback DSN>' PYTHONPATH=packages/db \
+  .venv/bin/python packages/db/migrate.py
+.venv/bin/python scripts/run_policy_local.py --restart
+# Explicit synthetic local-only demonstration (uses saved launcher environment):
+.venv/bin/python scripts/smoke_escalation_local.py
+```
+
+The smoke script is restricted to the loopback `nivaran_phase4_local` database.
+It files a clearly labelled synthetic report, prepares a pending-ack resolution
+fixture, disputes through the real HTTP API, and advances only that case's timers
+with simulated timestamps. The fixture preparation is not an evidence-approval
+test. Existing evidence checks remain covered by the earlier suites. It verifies
+exactly two ownership transitions, one senior intervention flag, unchanged case
+reference/submission/service dates and delivered inbox receipts. Its receipt and
+result stay in ignored `.local/phase4/` with file mode 0600. Local demo
+`GRV-2026-000002` passed this sequence. Real Chrome also opened its private citizen
+timeline and authenticated officer timeline/inbox against the running API with
+no page errors; synthetic screenshots remain local.
+
+```bash
+NIVARAN_POLICY_TEST_DSN='<loopback nivaran_policy_test DSN>' .venv/bin/python -m pytest -ra
+npm test --prefix apps/web
+npm run build --prefix apps/web
+npm run build --prefix apps/admin
+CHROME_PATH='<local Chrome executable>' \
+  CITIZEN_TEST_URL=http://127.0.0.1:5175 ADMIN_TEST_URL=http://127.0.0.1:5174 \
+  npm run test:e2e --prefix apps/web
+```
+
+New full-schema tests cover exact timer boundaries, category-specific windows,
+local routing owners, V2/V3 defaults, policy updates without resetting starts,
+single-reference reopening, completed-policy refresh, pending-ack pauses,
+watchdog/dispute concurrency, concurrent watchdogs, immutable history, atomic
+activation rollback, transactional delivery failure/retries, replayed delivery,
+permission/privacy filtering and private/public citizen projections.
+Browser regression: **33 passed**. Browser API contracts: **10 passed**. Both
+browser production builds pass. Final backend suite: **944 passed, 32 skipped**.
+The skipped tests require other explicitly configured fixture services; they are
+not counted as passing. Deadline trigger keys were also tested across PostgreSQL
+session timezone changes.
+Flutter/Dart is unavailable locally; no native build or device verification is
+claimed. Native form/timeline presentation and translations remain Phase 8.
+
+### 21.4 Next phase and remaining completion
+
+**Next: Phase 6 — connectivity and reminders.** Add durable draft/submission
+operation recovery, safe replay after response loss, auth-expiry handling and
+scheduled missing-reply reminders. Keep the existing same-case identity and never
+close a report merely because a citizen did not reply.
+
+Phases 1–5 are implemented. The whole extension is not 100% complete: Phases 6–7,
+remaining full UI/native/translations in Phase 8, and the complete Phase 9 demo
+matrix still require work. Five of nine plan rows are now complete; this is a
+phase count, not a weighted system-completion percentage.

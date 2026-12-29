@@ -58,6 +58,8 @@ def apply_case(db, row, engine, *, record_history=True):
                    ext_metadata=%s,updated_at=now() WHERE grievance_id=%s""",
                (decision.department_id,due,decision.sensitive,decision.identity_hiding,decision.privacy_mode,alias,
                 decision.requires_review,human,human,reason,Jsonb(meta),row["grievance_id"]))
+    from services.tools.escalation import sync_id
+    sync_id(db,row["grievance_id"])
     if previous != meta["policy_decision"]:
         db.execute("""INSERT INTO audit_logs(actor,actor_type,actor_id,action,grievance_id,incident_id,reason_code,metadata)
                       VALUES ('SYSTEM_WORKER','SYSTEM_WORKER','policy-runtime','policy.applied',%s,%s,%s,%s)""",

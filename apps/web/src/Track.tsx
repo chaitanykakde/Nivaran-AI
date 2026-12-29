@@ -392,6 +392,48 @@ export default function Track({ lang }: { lang: Lang }) {
           </Link>
         </section>
       )}
+      {result?.escalation && (
+        <section className="panel" aria-label="Escalation ownership">
+          <h2>
+            Current responsibility: {result.escalation.level.toLowerCase()}{" "}
+            officer
+          </h2>
+          <p>
+            Service deadline:{" "}
+            {new Date(result.escalation.service_due_at).toLocaleString()}
+          </p>
+          <p>
+            Current owner deadline:{" "}
+            {new Date(result.escalation.level_due_at).toLocaleString()}
+          </p>
+          {["RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"].includes(
+            result.status,
+          ) && (
+            <p>
+              Automatic escalation is paused while this report is completed or
+              awaiting your response.
+            </p>
+          )}
+          {result.escalation.intervention_required && (
+            <p role="status">
+              The senior deadline was missed. Human intervention is required.
+            </p>
+          )}
+          <ol>
+            {result.escalation.history.map((event) => (
+              <li key={event.event_id}>
+                {new Date(event.occurred_at).toLocaleString()} ·{" "}
+                {event.kind.replace(/_/g, " ").toLowerCase()} ·{" "}
+                {event.to_level.toLowerCase()}
+              </li>
+            ))}
+          </ol>
+          <p>
+            {result.escalation.notifications.length} updates delivered to your
+            private case inbox.
+          </p>
+        </section>
+      )}
       {result &&
         !["RESOLVED", "CLOSED"].includes(result.status) &&
         !!result.field_errors?.length && (

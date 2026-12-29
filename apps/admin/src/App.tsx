@@ -1,3 +1,4 @@
+import Escalations from './pages/Escalations'
 import PolicyUpdates from './pages/PolicyUpdates'
 import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
@@ -74,6 +75,7 @@ function OfficerApp() {
           <Route path="/grievances/:id" element={<CaseDetail />} />
           <Route path="/cases" element={<Cases />} />
           <Route path="/activity" element={<Logs />} />
+          <Route path="/escalations" element={<Escalations />} />
           <Route path="/policies" element={<PolicyUpdates />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/login" element={<Navigate to={home} replace />} />

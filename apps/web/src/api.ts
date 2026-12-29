@@ -55,7 +55,23 @@ export type CaseStage = {
   detail?: string | null;
   due_at?: string | null;
 };
+export type Escalation = {
+  level: "DUTY" | "SUPERVISOR" | "SENIOR";
+  service_due_at: string;
+  level_due_at: string;
+  policy_version: string;
+  intervention_required: boolean;
+  history: Array<{
+    event_id: string;
+    kind: string;
+    to_level: string;
+    occurred_at: string;
+    level_due_at: string;
+  }>;
+  notifications: Array<{ kind: string; level: string; delivered_at: string }>;
+};
 export type CaseStatus = PolicyDraftMetadata & {
+  escalation?: Escalation | null;
   policy_version?: PolicyVersion | null;
   grievance_id: string;
   status: string;

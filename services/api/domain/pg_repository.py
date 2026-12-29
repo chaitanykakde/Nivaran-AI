@@ -269,6 +269,8 @@ class PostgresRepository(Repository):
             gid = grievance.grievance_id
             event = submission_event(grievance)
             self._insert_grievance(c, grievance)
+            from services.tools.escalation import sync_id
+            sync_id(c,gid)
             c.execute(
                 "UPDATE grievance_attachments SET grievance_id = %s WHERE draft_id = %s",
                 (gid, draft.draft_id),
@@ -302,6 +304,22 @@ class PostgresRepository(Repository):
                 (grievance_id,),
             ).fetchone()
         return self._row_to_grievance(r) if r else None
+
+    def escalation_status(self, grievance_id: str):
+        from services.tools.escalation import enabled, snapshot
+        if not enabled():
+            return None
+        with self._conn() as db:
+            state = snapshot(db,grievance_id)
+            if not state:
+                return None
+            # Citizen projection has no assignment keys or staff/contact identifiers.
+            result = {key:state[key] for key in ('level','level_started_at','level_due_at','service_due_at',
+                      'policy_version','intervention_required','history')}
+            result['notifications'] = db.execute("""SELECT kind,level,level_due_at,delivered_at
+                                 FROM escalation_notifications WHERE grievance_id=%s AND audience='CITIZEN'
+                                 ORDER BY delivered_at DESC,notification_id LIMIT 50""",(grievance_id,)).fetchall()
+            return result
 
     def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
         with self._conn() as c:
@@ -405,12 +423,16 @@ class PostgresRepository(Repository):
             gid = grievance.grievance_id
             disputed = status == GrievanceStatus.DISPUTED
             with self._conn() as c, c.transaction():
+                from nivaran_catalog.live_policy import current
+                current(c,lock=True)
                 incident = c.execute(
                     """SELECT i.* FROM incidents i JOIN grievances g USING (incident_id)
                        WHERE g.grievance_id=%s FOR UPDATE OF i""", (gid,),
                 ).fetchone()
                 if not incident:
                     return False
+                from services.tools.escalation import refresh_before_feedback
+                refresh_before_feedback(c,gid)
                 row = c.execute(
                     """UPDATE grievances SET status=%s, citizen_feedback=%s,
                        updated_at=now(), dispute_count=dispute_count+%s,
@@ -443,6 +465,12 @@ class PostgresRepository(Repository):
                                        AND NOT is_historical AND status<>'CLOSED'""",(incident["incident_id"],)).fetchone():
                     c.execute("UPDATE incidents SET status='CLOSED',updated_at=now() WHERE incident_id=%s",
                               (incident["incident_id"],))
+                if disputed:
+                    from services.tools.policy_runtime import refresh_incident
+                    refreshed = c.execute("SELECT incident_id FROM grievances WHERE grievance_id=%s",(gid,)).fetchone()
+                    refresh_incident(c,refreshed["incident_id"])
+                    from services.tools.escalation import dispute
+                    dispute(c,gid)
                 c.execute("""INSERT INTO audit_logs(actor,actor_type,action,grievance_id,incident_id)
                              SELECT 'CITIZEN','SYSTEM_WORKER',%s,grievance_id,incident_id
                              FROM grievances WHERE grievance_id=%s""",
@@ -452,6 +480,14 @@ class PostgresRepository(Repository):
         gid = grievance.grievance_id
         dispute = status == GrievanceStatus.DISPUTED
         with self._conn() as c, c.transaction():
+            from nivaran_catalog.live_policy import current
+            current(c,lock=True)
+            if dispute:
+                parent = c.execute("SELECT incident_id FROM grievances WHERE grievance_id=%s",(gid,)).fetchone()
+                if parent and parent["incident_id"]:
+                    c.execute("SELECT 1 FROM incidents WHERE incident_id=%s FOR UPDATE",(parent["incident_id"],))
+            from services.tools.escalation import refresh_before_feedback
+            refresh_before_feedback(c,gid)
             row = c.execute(
                 """
                 UPDATE grievances
@@ -477,6 +513,9 @@ class PostgresRepository(Repository):
                    VALUES ('CITIZEN', 'SYSTEM_WORKER', %s, %s)""",
                 ("grievance.feedback.dispute" if dispute else "grievance.feedback.confirm", gid),
             )
+            if dispute:
+                from services.tools.escalation import dispute as escalate_dispute
+                escalate_dispute(c,gid)
             if dispute and row["incident_id"]:
                 c.execute(
                     """UPDATE incidents SET status = 'PARTIALLY_RESOLVED', resolved_at = NULL,

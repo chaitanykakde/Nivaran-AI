@@ -7,6 +7,8 @@ citizen-facing fields are PII-scrubbed; system IDs are inferred, never entered.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
+from uuid import UUID
 
 from .notices import VerifiedNotice
 
@@ -197,6 +199,37 @@ class CaseStage(BaseModel):
     detail: str | None = None
 
 
+class EscalationEventSummary(BaseModel):
+    event_id: UUID
+    kind: str
+    reason: str
+    from_level: str | None = None
+    to_level: Literal["DUTY", "SUPERVISOR", "SENIOR"]
+    level_started_at: datetime
+    level_due_at: datetime
+    service_due_at: datetime
+    policy_version: PolicyVersion
+    occurred_at: datetime
+
+
+class EscalationNotificationSummary(BaseModel):
+    kind: str
+    level: Literal["DUTY", "SUPERVISOR", "SENIOR"]
+    level_due_at: datetime
+    delivered_at: datetime
+
+
+class EscalationSummary(BaseModel):
+    level: Literal["DUTY", "SUPERVISOR", "SENIOR"]
+    level_started_at: datetime
+    level_due_at: datetime
+    service_due_at: datetime
+    policy_version: PolicyVersion
+    intervention_required: bool
+    history: list[EscalationEventSummary] = Field(default_factory=list)
+    notifications: list[EscalationNotificationSummary] = Field(default_factory=list)
+
+
 class GrievanceStatusResponse(_PolicyResponse):
     """Public, read-only lookup by #GRV. No identity is exposed."""
 
@@ -224,6 +257,7 @@ class GrievanceStatusResponse(_PolicyResponse):
     stages: list[CaseStage] = Field(default_factory=list)
     expected_by: datetime | None = None
     last_update_at: datetime | None = None
+    escalation: EscalationSummary | None = None
     handled_by: str | None = None
     handling_reason_code: str | None = None
     department_reason_code: str | None = None

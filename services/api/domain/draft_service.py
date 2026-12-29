@@ -1212,6 +1212,7 @@ class DraftService:
         protected = g.sensitive or g.identity_hiding
         return GrievanceStatusResponse(
             grievance_id=g.grievance_id,
+            escalation=getattr(self._repo,"escalation_status",lambda gid:None)(g.grievance_id) if include_citizen_photos else None,
             status=g.status,
             category_id=g.category_id,
             category_label=g.category_label or label_for(g.category_id),

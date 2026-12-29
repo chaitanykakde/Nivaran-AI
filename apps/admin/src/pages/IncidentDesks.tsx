@@ -1,3 +1,4 @@
+import Escalations from './Escalations'
 import PolicyUpdates from './PolicyUpdates'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -240,6 +241,7 @@ function DeskLayout({ central }: { central: boolean }) {
         {!central && <span className="desk-scope"><LockKeyhole size={13} /> Department scoped · {session?.taluka_scope ? talukaName(session.taluka_scope) : 'All talukas'}</span>}
       </div>
       {central && <NavLink to="/addressal/policies">Policy updates</NavLink>}
+      <NavLink to={central ? '/addressal/escalations' : '/resolver/escalations'}>Escalations and notifications</NavLink>
       <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
         <NavLink to={central ? "/addressal/official-notices" : "/resolver/official-notices"}><span><Inbox size={17}/>Official notices</span></NavLink>
         {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
@@ -252,10 +254,12 @@ function DeskLayout({ central }: { central: boolean }) {
         {central ? <>
           {queues.map(q => <Route key={q.key} path={`/addressal/${q.slug}`} element={<CentralQueue key={q.key} queue={q.key} title={q.label} />} />)}
           <Route path="/addressal/incidents/:code" element={<IncidentWorkspace />} />
+          <Route path="/addressal/escalations" element={<Escalations />} />
           <Route path="/addressal/policies" element={<PolicyUpdates />} />
           <Route path="/addressal/official-notices" element={<OfficialNotices />} />
           <Route path="*" element={<Navigate to="/addressal/queue" replace />} />
         </> : <>
+          <Route path="/resolver/escalations" element={<Escalations />} />
           <Route path="/resolver/work-orders" element={<ResolverQueue key="all" filter="all" title="Assigned work orders" />} />
           <Route path="/resolver/disputes" element={<ResolverQueue key="disputed" filter="disputed" title="Reopened disputes" />} />
           <Route path="/resolver/sla" element={<ResolverQueue key="sla" filter="sla_at_risk" title="Department SLA deadlines" />} />

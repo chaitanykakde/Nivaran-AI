@@ -276,8 +276,10 @@ def detail(db, i, *, order=None):
         handoff = {"reason": returned.get("reason"), "department_id": returned_department,
                    "orders": returned_orders,
                    "attachments": [item for item in attachments if item["work_order_id"] in work_ids]}
+    from services.tools.escalation import snapshot
+    escalations = {member["grievance_id"]:snapshot(db,member["grievance_id"]) for member in members} if not redacted else {}
     direct = not order and desk.can_resolve_directly(i, orders)
-    return {"incident":row,"members":members,"attachments":attachments,"precedents":precedents,
+    return {"incident":row,"escalations":escalations,"members":members,"attachments":attachments,"precedents":precedents,
             "orders":orders,"verification_brief":brief, "returned_work":handoff,
             "direct_resolution":{"proof_required":desk.direct_proof_required(db, i, prior_orders)} if direct else None,
             "audit":audits, "advisory_label":ADVISORY}
