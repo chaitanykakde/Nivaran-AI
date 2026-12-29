@@ -7,6 +7,9 @@
 // backend CHECK constraints (packages/contracts enums).
 // ---------------------------------------------------------------------------
 
+import type { CategoryId, DepartmentId, PolicyVersion } from '../../../../packages/contracts/types/policy'
+export type { PolicyDecision, PolicyFieldDefinition, PolicyFieldError } from '../../../../packages/contracts/types/policy'
+
 export type GrievanceStatus =
   | 'SUBMITTED'
   | 'IN_REVIEW'
@@ -38,7 +41,8 @@ export const PRIORITY_VALUES: Priority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
 // --- Bundled reference masters (fallback labels when the network is down) ----
 
 export interface CategoryMaster {
-  category_id: string
+  category_id: CategoryId
+  policy_version?: PolicyVersion | null
   category: string
   subcategory: string
   label: string
@@ -46,11 +50,12 @@ export interface CategoryMaster {
   identity_hiding: boolean
   auto_resolution_allowed: boolean
   default_priority: Priority
-  responsible_department_id: string
+  responsible_department_id: DepartmentId
 }
 
 export interface DepartmentMaster {
-  department_id: string
+  department_id: DepartmentId
+  policy_version?: PolicyVersion | null
   department_name: string
   is_real_contact: boolean
 }

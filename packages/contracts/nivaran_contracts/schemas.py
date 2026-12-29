@@ -10,18 +10,20 @@ from datetime import datetime
 
 from .notices import VerifiedNotice
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from .enums import (
-    CategoryCode,
     Channel,
-    DepartmentCode,
     DraftStatus,
     FeedbackDecision,
     GrievanceStatus,
     PrivacyMode,
     TranscriptSource,
     Urgency,
+)
+from .policy import (
+    CategoryId, DepartmentId, PolicyAnswer, PolicyFieldDefinition, PolicyFieldError,
+    PolicyFieldId, PolicyVersion,
 )
 
 
@@ -31,9 +33,9 @@ from .enums import (
 class DraftCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    category_id: CategoryCode | None = None
+    category_id: CategoryId | None = None
     category_label: str | None = None
-    responsible_department_id: DepartmentCode | None = None
+    responsible_department_id: DepartmentId | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
     address: str | None = None
@@ -50,7 +52,7 @@ class DraftCard(BaseModel):
     intake_confidence: str | None = None
     location_confidence: str | None = None
     is_compound: bool = False
-    secondary_category_ids: list[str] = Field(default_factory=list)
+    secondary_category_ids: list[CategoryId] = Field(default_factory=list)
 
 
 # --- /start, /reply, /edit requests ---------------------------------------
@@ -80,7 +82,7 @@ class EditRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    category_id: CategoryCode | None = None
+    category_id: CategoryId | None = None
     broad_location_locality: str | None = None
     broad_location_taluka: str | None = Field(default=None, max_length=120)
     address: str | None = Field(default=None, max_length=160)
@@ -94,7 +96,23 @@ class EditRequest(BaseModel):
 # --- Responses ------------------------------------------------------------
 
 
-class DraftSessionResponse(BaseModel):
+class _PolicyResponse(BaseModel):
+    """Keep legacy JSON shapes until a policy-aware reader supplies metadata."""
+
+    policy_version: PolicyVersion | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_policy_metadata(self, handler):
+        data = handler(self)
+        if self.policy_version is None:
+            data.pop("policy_version", None)
+            for key in ("field_definitions", "policy_answers", "field_errors"):
+                if key in data and not data[key]:
+                    data.pop(key)
+        return data
+
+
+class DraftSessionResponse(_PolicyResponse):
     """Returned on /start, /reply, /edit (and future SSE events)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -123,9 +141,13 @@ class DraftSessionResponse(BaseModel):
     ui_actions: list[dict] = Field(default_factory=list)
     attachments: list[dict] = Field(default_factory=list)
     receipt: ConfirmCommitResponse | None = None
+    # Optional until the versioned policy engine supplies these values.
+    field_definitions: list[PolicyFieldDefinition] = Field(default_factory=list)
+    policy_answers: dict[PolicyFieldId, PolicyAnswer] = Field(default_factory=dict)
+    field_errors: list[PolicyFieldError] = Field(default_factory=list)
 
 
-class ConfirmCommitResponse(BaseModel):
+class ConfirmCommitResponse(_PolicyResponse):
     """Returned ONLY when the citizen confirms the draft."""
 
     model_config = ConfigDict(extra="forbid")
@@ -168,16 +190,16 @@ class CaseStage(BaseModel):
     detail: str | None = None
 
 
-class GrievanceStatusResponse(BaseModel):
+class GrievanceStatusResponse(_PolicyResponse):
     """Public, read-only lookup by #GRV. No identity is exposed."""
 
     model_config = ConfigDict(extra="forbid")
 
     grievance_id: str
     status: GrievanceStatus
-    category_id: CategoryCode | None = None
+    category_id: CategoryId | None = None
     category_label: str | None = None
-    responsible_department_id: DepartmentCode | None = None
+    responsible_department_id: DepartmentId | None = None
     broad_location_taluka: str | None = None
     priority: Urgency | None = None
     scrubbed_summary: str | None = None

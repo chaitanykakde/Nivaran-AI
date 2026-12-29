@@ -128,7 +128,45 @@ try {
   console.log(
     "PASS image capabilities are restricted to trusted attachment paths",
   );
-  console.log("9 API contract tests passed");
+  for (const [policy_version, category_id] of [
+    ["V2", "C040"],
+    ["V3", "C050"],
+    ["V4", "C060"],
+  ]) {
+    const expected = {
+      draft_id: "policy-draft",
+      status: "NEEDS_INFO",
+      policy_version,
+      draft_card: { category_id, responsible_department_id: "D028" },
+      field_definitions: [
+        {
+          field_id: "access_blocked",
+          prompt: "Is access blocked?",
+          type: "boolean",
+          constraint: "",
+        },
+      ],
+      policy_answers: { access_blocked: false, affected_sites: 0 },
+      field_errors: [{ field_id: "affected_sites", code: "invalid" }],
+    };
+    const policyApi = new CitizenApi(
+      "https://example.test",
+      "",
+      async () =>
+        new Response(JSON.stringify(expected), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    assert.deepEqual(
+      await policyApi.start("Water leak", "en", false, false),
+      expected,
+    );
+  }
+  console.log(
+    "PASS V2-V4 IDs and optional policy metadata retain JSON answer types",
+  );
+  console.log("10 API contract tests passed");
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

@@ -6,6 +6,7 @@ This is the working plan for improving Nivaran against the HackFusion extension.
 | --- | --- |
 | Working branch | `phase5ui` |
 | Reviewed base commit | `7d2a9af` |
+| Implementation progress | Phase 1 contracts implemented on `phase5ui`; see section 17 for scope, checks and remaining limits |
 | Extension brief | `/Users/vishalbhutekar/Desktop/Extensions 1.pdf`, all three pages |
 | Update package | `/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates.zip` |
 | Extracted inputs | `/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates/` |
@@ -520,3 +521,34 @@ These percentages are deliberately coarse estimates. A partial checkpoint can st
 Evidence confidence today: selected existing backend suites passed **157 tests with 1 skipped**. The full 24,000-row current-system comparison and all seven live extension demonstrations have **not** been completed. Therefore 50% is estimated implementation coverage, not verified end-to-end readiness. This documentation task adds no feature-completion credit.
 
 **Next work:** update contracts, build strict policy snapshots and their shared evaluator, connect existing cases/intake, then implement the escalation example above. Keep the current features and original history throughout.
+
+## 17. Phase 1 implementation record
+
+Phase 1 contract work is implemented. This updates the wire formats and prepares
+shared policy schemas; it does not activate V2/V3/V4 or implement later phases.
+The 50% estimate above describes the original review baseline and has not been
+re-scored or converted into an end-to-end readiness claim by this change.
+
+| Area | Implemented behavior |
+| --- | --- |
+| API and queue IDs | `CategoryId` / `DepartmentId` are validated strings. Default transport vocabulary covers C001–C060 and D001–D028; malformed/unknown IDs reject |
+| Exact version membership | `PolicyCodeSet.for_version` describes V1/V2/V3/V4. Trusted validation context can restrict a model to one version or a validated non-contiguous snapshot |
+| Current intake guard | Category edits still require membership in the current intake catalog. Accepting C060 as a supported wire ID does not activate it |
+| Legacy compatibility | V1 enum exports/sets, status/channel/privacy/urgency values, D020 fallback and existing response fields remain. Empty optional policy metadata is omitted from legacy JSON |
+| New schemas | Field definitions, safe missing/invalid field errors, scalar JSON answers and effective-policy decision shape. Review/masking cannot contradict protected flags |
+| Version metadata | Optional version on drafts, confirmation/tracking, grievance-submitted and incident/work-order events; actual values await the policy engine |
+| Clients and adapter | Shared browser types, native optional metadata parsing/tests, and regenerated local Vapi example schema |
+| Safety regression checks | Existing edits still work; inactive supported categories reject without changing the draft; injected newer protected categories preserve masked identity and event flags |
+
+Validation performed:
+
+- Full offline backend suite: **756 passed, 32 skipped**. Skipped integration checks were not counted as passes.
+- Citizen web API contract tests: **10 passed**, including V2–V4 IDs and JSON false/zero preservation.
+- Citizen web TypeScript check and Vite production build: passed.
+- Officer console TypeScript/production build: passed after reinstalling its locked dependencies; existing bundle-size warning remains.
+- Native model regression tests added. **Flutter tests could not run locally:** no Flutter/Dart SDK is installed; the SDK path in the existing generated package configuration is absent. Run `flutter test test/models_test.dart` from `apps/mobile` when the SDK is available, followed by the normal native checks.
+
+No live database, policy activation, external delivery, phone call or deployment
+was performed. Browser build output and installed dependencies are not part of
+the source commit. Next implementation is Phase 2: immutable policy snapshot
+storage, strict complete-file validation and atomic activation.

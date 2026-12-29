@@ -1,7 +1,14 @@
+import type {
+  CategoryId,
+  DepartmentId,
+  PolicyDraftMetadata,
+  PolicyVersion,
+} from "../../../packages/contracts/types/policy";
+
 export type Card = {
-  category_id?: string;
+  category_id?: CategoryId;
   category_label?: string;
-  responsible_department_id?: string;
+  responsible_department_id?: DepartmentId;
   broad_location_taluka?: string;
   broad_location_locality?: string;
   latitude?: number;
@@ -22,7 +29,7 @@ export type Attachment = {
   preview_url?: string;
   filename?: string;
 };
-export type Draft = {
+export type Draft = PolicyDraftMetadata & {
   draft_id: string;
   receipt?: Receipt | null;
   stream_token?: string;
@@ -49,6 +56,7 @@ export type CaseStage = {
   due_at?: string | null;
 };
 export type CaseStatus = {
+  policy_version?: PolicyVersion | null;
   grievance_id: string;
   status: string;
   category_label?: string;
@@ -69,6 +77,7 @@ export type CaseStatus = {
   [key: string]: unknown;
 };
 export type Receipt = {
+  policy_version?: PolicyVersion | null;
   grievance_id: string;
   receipt_token?: string;
   status: string;

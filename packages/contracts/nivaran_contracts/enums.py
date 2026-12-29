@@ -1,9 +1,8 @@
-"""Canonical enumerations for Nivaran AI Part 1.
+"""Stable lifecycle enums and backward-compatible V1 master constants.
 
-Values are fixed by the Part 1 System Design blueprint and MUST stay stable:
-Part 2 workers, the database CHECK constraints, and the SQS handoff contract all
-depend on these exact string values. Codes mirror the hot-swappable CSV masters
-(``C001..C030`` categories, ``D001..D020`` departments with ``D020`` fallback).
+CategoryCode/DepartmentCode and their sets retain their published V1 vocabulary.
+API/event models use the policy-aware CategoryId/DepartmentId string types in
+policy.py. D020 remains the routing fallback; lifecycle strings are unchanged.
 """
 
 from __future__ import annotations
@@ -12,12 +11,12 @@ from enum import StrEnum
 
 # --- Master code enums (mirror the CSV/DB masters) -------------------------
 
-#: Grievance category codes C001..C030 (see grievance_category_master).
+#: Legacy V1 constants. Live-policy wire models use policy.CategoryId instead.
 CategoryCode = StrEnum(
     "CategoryCode", {f"C{i:03d}": f"C{i:03d}" for i in range(1, 31)}
 )
 
-#: Department codes D001..D020 (see department_directory).
+#: Legacy V1 constants. Live-policy wire models use policy.DepartmentId instead.
 DepartmentCode = StrEnum(
     "DepartmentCode", {f"D{i:03d}": f"D{i:03d}" for i in range(1, 21)}
 )

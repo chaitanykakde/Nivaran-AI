@@ -591,7 +591,15 @@ class DraftService:
             raise DraftServiceError("Draft is closed and cannot be edited", 409)
 
         if req.category_id is not None:
-            draft.category_id = req.category_id.value
+            # A supported wire ID is not proof that its policy is active.
+            from domain.intake_catalog import load_intake_catalog
+
+            toolbox = getattr(self._intake_agent, "toolbox", None)
+            catalog = getattr(toolbox, "catalog", None) or load_intake_catalog()
+            category_id = str(req.category_id)
+            if catalog.get(category_id) is None:
+                raise DraftServiceError("Category is not in the current intake catalog", 422)
+            draft.category_id = category_id
         if req.confirm_suggested_location or any(value is not None for value in (
             req.broad_location_taluka, req.broad_location_locality, req.address, req.nearby_landmark,
         )):
