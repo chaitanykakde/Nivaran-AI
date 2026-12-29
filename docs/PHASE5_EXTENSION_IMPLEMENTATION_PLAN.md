@@ -6,7 +6,7 @@ This is the working plan for improving Nivaran against the HackFusion extension.
 | --- | --- |
 | Working branch | `phase5ui` |
 | Reviewed base commit | `7d2a9af` |
-| Implementation progress | Phase 1 contracts implemented on `phase5ui`; see section 17 for scope, checks and remaining limits |
+| Implementation progress | Phases 1 and 2 implemented on `phase5ui`; see sections 17–18 for scope, checks and remaining limits |
 | Extension brief | `/Users/vishalbhutekar/Desktop/Extensions 1.pdf`, all three pages |
 | Update package | `/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates.zip` |
 | Extracted inputs | `/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates/` |
@@ -552,3 +552,114 @@ No live database, policy activation, external delivery, phone call or deployment
 was performed. Browser build output and installed dependencies are not part of
 the source commit. Next implementation is Phase 2: immutable policy snapshot
 storage, strict complete-file validation and atomic activation.
+
+## 18. Phase 2 implementation record and operator steps
+
+Phase 2 adds a persistent **sidecar policy registry** (new tables beside the current
+catalog). It does not replace the running intake/routing readers yet. Those readers
+and open-case re-evaluation are connected in Phases 3–4. The feature is disabled by
+default through `NIVARAN_POLICY_UPDATES=0` so existing workflows keep their behavior.
+
+| What | How it now works | Important boundary |
+| --- | --- | --- |
+| Complete validation | One pure validator checks all four configuration files, exact version headers/ID sets/counts, duplicates, references, canonical talukas, types, fields, evidence/windows, mock contacts and original safety locks | No policy cases or history become configuration; invalid data produces only safe file/row/field/cause metadata |
+| Snapshot persistence | `policy_versions` stores all four normalized configuration tables together in immutable JSONB with a content checksum, counts, actor and timestamp | Existing master tables are untouched; an existing version cannot be replaced with different content |
+| Import audit | Each valid, rejected or conflicting import has a durable `policy_import_runs` row | Rejection reports commit even though the API returns 422; raw rejected cell values are not logged |
+| Preview | Compare the candidate against the active snapshot, or the actual existing catalog when the registry has no active version | Lists added/removed/changed configuration, including route, SLA, field and protection changes; no case mutation |
+| Atomic activation | Lock singleton pointer, verify reviewed checksum and expected previous version, then commit pointer + immutable activation event + application job together | Enforces legacy → V2 → V3 → V4; a stale/skipped activation is rejected |
+| Retry/concurrency | Identical re-import reuses the same snapshot; a repeated activation returns its original activation ID | Exactly one activation event/application job for each version; concurrent requests cannot overwrite snapshot content |
+| Runtime boundary | `policy_application_jobs` is a separate durable application outbox, with status `PENDING` | It is not consumed yet. Active registry version does not mean routing/cases have been migrated. No work orders/cases/notifications are created by this phase |
+| Existing data | Original 800 historical inputs, legacy 30-category/20-department catalog and existing case/order sentinels survive registry operations | No schema reset, reseed or historical replacement is part of activation |
+
+### 18.1 Validate a folder without any running server
+
+Run from the repository root:
+
+```sh
+.venv/bin/python scripts/validate_policy_snapshot.py \
+  "/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates/V2"
+```
+
+Repeat with V3 and V4. Output contains `valid`, version, checksum, counts and safe
+errors. Exit code is 0 for valid and 1 for invalid. Folder name identifies the
+version. The directory reader opens only the four configuration files and ignores
+`policy_cases.csv`; the upload API instead rejects any extra uploaded file.
+
+Repository fixtures under `packages/catalog/tests/fixtures/policy_updates/` make
+the tests portable. Only configuration and invalid master replacements are copied.
+Their line endings are normalized for Git; their semantic checksums match all three
+supplied Desktop versions. Original supplied folders are unchanged.
+
+### 18.2 Prepare the isolated API
+
+1. Use the existing local PostgreSQL/pgvector fixture stack and apply the normal additive migrations with `.venv/bin/python packages/db/migrate.py`. The new migration is `98f-policy-snapshots.sql`; it runs before the skipped `99-*` cleanup files and is replay-safe.
+2. Set `NIVARAN_POLICY_UPDATES=1` on that local API before starting it. Keep mock providers/delivery and the current local authorization configuration.
+3. Sign in as a writable Super Admin or Addressal/Resolving Officer. Department officers cannot use these controls; a read-only Super Admin can inspect but cannot import/activate.
+4. Import, inspect the preview/checksum, and then activate. No restart is required between registry activations.
+
+The initial registry pointer is `null`, with `legacy_catalog=true`. This honestly
+means the existing unmanaged catalog, normally the original V1, rather than claiming
+that a V1 snapshot was captured or verified from a supplied folder.
+
+### 18.3 Available API routes
+
+| Method and route | Input / result |
+| --- | --- |
+| `POST /api/officer/policies/import` | Multipart `version` plus four repeated `files` parts with their exact filenames; returns import ID, VALIDATED/REJECTED/CONFLICT, checksum, counts and errors |
+| `GET /api/officer/policies/{version}/preview` | Candidate/active version, checksum, counts and per-file added/removed/changed records |
+| `POST /api/officer/policies/{version}/activate` | JSON checksum and explicit `expected_active_version`; returns active pointer, generation, activation ID, complete snapshot and application status |
+| `GET /api/officer/policies/active` | Current pointer, whole immutable snapshot, checksum/counts and PENDING application status; legacy state is explicit |
+| `GET /api/officer/policies/history?limit=50` | All version metadata and the latest bounded import reports, including rejected imports |
+| `GET /api/officer/policies/{version}` | Persisted validated snapshot; missing candidates return 404 |
+
+Activation body example (replace the placeholder with the checksum returned by the
+reviewed V2 candidate):
+
+```json
+{
+  "checksum": "<reviewed 64-character candidate checksum>",
+  "expected_active_version": null
+}
+```
+
+Use `"V2"` as the expected previous version when activating V3, and `"V3"` when
+activating V4. An exact same-version retry may reuse the original request after
+response loss. A different checksum, stale previous version or out-of-order target
+returns 409. Invalid imports return 422. Nothing calls a department webhook.
+
+### 18.4 Verification and next phase
+
+The Phase 2 suite uses real PostgreSQL with a fresh randomly named schema per test.
+It only accepts an explicitly configured loopback database named
+`nivaran_policy_test`. It verifies persistence across connections, all supplied bad
+V3 row/cause reports while V2 remains active, repeat activation, competing imports,
+concurrent activation, pre-commit reader consistency, injected database failures,
+immutable audit/snapshot records, migration replay, API access and existing-data
+retention. The normal backend CI now supplies its own PostgreSQL service for this
+suite. Without the explicit test DSN, database tests skip with a stated reason.
+
+```sh
+NIVARAN_POLICY_TEST_DSN='postgresql://TEST_USER:TEST_PASSWORD@127.0.0.1:5432/nivaran_policy_test' \
+  .venv/bin/python -m pytest \
+  packages/catalog/tests/test_policy_snapshot_validation.py \
+  services/api/tests/test_policy_registry.py
+```
+
+The temporary PostgreSQL used during implementation is separate from the project
+database; no deployed database or service was accessed. These tests verify registry
+activation, not the later live intake/open-case application demo. The review's
+original 50% estimate is not automatically increased or presented as official marks.
+
+Final checks for this phase:
+
+- Full backend suite with the isolated PostgreSQL registry enabled: **820 passed, 32 skipped**.
+- New focused suites: **43 pure validation/CLI checks and 21 PostgreSQL/API checks**.
+- Existing citizen web API checks: **10 passed**.
+- All three supplied Desktop snapshots and portable fixtures have matching normalized checksums.
+- Invalid V3 reports identify duplicate C001 at line 52, unknown department at line 9, unknown field at line 8 and unsafe protected-category permission at line 18.
+- No application database, live contact or external model was used; no UI or routing changes are claimed in this phase.
+
+**Next: Phase 3**, the shared deterministic evaluator for exact local routing,
+mandatory review/masking, answers, due dates, evidence rules and escalation windows.
+Phase 4 will then make all runtime readers use that snapshot and process the durable
+application jobs safely.
