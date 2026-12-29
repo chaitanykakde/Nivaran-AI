@@ -52,7 +52,7 @@ entries = {'index.html', 'flutter_service_worker.js'}
 def upload(path: Path) -> None:
     key = path.relative_to(build).as_posix()
     hashed = bool(re.match(r'assets/.+-[A-Za-z0-9_-]{8,}\.(js|css)$', key) or re.match(r'images/optimized/.+-[a-f0-9]{12}\.webp$', key))
-    cache = 'public,max-age=31536000,immutable' if hashed else 'no-cache' if key in entries else 'public,max-age=3600,must-revalidate'
+    cache = 'public,max-age=31536000,immutable' if hashed else 'no-cache' if key in entries or key == 'evaluator-telemetry.html' else 'public,max-age=3600,must-revalidate'
     s3.put_object(Bucket=args.bucket, Key=key, Body=path.read_bytes(), ContentType=mimetypes.guess_type(key)[0] or 'application/octet-stream', CacheControl=cache)
 with ThreadPoolExecutor(max_workers=6) as pool:
     list(pool.map(upload, [p for p in files if p.relative_to(build).as_posix() not in entries]))

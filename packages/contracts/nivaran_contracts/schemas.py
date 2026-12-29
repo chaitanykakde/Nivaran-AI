@@ -122,6 +122,7 @@ class DraftSessionResponse(BaseModel):
     langfuse_trace_url: str | None = None
     ui_actions: list[dict] = Field(default_factory=list)
     attachments: list[dict] = Field(default_factory=list)
+    receipt: ConfirmCommitResponse | None = None
 
 
 class ConfirmCommitResponse(BaseModel):

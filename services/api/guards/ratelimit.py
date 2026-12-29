@@ -1,7 +1,7 @@
 """In-process per-IP rate limiting (protects the public LLM endpoints).
 
 Fixed-window counter per client IP. Single-container deployment, so an in-memory
-limiter is sufficient. /health is exempt. Tune with RATE_LIMIT_PER_MIN.
+limiter is sufficient. /health is exempt. RATE_LIMIT_PER_MIN=0 disables it.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return request.client.host if request.client else "unknown"
 
     async def dispatch(self, request, call_next):
-        if request.url.path == "/health" or request.method == "OPTIONS":
+        if self.limit == 0 or request.url.path == "/health" or request.method == "OPTIONS":
             return await call_next(request)
         ip = self._client_ip(request)
         now = time.monotonic()

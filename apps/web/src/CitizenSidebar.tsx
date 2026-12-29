@@ -116,7 +116,10 @@ export default function CitizenSidebar({
             if (onNew()) close();
           }}
         >
-          <Plus size={18} /> <span>{t("newReport")}</span>
+          <Plus size={18} />{" "}
+          <span>
+            {c("Start new report", "नई शिकायत शुरू करें", "नवीन तक्रार सुरू करा")}
+          </span>
         </button>
         <nav
           className="intake-nav"
@@ -127,7 +130,12 @@ export default function CitizenSidebar({
           )}
         >
           <NavLink to="/report" onClick={close}>
-            <FileText size={17} /> <span>{t("file")}</span>
+            <FileText size={17} />{" "}
+            <span>
+              {route.pathname === "/report"
+                ? c("Current report", "वर्तमान शिकायत", "सध्याची तक्रार")
+                : t("file")}
+            </span>
           </NavLink>
           <NavLink to="/track" end onClick={close}>
             <Search size={17} /> <span>{t("track")}</span>
@@ -140,6 +148,15 @@ export default function CitizenSidebar({
         </nav>
         <section className="intake-history" aria-label={historyTitle}>
           <h2>{historyTitle}</h2>
+          {!token && (
+            <p className="intake-sidebar-note">
+              {c(
+                "Saved on this browser only. Copy your receipt ID to track from another device.",
+                "केवल इस ब्राउज़र में सहेजा गया। दूसरे डिवाइस से ट्रैक करने के लिए रसीद आईडी सहेजें।",
+                "फक्त या ब्राउझरवर जतन केले जाते. दुसऱ्या डिव्हाइसवरून तपासण्यासाठी पावती आयडी जतन करा.",
+              )}
+            </p>
+          )}
           {entries.length ? (
             entries.map((entry) => (
               <Link
@@ -179,13 +196,22 @@ export default function CitizenSidebar({
           )}
         </section>
         <div className="intake-nav intake-nav-footer">
-          <a href={logsUrl} target="_blank" rel="noreferrer">
-            <ShieldCheck size={17} />{" "}
-            <span>
-              {c("Public AI logs", "सार्वजनिक एआई रिकॉर्ड", "सार्वजनिक एआय नोंदी")}
-            </span>
-            <ArrowUpRight size={14} />
-          </a>
+          <div className="intake-logs-block">
+            <a href={logsUrl} target="_blank" rel="noreferrer">
+              <ShieldCheck size={17} />{" "}
+              <span>
+                {c("Public AI logs", "सार्वजनिक एआई रिकॉर्ड", "सार्वजनिक एआय नोंदी")}
+              </span>
+              <ArrowUpRight size={14} />
+            </a>
+            <small className="intake-logs-note">
+              {c(
+                "Anonymized AI decisions — no personal details.",
+                "गुमनाम एआई निर्णय — कोई व्यक्तिगत जानकारी नहीं।",
+                "निनावी एआय निर्णय — वैयक्तिक माहिती नाही.",
+              )}
+            </small>
+          </div>
           {account ? (
             <div className="intake-account">
               <span className="intake-avatar" aria-hidden="true">

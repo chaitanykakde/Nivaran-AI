@@ -15,7 +15,8 @@ from domain import incident_desk as desk
 from domain.citizen_auth import optional_citizen
 from guards.officer_auth import OfficerPrincipal, require_officer
 from security import scrub_text
-from services.tools.proof_policy import available_proof, proof_context, requires_proof
+from services.tools.proof_policy import (available_proof, proof_context, requires_proof,
+                                         requires_visual_checklist, verification_brief)
 from services.tools.handoffs import HANDOFF
 from .officer import _connect
 
@@ -67,7 +68,9 @@ class Interim(BaseModel):
 
 
 class Complete(BaseModel):
-    completion_note: Note
+    completion_note: Note | None = None
+    answers: dict[Annotated[str, StringConstraints(max_length=48)], Note] | None = Field(default=None, max_length=10)
+    brief_version: int | None = Field(default=None, ge=1)
 
 
 class Message(BaseModel):
@@ -231,9 +234,24 @@ def detail(db, i, *, order=None):
             "SELECT grievance_id,status FROM grievances WHERE incident_id=%s AND NOT is_historical", (iid,),
         ).fetchall()
     orders = [order] if order else desk.work_orders(db, iid, i["work_round"])
+    audits = [] if order else audit_items(db, iid)
+    prior_orders = [] if order else desk.previous_orders(db, i)
+    return_event = next((
+        event for event in reversed(audits)
+        if event["action"] == "officer.incident_transfer" and event["metadata"]
+        and (event["metadata"].get("returned_order_id") or (event["actor"] or "").lower().startswith("officer.d"))
+    ), None)
+    returned = return_event["metadata"] if return_event else {}
+    returned_department = returned.get("returned_by_department_id")
+    if return_event and not returned_department:
+        returned_department = return_event["actor"].removeprefix("officer.").upper()
+    returned_orders = [work for work in prior_orders if (
+        str(work["id"]) == returned.get("returned_order_id")
+        or not returned.get("returned_order_id") and work["department_id"] == returned_department
+    )]
     brief = None
     if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
-        for work in orders:
+        for work in [*orders, *returned_orders]:
             work["dependencies"] = db.execute(
                 """SELECT p.department_id,p.status FROM work_order_dependencies d
                    JOIN incident_work_orders p ON p.id=d.predecessor_id WHERE d.successor_id=%s""",
@@ -251,9 +269,17 @@ def detail(db, i, *, order=None):
                    ORDER BY brief_version DESC LIMIT 1""",(iid,i["work_round"]),
             ).fetchone()
             brief = memory["verification_brief"] if memory else None
+    handoff = None
+    if returned_orders:
+        work_ids = {work["id"] for work in returned_orders}
+        handoff = {"reason": returned.get("reason"), "department_id": returned_department,
+                   "orders": returned_orders,
+                   "attachments": [item for item in attachments if item["work_order_id"] in work_ids]}
+    direct = not order and desk.can_resolve_directly(i, orders)
     return {"incident":row,"members":members,"attachments":attachments,"precedents":precedents,
-            "orders":orders,"verification_brief":brief,
-            "audit":[] if order else audit_items(db, iid), "advisory_label":ADVISORY}
+            "orders":orders,"verification_brief":brief, "returned_work":handoff,
+            "direct_resolution":{"proof_required":desk.direct_proof_required(db, i, prior_orders)} if direct else None,
+            "audit":audits, "advisory_label":ADVISORY}
 
 
 
@@ -321,10 +347,68 @@ def transfer(code: str, req: Transfer, p: P):
         return desk.transfer(db,desk.central_incident(db,code,p,write=True),p,req.reason,req.department_id)
 
 
+@router.post("/api/officer/incidents/{code}/resolve-direct")
+async def resolve_direct(
+    code: str, p: P, reason: Annotated[Note, Form()], completion_note: Annotated[Note, Form()],
+    file: UploadFile | None = File(None),
+):
+    from domain.attachment_store import MAX_BYTES, get_attachment_store, sniff_image_mime, strip_image_metadata
+
+    desk.central(p, write=True)
+    image = None
+    if file is not None:
+        data = await file.read(MAX_BYTES + 1)
+        if not data or len(data) > MAX_BYTES:
+            raise HTTPException(413, "Choose a non-empty image up to 5 MB")
+        try:
+            mime = sniff_image_mime(data, file.content_type)
+            image = strip_image_metadata(data, mime)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    storage = None
+    key = None
+    attachment_id = None
+    try:
+        with _connect() as db:
+            incident = desk.central_incident(db, code, p, write=True)
+            iid = incident["incident_id"]
+            if not desk.can_resolve_directly(incident, desk.work_orders(db, iid, incident["work_round"])):
+                raise HTTPException(409, "Direct resolution is available during Addressal review without current work orders")
+            if image is None and desk.direct_proof_required(db, incident, desk.previous_orders(db, incident)):
+                raise HTTPException(409, "Upload a fresh after-repair photo before sending this resolution to the citizen")
+            if image is not None:
+                attachment_id = uuid4()
+                storage = get_attachment_store()
+                key = storage.save(f"incident-proof/{iid}", image, mime)
+                db.execute(
+                    """INSERT INTO grievance_attachments
+                       (id,grievance_id,incident_id,storage_key,mime_type,size_bytes,kind,uploaded_by,caption)
+                       SELECT %s,grievance_id,%s,%s,%s,%s,'resolution_proof',%s,'Addressal resolution proof'
+                       FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id LIMIT 1""",
+                    (attachment_id,iid,key,mime,len(image),p.username,iid),
+                )
+            return desk.send_for_confirmation(
+                db, incident, p, completion_note, "incident_direct_resolution",
+                reason=scrub_text(reason), attachment_id=str(attachment_id) if attachment_id else None,
+            )
+    except Exception:
+        if key is not None and storage is not None:
+            storage.delete(key)
+        raise
+
+
 @router.post("/api/officer/incidents/{code}/approve-resolve")
 def approve(code: str, req: Complete, p: P):
     with _connect() as db:
         return desk.approve(db,desk.central_incident(db,code,p,write=True),p,req.completion_note)
+
+
+@router.post("/api/officer/incidents/{code}/reopen-resolution")
+def reopen_resolution(code: str, req: Reason, p: P):
+    with _connect() as db:
+        row = desk.central_incident(db, code, p, write=True)
+        return desk.reopen_resolution(db, row, p, req.reason)
 
 
 @router.post("/api/officer/incidents/{code}/split-grievance")
@@ -471,10 +555,10 @@ def inbox(
         params.append(status)
     needle = search.strip().lstrip("#").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     if needle:
-        filters.append("""(incident_code ILIKE %s OR (NOT q.is_redacted AND EXISTS (
-            SELECT 1 FROM grievances g WHERE g.incident_id=q.incident_id AND NOT g.is_historical
-              AND g.grievance_id ILIKE %s
-        )))""")
+        filters.append("""(incident_code ILIKE %s OR EXISTS (
+            SELECT 1 FROM unnest(q.grievance_ids) AS reference(grievance_id)
+            WHERE reference.grievance_id ILIKE %s
+        ))""")
         params.extend([f"%{needle}%"] * 2)
     order = "COALESCE(latest_submitted_at,created_at) DESC,id DESC"
     if sort == "deadline" or (sort is None and filter == "sla_at_risk"):
@@ -483,6 +567,16 @@ def inbox(
         rows=db.execute(
             """SELECT * FROM (
                 SELECT w.*, i.incident_code,
+                CASE WHEN w.is_redacted OR i.is_private_isolated OR EXISTS (
+                    SELECT 1 FROM grievances member JOIN category_master category USING(category_id)
+                    WHERE member.incident_id=i.incident_id AND NOT member.is_historical
+                      AND (member.identity_hiding OR member.sensitive OR category.identity_hiding
+                           OR category.sensitive OR member.anon_relay_token IS NOT NULL)
+                ) THEN ARRAY[]::varchar[] ELSE ARRAY(
+                    SELECT g.grievance_id FROM grievances g
+                    WHERE g.incident_id=i.incident_id AND NOT g.is_historical
+                    ORDER BY g.submitted_at DESC,g.grievance_id DESC
+                ) END AS grievance_ids,
                 (SELECT max(g.submitted_at) FROM grievances g
                  WHERE g.incident_id=i.incident_id AND NOT g.is_historical) AS latest_submitted_at,
                 (SELECT max(a.created_at) FROM audit_logs a WHERE a.incident_id=i.incident_id
@@ -510,11 +604,18 @@ def work_detail(order_id: UUID, p: P):
         projection["proof_required"] = requires_proof(context)
         projection["proof_ready"] = bool(available_proof(db, order_id, context["disputed_at"]))
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+            memory = verification_brief(db, w["incident_id"], w["work_round"])
+            brief = memory["verification_brief"] if memory else None
+            projection["checklist"] = brief["department_checklists"].get(w["department_id"], []) if brief else []
+            projection["brief_version"] = memory["brief_version"] if memory else None
+            projection["planner_photo_required"] = requires_visual_checklist(brief, w["department_id"])
+            projection["proof_required"] |= projection["planner_photo_required"]
             verdict = db.execute(
-                """SELECT judge_verdict FROM work_order_submissions WHERE work_order_id=%s
+                """SELECT judge_verdict,completion_note AS submitted_note FROM work_order_submissions WHERE work_order_id=%s
                    AND submission_version=%s""",(order_id,w["submission_version"]),
             ).fetchone()
             projection["judge_verdict"] = verdict["judge_verdict"] if verdict else None
+            projection["submitted_note"] = verdict["submitted_note"] if verdict else None
             projection["sla_alerts"] = db.execute(
                 """SELECT tier,rule,created_at FROM sla_alert_log WHERE work_order_id=%s
                    AND audience_key=%s AND deadline_version=%s ORDER BY created_at DESC LIMIT 3""",
@@ -605,7 +706,9 @@ def complete(order_id: UUID, req: Complete, p: P):
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
             from services.tools.submissions import submit
 
-            return submit(db,w,req.completion_note)
+            return submit(db,w,req.completion_note,answers=req.answers,brief_version=req.brief_version)
+        if not req.completion_note or req.answers is not None:
+            raise HTTPException(422, "Enter a completion note.")
         context = proof_context(db, w["incident_id"])
         if requires_proof(context) and not available_proof(db, order_id, context["disputed_at"]):
             raise HTTPException(409,"Upload fresh After-Repair proof for this work order")
@@ -622,7 +725,7 @@ def return_order(order_id: UUID, req: Reason, p: P):
         w=desk.order(db,order_id,p,lock=True)
         if w["status"] not in ("ASSIGNED","IN_PROGRESS","PARTIALLY_RESOLVED","REVISION_REQUESTED"):
             raise HTTPException(409,"Completed or waived work cannot be returned")
-        return desk.transfer(db,desk.incident(db,w["incident_code"],lock=True),p,req.reason)
+        return desk.transfer(db,desk.incident(db,w["incident_code"],lock=True),p,req.reason,returned_order=w)
 
 
 @router.post("/api/officer/work-orders/{order_id}/waive")

@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from domain.draft_service import DraftServiceError
 from guards.ratelimit import RateLimitMiddleware
-from routers import admin, agent, attachments, citizen, grievances, incident_desks, intake, officer, official_notices, reference, speech, public_ai_logs
+from routers import admin, agent, attachments, citizen, grievances, incident_desks, intake, officer, official_notices, reference, speech, public_ai_logs, public_telemetry
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
 
@@ -57,3 +57,4 @@ app.include_router(official_notices.router)
 app.include_router(reference.router)
 app.include_router(speech.router)
 app.include_router(public_ai_logs.router)
+app.include_router(public_telemetry.router)

@@ -106,6 +106,8 @@ export interface IncidentRow {
 
 export interface DirectGrievance {
   grievance_id: string
+  work_order_id?: string | null
+  incident_code?: string | null
   receipt_id: string
   status: GrievanceStatus
   category_id: string

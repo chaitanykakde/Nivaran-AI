@@ -38,6 +38,7 @@ from nivaran_contracts.validation import validate_complaint_text
 from config import Settings, settings as default_settings
 from security import new_relay_alias, scrub
 from .case_view import build_progress, explain
+from .intake_confirmation import FILED, approval_language, citizen_approved, review_message
 from .category_labels import label_for
 from .classify import (
     LOW_CONFIDENCE_CATEGORIES,
@@ -430,13 +431,17 @@ class DraftService:
         )
 
     def _to_response(self, draft: DraftRecord, *, stream_token: str | None = None) -> DraftSessionResponse:
+        card = self._to_card(draft)
+        questions = list(draft.pending_questions)
+        message = (review_message(card, draft.detected_language or draft.language_code)
+                   if draft.status == DraftStatus.AWAITING_CONFIRM else (questions[0] if questions else None))
         return DraftSessionResponse(
             draft_id=draft.draft_id,
             status=draft.status,
             loop_round=draft.loop_round,
             stream_token=stream_token,
-            draft_card=self._to_card(draft),
-            questions=list(draft.pending_questions),
+            draft_card=card,
+            questions=questions,
             missing_required_fields=_string_fields(draft.missing_fields),
             expires_at=draft.expires_at,
             detected_language=draft.detected_language,
@@ -446,7 +451,7 @@ class DraftService:
             needs_location_triage=draft.needs_location_triage,
             is_compound=draft.is_compound,
             intent=draft.intent,
-            citizen_message=(draft.pending_questions[0] if draft.pending_questions else None),
+            citizen_message=message,
             fallback_reason=draft.fallback_reason or draft.ext_metadata.get("fallback_reason"),
             langfuse_trace_url=draft.ext_metadata.get("langfuse_trace_url"),
             ui_actions=list(draft.ext_metadata.get("ui_actions") or []),
@@ -523,6 +528,8 @@ class DraftService:
             raise DraftServiceError("Draft is closed and cannot accept replies", 409)
         if req.message_id and req.message_id == draft.ext_metadata.get("last_message_id"):
             return self._to_response(draft)  # A retry of a turn that was already saved.
+        if draft.status == DraftStatus.AWAITING_CONFIRM and citizen_approved(req.text):
+            return self._confirm_from_conversation(draft, req.text)
         draft.ext_metadata["last_message_id"] = req.message_id
 
         draft.loop_round = min(draft.loop_round + 1, self._settings.max_clarification_rounds)
@@ -548,6 +555,18 @@ class DraftService:
         self._repo.save_draft(draft)
         self._audit_intake_turn("draft.clarified", draft)
         return self._to_response(draft)
+
+    def _confirm_from_conversation(self, draft: DraftRecord, approval: str) -> DraftSessionResponse:
+        """Execute the confirmation tool against the same draft as the web button."""
+        receipt = self.confirm(draft)
+        lang = approval_language(approval, draft.detected_language or draft.language_code)
+        message = f"{FILED.get(lang, FILED['en'])}: {receipt.grievance_id}."
+        if receipt.citizen_message:
+            message += " " + receipt.citizen_message
+        return DraftSessionResponse(
+            draft_id=draft.draft_id, status=DraftStatus.SUBMITTED, receipt=receipt,
+            detected_language=draft.detected_language, citizen_message=message,
+        )
 
     def resume(self, draft: DraftRecord) -> DraftSessionResponse:
         """Return a saved draft to the citizen who holds its token. Changes nothing."""

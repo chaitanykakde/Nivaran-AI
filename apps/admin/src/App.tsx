@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { ActionToast } from './components/common'
@@ -16,6 +17,8 @@ import Settings from './pages/Settings'
 import IncidentDesks from './pages/IncidentDesks'
 import PublicAILogs from './pages/PublicAILogs'
 
+const EvaluatorTelemetry = lazy(() => import('./pages/EvaluatorTelemetry'))
+
 /** Full-screen boot splash shown while auto sign-in is in flight. */
 function BootSplash() {
   const { t } = useI18n()
@@ -30,20 +33,29 @@ function BootSplash() {
 }
 
 export default function App() {
+  const location = useLocation()
+  if (/^\/public\/telemetry(?:\/|$)/.test(location.pathname)) return <Suspense fallback={<div role="status">Loading telemetry…</div>}>
+    <Routes><Route path="/public/telemetry/:id?" element={<EvaluatorTelemetry />} /></Routes>
+  </Suspense>
+  return <OfficerApp />
+}
+
+function OfficerApp() {
   const { status, session, isSuperAdmin } = useAuth()
   useLiveUpdates(session?.token)
   const location = useLocation()
   if (/^\/public\/ai-logs(?:\/|$)/.test(location.pathname)) return <Routes><Route path="/public/ai-logs/:code?" element={<PublicAILogs />} /></Routes>
 
   if (status === 'booting') return <BootSplash />
-  const incidentDesks = LOCAL_DEMO || import.meta.env.VITE_INCIDENT_DESKS === 'true'
   const expectedDeskRole = location.pathname.startsWith('/addressal/') ? 'RESOLVING_OFFICER'
     : location.pathname.startsWith('/resolver/') ? 'OFFICER' : null
+  const incidentDesks = !!expectedDeskRole || LOCAL_DEMO || import.meta.env.VITE_INCIDENT_DESKS === 'true'
+  const legacyGrievancePage = /^\/grievances(?:\/|$)/.test(location.pathname)
   const pickingAccount = location.pathname === '/accounts' || location.pathname === '/login'
   if (!session || status === 'anon' || pickingAccount || (incidentDesks && expectedDeskRole && session.role !== expectedDeskRole)) {
     return <Login key={location.pathname} />
   }
-  if (incidentDesks && (session.role === 'RESOLVING_OFFICER' || session.role === 'OFFICER')) {
+  if (incidentDesks && !legacyGrievancePage && (session.role === 'RESOLVING_OFFICER' || session.role === 'OFFICER')) {
     return <IncidentDesks key={session.token} central={session.role === 'RESOLVING_OFFICER'} />
   }
 

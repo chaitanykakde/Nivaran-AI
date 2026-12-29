@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from guards.officer_auth import OfficerPrincipal, require_officer_write
 from security import scrub_text
-from services.tools.proof_policy import proof_context, requires_proof
+from services.tools.proof_policy import proof_context, requires_proof, requires_visual_checklist, verification_brief
 
 
 def enabled() -> bool:
@@ -151,7 +151,7 @@ def add_orders(db, row, principal, departments, instructions, redacted, *, autom
     return work_orders(db, row["incident_id"], row["work_round"])
 
 
-def transfer(db, row, principal, reason, department_id=None):
+def transfer(db, row, principal, reason, department_id=None, *, returned_order=None):
     if row["status"] in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK"):
         raise HTTPException(409, "Resolved incident cannot be transferred")
     count = row["transfer_count"] + 1
@@ -160,7 +160,7 @@ def transfer(db, row, principal, reason, department_id=None):
         raise HTTPException(422, "Unknown department")
     db.execute(
         """UPDATE incident_work_orders SET status='RETURNED',updated_at=now()
-           WHERE incident_id=%s AND work_round=%s AND status IN ('ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED')""",
+           WHERE incident_id=%s AND work_round=%s AND status IN ('ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED')""",
         (row["incident_id"], row["work_round"]),
     )
     db.execute("UPDATE joint_work_orders SET status='SUPERSEDED',updated_at=now() WHERE incident_id=%s", (row["incident_id"],))
@@ -174,8 +174,35 @@ def transfer(db, row, principal, reason, department_id=None):
            routing_reason_code=%s,updated_at=now() WHERE incident_id=%s AND NOT is_historical""",
         ("D020_TRANSFER_ESCALATION" if count >= 2 else "CENTRAL_TRANSFER_REVIEW", row["incident_id"]),
     )
-    audit(db, row, principal, "incident_transfer", reason=scrub_text(reason), department_id=dest, transfer_count=count)
+    details = {"reason": scrub_text(reason), "department_id": dest, "transfer_count": count,
+               "work_round": row["work_round"]}
+    if returned_order:
+        details.update(returned_order_id=str(returned_order["id"]),
+                       returned_by_department_id=returned_order["department_id"])
+    audit(db, row, principal, "incident_transfer", **details)
     return {"transfer_count": count, "department_id": dest, "status": "IN_REVIEW"}
+
+
+def reopen_resolution(db, row, principal, reason):
+    if row["status"] not in {"RESOLVED_PENDING_ACK", "RESOLVED", "CLOSED", "READY_FOR_CENTRAL_APPROVAL"}:
+        raise HTTPException(409, "This incident has no resolution to reopen")
+    iid = row["incident_id"]
+    db.execute(
+        """UPDATE incidents SET status='REOPENED', routing_lane='HUMAN_QUEUE',
+           work_round=work_round+1, workflow_version=workflow_version+1,
+           resolved_at=NULL, joint_work_order=false, updated_at=now()
+           WHERE incident_id=%s""", (iid,),
+    )
+    db.execute("UPDATE joint_work_orders SET status='SUPERSEDED' WHERE incident_id=%s", (iid,))
+    db.execute(
+        """UPDATE grievances SET status='REOPENED', routing_lane='HUMAN_QUEUE',
+           routing_reason_code='ADDRESSAL_REOPEN', solver_path='HUMAN', human_review=true,
+           resolved_at=NULL, resolution_text=NULL, resolution_actor=NULL,
+           citizen_feedback='NONE', updated_at=now()
+           WHERE incident_id=%s AND NOT is_historical""", (iid,),
+    )
+    audit(db, row, principal, "incident_resolution_reopened", reason=scrub_text(reason))
+    return {"status": "REOPENED"}
 
 
 def mark_ready_for_approval(db, incident_id):
@@ -195,6 +222,53 @@ def approve(db, row, principal, note):
         w["status"] not in ("WORK_COMPLETED", "WAIVED", "VERIFIED_PASS") for w in orders
     ):
         raise HTTPException(409, "Complete or waive all current work orders before approval")
+    context = proof_context(db, row["incident_id"])
+    memory = verification_brief(db, row["incident_id"], row["work_round"])
+    brief = memory["verification_brief"] if memory else None
+    photo_policy = requires_proof(context)
+    completed = [order for order in orders if order["status"] != "WAIVED"]
+    if photo_policy and not completed:
+        raise HTTPException(409, "This incident requires after-repair proof before approval")
+    cutoff = context["disputed_at"]
+    for order in completed:
+        if (photo_policy or requires_visual_checklist(brief, order["department_id"])) and not db.execute(
+            """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
+               AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
+            (order["id"], cutoff, cutoff),
+        ).fetchone():
+            raise HTTPException(409, "Current after-repair proof is required for completed work orders")
+    if any("human_verification_disposition" in order for order in orders):
+        db.execute(
+            """UPDATE incident_work_orders SET human_verification_disposition=%s
+               WHERE incident_id=%s AND work_round=%s AND status='WORK_COMPLETED'""",
+            (scrub_text(note),row["incident_id"],row["work_round"]),
+        )
+    return send_for_confirmation(db, row, principal, note, "incident_approve_resolution")
+
+
+def can_resolve_directly(row, orders):
+    return row["routing_lane"] == "HUMAN_QUEUE" and row["status"] in {"OPEN", "IN_REVIEW", "REOPENED"} and not orders
+
+
+def direct_proof_required(db, row, prior_orders):
+    if requires_proof(proof_context(db, row["incident_id"])):
+        return True
+    if not prior_orders or os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
+        return False
+    memory = verification_brief(db, row["incident_id"], prior_orders[0]["work_round"])
+    brief = memory["verification_brief"] if memory else None
+    return any(requires_visual_checklist(brief, order["department_id"]) for order in prior_orders)
+
+
+def previous_orders(db, row):
+    return db.execute(
+        """SELECT * FROM incident_work_orders WHERE incident_id=%s AND work_round=(
+               SELECT max(work_round) FROM incident_work_orders WHERE incident_id=%s AND work_round<%s)
+           ORDER BY created_at,id""", (row["incident_id"], row["incident_id"], row["work_round"]),
+    ).fetchall()
+
+
+def send_for_confirmation(db, row, principal, note, action, **metadata):
     members = db.execute(
         """SELECT grievance_id, disputed_at, status FROM grievances
            WHERE incident_id=%s AND NOT is_historical FOR UPDATE""", (row["incident_id"],),
@@ -204,25 +278,6 @@ def approve(db, row, principal, note):
     # A mixed protected cluster must be corrected before a whole-incident approval.
     if len(members) > 1 and protected(db, row):
         raise HTTPException(409, "Split protected grievances before approval")
-    context = proof_context(db, row["incident_id"])
-    if requires_proof(context):
-        completed = [order for order in orders if order["status"] != "WAIVED"]
-        if not completed:
-            raise HTTPException(409, "This incident requires after-repair proof before approval")
-        cutoff = context["disputed_at"]
-        for order in completed:
-            if not db.execute(
-                """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
-                   AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
-                (order["id"], cutoff, cutoff),
-            ).fetchone():
-                raise HTTPException(409, "Current after-repair proof is required for completed work orders")
-    if any("human_verification_disposition" in order for order in orders):
-        db.execute(
-            """UPDATE incident_work_orders SET human_verification_disposition=%s
-               WHERE incident_id=%s AND work_round=%s AND status='WORK_COMPLETED'""",
-            (scrub_text(note),row["incident_id"],row["work_round"]),
-        )
     db.execute(
         "UPDATE incidents SET status='RESOLVED_PENDING_ACK',resolved_at=now(),updated_at=now() WHERE incident_id=%s",
         (row["incident_id"],),
@@ -242,7 +297,8 @@ def approve(db, row, principal, note):
             (f"incident-approval:{row['incident_id']}:{row['work_round']}:{gid}", gid,
              Jsonb({"grievance_id": gid, "template": "CONFIRMATION_REQUEST"})),
         )
-    audit(db, row, principal, "incident_approve_resolution", receipts=[m["grievance_id"] for m in members])
+    audit(db, row, principal, action, work_round=row["work_round"],
+          receipts=[m["grievance_id"] for m in members], **metadata)
     return {"status":"RESOLVED_PENDING_ACK","grievance_ids":[m["grievance_id"] for m in members]}
 
 

@@ -35,7 +35,7 @@ export default function Login() {
     try {
       const next = await login(loginName, password)
       const matchingDesk = (next.role === 'RESOLVING_OFFICER' && pathname.startsWith('/addressal/'))
-        || (next.role === 'OFFICER' && pathname.startsWith('/resolver/'))
+        || (next.role === 'OFFICER' && (pathname.startsWith('/resolver/') || pathname === '/grievances'))
       if (!matchingDesk) navigate(next.role === 'RESOLVING_OFFICER' ? '/addressal/queue'
         : next.role === 'OFFICER' ? '/resolver/work-orders' : '/dashboard', { replace: true })
     } catch (err) {

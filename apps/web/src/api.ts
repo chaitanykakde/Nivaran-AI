@@ -24,6 +24,7 @@ export type Attachment = {
 };
 export type Draft = {
   draft_id: string;
+  receipt?: Receipt | null;
   stream_token?: string;
   status: string;
   citizen_message?: string;

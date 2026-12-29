@@ -1,24 +1,26 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Clock3, Compass, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Clock3, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert } from 'lucide-react'
 import { API_BASE, LOCAL_DEMO } from '../lib/config'
 import { useAuth } from '../lib/auth'
 import { ApiError, isAuthError } from '../lib/api'
 import { useReference } from '../lib/reference'
 import './incident-desks.css'
 import OfficialNotices from './OfficialNotices'
-import PinAddress from '../components/PinAddress'
+import IncidentLocation from '../components/IncidentLocation'
 
 type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
 type OrderStatus = 'PENDING_VERIFICATION' | 'VERIFIED_PASS' | 'REVISION_REQUESTED' | 'ASSIGNED' | 'IN_PROGRESS' | 'PARTIALLY_RESOLVED' | 'WORK_COMPLETED' | 'RETURNED' | 'WAIVED'
 type Receipt = { grievance_id: string; status: string }
-type Audit = { actor: string; actor_type: string; action: string; reason_code?: string; created_at: string; metadata?: { ai_audit?: { reasoning?: string; model?: string } } }
+type Audit = { actor: string; actor_type: string; action: string; reason_code?: string; created_at: string; metadata?: { reason?: string; ai_audit?: { reasoning?: string; model?: string } } }
+type ChecklistItem = { id: string; requirement: string; evidence_kind: 'VISUAL' | 'DOCUMENTED' }
 type Order = {
-  id: string; incident_code?: string; department_id: string; status: OrderStatus; taluka_id?: string
+  checklist?: ChecklistItem[]; brief_version?: number; planner_photo_required?: boolean; submitted_note?: string
+  id: string; incident_code?: string; grievance_ids?: string[]; department_id: string; status: OrderStatus; taluka_id?: string
   instructions: string; due_at: string; latest_submitted_at?: string; is_redacted: boolean; disputed?: boolean; dispute_reason?: string
   joint_work_order_id?: string; proof_required: boolean; proof_ready?: boolean; completion_note?: string; waive_reason?: string
   dependencies?: { department_id: string; status: OrderStatus }[]
-  verification_attempts?: number; judge_verdict?: { confidence: number; mismatch_reason?: string; matched_items: string[]; advisory_label: string }; sla_alerts?: {tier:string;rule:string}[]
+  verification_attempts?: number; judge_verdict?: { confidence: number; mismatch_reason?: string; matched_items: string[]; advisory_label: string; verdict?: string }; sla_alerts?: {tier:string;rule:string}[]
   assigned_crew_note?: string; interim_relief_note?: string; sla_reminded_at?: string
 }
 type Incident = { recurrence_count?: number; is_chronic_hotspot?: boolean;
@@ -37,7 +39,10 @@ type Member = Receipt & {
 }
 type Attachment = { id: string; kind: string; caption?: string }
 type Precedent = { grievance_id: string; scrubbed_summary?: string; resolution_text?: string }
-type Detail = { verification_brief?: {expected_solution:string; department_checklists:Record<string,{id:string;requirement:string}[]>}; incident: Incident; members: Member[]; attachments: Attachment[]; precedents: Precedent[]; orders: Order[]; audit: Audit[]; advisory_label: string }
+type Detail = {
+  returned_work?: { reason?: string; department_id?: string; orders: Order[]; attachments: Attachment[] } | null
+  direct_resolution?: { proof_required: boolean } | null
+  verification_brief?: {expected_solution:string; department_checklists:Record<string,{id:string;requirement:string}[]>}; incident: Incident; members: Member[]; attachments: Attachment[]; precedents: Precedent[]; orders: Order[]; audit: Audit[]; advisory_label: string }
 type ThreadMessage = { grievance_id: string; sender_role: string; relay_alias?: string; body: string; created_at: string }
 type DeskAction = (data: FormData) => Promise<unknown>
 type Dialog = { title: string; submit: string; fields: ReactNode; action: DeskAction }
@@ -339,6 +344,7 @@ function AuditTimeline({ entries }: { entries: Audit[] }) {
   return <ol className="desk-audit">{entries.map((entry,i) => <li key={`${entry.created_at}-${i}`}>
     <Badge state={entry.actor} /><strong>{fmt(entry.action.replace(/\./g, ' '))}</strong><time>{new Date(entry.created_at).toLocaleString()}</time>
     {entry.metadata?.ai_audit?.reasoning && <p>{entry.metadata.ai_audit.reasoning}</p>}
+    {entry.metadata?.reason && <p>{entry.metadata.reason}</p>}
   </li>)}</ol>
 }
 
@@ -365,7 +371,8 @@ function Evidence({ data, token, orderId }: { data: Detail; token: string; order
     <h2>Overview & evidence</h2>
     <p>{g?.scrubbed_summary || data.orders[0]?.instructions || 'No complaint text available.'}</p>
     {g?.detected_language && <Badge state={g.detected_language.toUpperCase()} />}
-    {(g?.address||g?.nearby_landmark||gps) && <div className="desk-notice"><Compass size={17}/><span>{g.address || g.nearby_landmark} {gps && !g.address && !data.incident.protected && <PinAddress token={token} path={`/incidents/${data.incident.incident_code}/pin-address${orderId ? `?work_order_id=${orderId}` : ''}`} />}{gps && <a href={`https://www.google.com/maps/search/?api=1&query=${g.latitude},${g.longitude}`} target="_blank" rel="noreferrer">Map pin ↗</a>}</span></div>}
+    <IncidentLocation site={g} protectedCase={data.incident.protected || data.orders.some(order => order.is_redacted)}
+      pinLookup={gps ? { token, path: `/incidents/${data.incident.incident_code}/pin-address${orderId ? `?work_order_id=${orderId}` : ''}` } : undefined} />
     {g && <div className="desk-notice"><div><strong>{data.advisory_label}</strong><p>{g.ai_draft || fmt(g.routing_reason_code)} · Confidence {fmt(g.intake_confidence)}</p></div></div>}
     <div className="desk-split">
       {(['citizen','resolution_proof'] as const).map(kind=><section key={kind}><h3>{kind==='citizen'?'Before photos':'After-repair proof'}</h3>
@@ -420,7 +427,7 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
   const centralReview=['OPEN','IN_REVIEW','REOPENED'].includes(i.status) && i.routing_lane==='HUMAN_QUEUE'
   const canApprove=['WAITING_ON_DEPT','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) && data.orders.length>0 &&
     data.orders.every(w=>['WORK_COMPLETED','WAIVED','VERIFIED_PASS'].includes(w.status))
-  const action=(name:string,title:string,submit:string,fields:ReactNode,body:(f:FormData)=>object,method='POST')=>
+  const action=(name:string,title:string,submit:string,fields:ReactNode,body:(f:FormData)=>object | FormData,method='POST')=>
     setDialog({title,submit,fields,action:f=>deskApi(token,`${path}/${name}`,body(f),method)})
   const deptField=(multiple=false)=><label className="desk-field">Department<select name="department" required multiple={multiple} defaultValue={multiple?undefined:i.department_id}>
     {departments.filter(d=>!multiple||d.department_id!=='D020').map(d=><option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
@@ -451,12 +458,38 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
       {i.routing_lane==='HUMAN_QUEUE' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) && <button onClick={()=>action('transfer','Transfer department','Return to central review',<>{deptField()}<TextField label="Transfer reason"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Transfer department · {i.transfer_count ?? 0}/2</button>}
       {i.remaining_hours!=null && i.remaining_hours>0 && i.sla_risk!=='ON_TRACK' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) &&
         <button onClick={()=>deskApi(token,`${path}/sla-reminder`,{}).then(()=>setNotice('Escalation reminder recorded in the audit.')).catch(e=>setNotice(e.message))}>Send escalation reminder</button>}
+      {['RESOLVED_PENDING_ACK','RESOLVED','CLOSED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) &&
+        <button onClick={()=>action('reopen-resolution','Reopen incident for correction','Reopen incident',
+          <TextField label="Reason for reopening"/>,f=>({reason:str(f,'note')}))}>Reopen for correction</button>}
+      {data.direct_resolution && <button onClick={()=>action('resolve-direct','Resolve as Addressal Officer','Send to citizen',
+        <><p>The citizen can confirm the resolution or dispute it.</p>
+          <label className="desk-field">Reason for resolving directly<textarea name="reason" required minLength={3} maxLength={1500}/></label>
+          <label className="desk-field">Resolution for the citizen<textarea name="completion_note" required minLength={3} maxLength={1500}/></label>
+          <label className="desk-field">After-repair photo {data.direct_resolution?.proof_required ? '(required)' : '(optional)'}
+            <input type="file" name="file" accept="image/jpeg,image/png,image/webp" required={data.direct_resolution?.proof_required}/>
+          </label></>, f=>{
+            const file=f.get('file')
+            if (file instanceof File && !file.size) f.delete('file')
+            return f
+          })}>Resolve and send to citizen</button>}
       {canApprove && <button className="desk-primary" onClick={()=>action('approve-resolve','Approve incident resolution','Approve and request citizen confirmation',
         <><p>{i.receipts.length} citizen records will move to awaiting confirmation.</p><TextField label="Resolution note"/></>,f=>({completion_note:str(f,'note')}))}>Approve & resolve incident</button>}
     </div>
     {(i.protected||i.disputed) && <div className="desk-notice desk-shield"><ShieldCheck size={22}/><div><strong>Privacy shield {data.members[0]?.anon_relay_token}</strong><p>{data.members.find(g=>g.dispute_reason)?.dispute_reason || 'Protected case · human review only'}</p></div></div>}
     <div className="desk-tabs" role="group" aria-label="Incident sections">{['Overview & evidence','Linked citizens','Work orders','AI & precedents','Audit timeline','Clarification'].map(t=><button key={t} aria-pressed={t===tab} onClick={()=>setTab(t)}>{t}</button>)}</div>
     {tab==='Overview & evidence' && <>
+      {data.returned_work && <section className="desk-card" aria-label="Returned work">
+        <h2>Returned by {deptName(data.returned_work.department_id)}</h2>
+        <p>{data.returned_work.reason || 'No return reason was recorded.'}</p>
+        {data.returned_work.orders.map(work=><div key={work.id}>
+          {work.judge_verdict && <><h3>Judge flags</h3>
+            <p>{work.judge_verdict.mismatch_reason || fmt(work.judge_verdict.verdict)}</p></>}
+        </div>)}
+        <h3>Department proof</h3>
+        {data.returned_work.attachments.length
+          ? <div className="desk-photos">{data.returned_work.attachments.map(image=><Photo key={image.id} image={image} token={token}/>)}</div>
+          : <p className="desk-muted">The department returned this case without a photo.</p>}
+      </section>}
       <Evidence data={data} token={token}/>
       {centralReview && <button onClick={()=>action('triage','Triage incident','Save correction',<>
         <label className="desk-field">Taluka<select name="taluka"><option value="">Keep current</option>{talukas.map(t=><option key={t.taluka_id} value={t.taluka_id}>{t.taluka_name}</option>)}</select></label>
@@ -509,6 +542,7 @@ function ResolverQueue({ filter,title }: { filter:string;title:string }) {
       {value.orders.map(w=><article key={w.id} className="desk-queue-item">
         <div className="desk-queue-columns">
           <div className="desk-queue-identity"><strong className="desk-id">{w.incident_code}</strong>
+            {!!w.grievance_ids?.length && <span className="desk-order-grievances">{w.grievance_ids.map(id => <code key={id}>{id}</code>)}</span>}
             <span>{deptName(w.department_id)} · {w.joint_work_order_id ? 'Joint work order' : 'Single department'}</span>
             {w.latest_submitted_at && <time dateTime={w.latest_submitted_at}>Filed {deadlineDate.format(Date.parse(w.latest_submitted_at))} IST</time>}
             {w.disputed && <span className="desk-urgent">Fresh proof required</span>}
@@ -544,6 +578,31 @@ function ResolverWorkspace() {
   const started=['IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)
   const action=(name:string,title:string,submit:string,label:string,field:string,required=true)=>
     setDialog({title,submit,fields:<TextField label={label} required={required}/>,action:f=>deskApi(token,`${path}/${name}`,{[field]:str(f,'note')})})
+  const checklist = w.checklist ?? []
+  const matched = new Set(w.judge_verdict?.matched_items ?? [])
+  function completeWork() {
+    if (!checklist.length) {
+      action('complete','Submit completed work','Submit for verification','Completion note','completion_note')
+      return
+    }
+    setDialog({
+      title: 'Document completed work',
+      submit: 'Submit for verification',
+      fields: <div className="desk-checklist-fields">
+        <p>Answer each checklist item with what you observed or did. If you couldn’t verify something, record what you checked.</p>
+        {checklist.map(item => <label className="desk-field" key={item.id}>
+          {item.requirement}
+          <textarea name={item.id} rows={2} required minLength={3} maxLength={1500} />
+        </label>)}
+        <TextField label="Additional context (optional)" name="completion-note" required={false} />
+      </div>,
+      action: form => deskApi(token, `${path}/complete`, {
+        brief_version: w.brief_version,
+        answers: Object.fromEntries(checklist.map(item => [item.id, str(form, item.id)])),
+        completion_note: str(form, 'completion-note') || null,
+      }),
+    })
+  }
   async function upload(e:FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form=e.currentTarget
@@ -564,7 +623,17 @@ function ResolverWorkspace() {
     {notice&&<p role="status" className="desk-notice">{notice}</p>}
     <div className="desk-split">
       <div><Evidence data={data} token={token} orderId={w.id}/>{data.precedents.length>0&&<Precedents data={data}/>}</div>
-      <div className="desk-card desk-execution"><h2>Department actions</h2><p>{w.instructions}</p>
+      <div className="desk-card desk-execution"><h2>Assigned work</h2><p>{w.instructions}</p>
+        {!!checklist.length && <section className="desk-verification-checklist"><h3>What the Judge checks</h3>
+          <ol>{checklist.map(item => <li key={item.id}><div>{item.requirement}</div>
+            <span>{item.evidence_kind === 'VISUAL' && w.proof_required ? 'Photo evidence' : 'Written response'}</span>
+            {w.judge_verdict && <span className={matched.has(item.id) ? 'desk-item-met' : 'desk-item-open'}>
+              {matched.has(item.id) ? 'Supported' : 'Needs evidence'}
+            </span>}
+          </li>)}</ol>
+          {w.status === 'REVISION_REQUESTED' && w.submitted_note &&
+            <details><summary>Previous submission</summary><p className="desk-submitted-note">{w.submitted_note}</p></details>}
+        </section>}
         <section><h3>Accept & start</h3>{blocked&&<p>Waiting for a prerequisite department.</p>}{w.status==='ASSIGNED' ? <button className="desk-primary" disabled={blocked} onClick={()=>action('accept','Accept work order','Accept & start','Field technician or crew (optional)','assigned_crew_note',false)}>Accept & start work</button>:<p className="desk-muted">{w.assigned_crew_note || fmt(w.status)}</p>}</section>
         <details className="desk-secondary-task"><summary>Interim relief</summary>{w.interim_relief_note&&<p>{w.interim_relief_note}</p>}<button disabled={!started} onClick={()=>action('interim-relief','Log temporary relief','Save interim relief','Work done so far','interim_relief_note')}>Log interim relief</button></details>
         <section><h3>After-repair proof & completion</h3>
@@ -576,7 +645,8 @@ function ResolverWorkspace() {
               : w.judge_verdict?.mismatch_reason
           }</p>}
           {started && <p className="desk-muted">{w.proof_required
-            ? 'A fresh after-repair photo is required because the citizen provided a photo or disputed the earlier resolution.'
+            ? (w.planner_photo_required ? 'The work checklist requires a fresh photo of the completed work.'
+              : 'A fresh photo is required because the citizen provided a photo or disputed the earlier resolution.')
             : 'Photos are optional. Describe the work completed in your submission.'}</p>}
           {w.status==='PENDING_VERIFICATION' && <p role="status">Submitted. Verification is in progress.</p>}
           {['VERIFIED_PASS','WORK_COMPLETED'].includes(w.status) && i.status === 'READY_FOR_CENTRAL_APPROVAL' && <p role="status">Ready for Addressal Officer approval.</p>}
@@ -587,7 +657,7 @@ function ResolverWorkspace() {
             <form onSubmit={upload} className="desk-upload" aria-busy={uploading}><label className="desk-field">Choose an after-repair photo<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required/></label><label className="desk-field">Caption <span className="desk-muted">(optional)</span><input name="caption" maxLength={300}/></label><button disabled={uploading}>{uploading?'Uploading…':'Upload photo'}</button></form>
           </details>}
           {w.completion_note&&<p>{w.completion_note}</p>}
-          {started && <button className="desk-primary" disabled={uploading || (w.proof_required && !w.proof_ready)} onClick={()=>action('complete','Submit completed work','Submit for verification','Completion note','completion_note')}>Submit work completed</button>}</section>
+          {started && <button className="desk-primary" disabled={uploading || (w.proof_required && !w.proof_ready)} onClick={completeWork}>Submit work completed</button>}</section>
         <div className="desk-actions"><button onClick={()=>setChat(!chat)}>Citizen clarification</button>{active&&<button onClick={()=>action('return','Return misrouted work','Return to Addressal Officer','Reason for return','reason')}>Return to Addressal Officer</button>}</div>
       </div>
     </div>

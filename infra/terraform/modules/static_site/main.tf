@@ -107,6 +107,10 @@ resource "aws_cloudfront_function" "spa_router" {
           body: 'The Flutter officer portal has been retired.'
         };
       }
+      if ('${var.site_name}' === 'admin' && (uri === '/public/telemetry' || uri.indexOf('/public/telemetry/') === 0)) {
+        request.uri = '/evaluator-telemetry.html';
+        return request;
+      }
       var lastSeg = uri.substring(uri.lastIndexOf('/') + 1);
       if (lastSeg.indexOf('.') !== -1) { return request; }
       request.uri = '/index.html';

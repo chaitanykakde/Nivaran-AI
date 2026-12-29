@@ -18,6 +18,7 @@ from nivaran_contracts.verification import JudgeVerdict, VerificationBrief
 from nivaran_db.conn import connect
 from services.tools.incident_actions import audit, close
 from services.tools.outbox import claim, fence, finish
+from services.tools.proof_policy import requires_visual_checklist
 
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,7 @@ def _assess(row, before, after, fixture):
     brief = VerificationBrief.model_validate(row["verification_brief"])
     checklist = brief.department_checklists[row["department_id"]]
     cutoff = row["disputed_at"]
-    visual = bool(before or cutoff)
+    visual = bool(before or cutoff or requires_visual_checklist(row["verification_brief"], row["department_id"]))
     storage = get_attachment_store() if visual else None
     if storage:
         for photo in before + after:
@@ -123,6 +124,36 @@ def run_once(*, fixture=None):
     return True
 
 
+def advance_verified_incident(db, incident, *, previously_verified=False):
+    """Send a fully verified routine AI incident to its citizens."""
+    iid = incident["incident_id"]
+    legacy_wait = previously_verified and incident["status"] == "READY_FOR_CENTRAL_APPROVAL"
+    if ((incident["routing_lane"] != "AI_LANE" and not legacy_wait) or incident["ai_taken_over_at"] or
+            incident["is_private_isolated"] or incident["status"] not in
+            {"WAITING_ON_DEPT", "PARTIALLY_RESOLVED", "READY_FOR_CENTRAL_APPROVAL"}):
+        return False
+    candidate = db.execute(
+        """SELECT count(*) AS members,
+                  bool_and(COALESCE(g.solver_path='AI' AND g.routing_reason_code='PLANNER_ADMITTED',false)) AS planner_owned,
+                  bool_or(g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding
+                       OR NOT c.auto_resolution_allowed OR g.disputed_at IS NOT NULL
+                       OR g.anon_relay_token IS NOT NULL OR g.needs_location_triage) AS review_required
+           FROM grievances g JOIN category_master c USING(category_id)
+           WHERE g.incident_id=%s AND NOT g.is_historical""", (iid,),
+    ).fetchone()
+    if not candidate["members"] or candidate["review_required"] or (legacy_wait and not candidate["planner_owned"]):
+        return False
+    orders = db.execute(
+        """SELECT status, is_redacted, completion_note FROM incident_work_orders
+           WHERE incident_id=%s AND work_round=%s ORDER BY id""", (iid, incident["work_round"]),
+    ).fetchall()
+    if not orders or any(order["status"] != "VERIFIED_PASS" or order["is_redacted"] for order in orders):
+        return False
+    note = "\n\n".join(order["completion_note"].strip() for order in orders if order["completion_note"])
+    close(db, incident, note[:4000] or "The department reported completion and the Judge verified the work.")
+    return True
+
+
 def _apply(db,incident,order,event,verdict,usage,note,failed):
     iid=event.incident_id
     rejected=bool(verdict and verdict.verdict=="REVISION_REQUESTED")
@@ -151,16 +182,32 @@ def _apply(db,incident,order,event,verdict,usage,note,failed):
         """SELECT status FROM incident_work_orders WHERE incident_id=%s AND work_round=%s
            AND status NOT IN ('VERIFIED_PASS','WAIVED')""",(iid,event.work_round),
     ).fetchall()
-    if not remaining and incident["routing_lane"]=="AI_LANE" and os.getenv("NIVARAN_AUTONOMOUS_WORK_ORDER_CLOSURE")=="1":
-        close(db,incident,"Required department work passed completion verification.")
-    elif all(row["status"]=="WORK_COMPLETED" for row in remaining):
+    if not remaining and advance_verified_incident(db, incident):
+        return
+    if all(row["status"] == "WORK_COMPLETED" for row in remaining):
         mark_ready_for_approval(db, iid)
+        audit(db, iid, "judge.addressal_review", Usage("workflow-policy", None, None), None,
+              "Addressal review is required before citizen confirmation.", decision="HUMAN_REVIEW")
+
 
 
 if __name__ == "__main__":
+    import argparse
     import time
 
-    if os.getenv("NIVARAN_AGENT_WORKER_ONCE") == "1":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--advance-verified", metavar="INCIDENT_CODE",
+                        help="Recheck one already-verified legacy incident for direct citizen confirmation")
+    args = parser.parse_args()
+    if args.advance_verified:
+        with connect() as db:
+            db.row_factory = dict_row
+            incident = db.execute("SELECT * FROM incidents WHERE incident_code=%s FOR UPDATE",
+                                  (args.advance_verified,)).fetchone()
+            if not incident or not advance_verified_incident(db, incident, previously_verified=True):
+                raise SystemExit("Incident is not eligible or is already awaiting confirmation")
+            print("Verified incident moved to citizen confirmation.")
+    elif os.getenv("NIVARAN_AGENT_WORKER_ONCE") == "1":
         run_once()
     else:
         logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))

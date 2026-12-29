@@ -30,6 +30,7 @@ from nivaran_contracts import (
 from deps import get_repo, get_service
 from guards.auth import extract_stream_token, require_stream_token
 from domain.draft_service import DraftServiceError
+from domain.intake_confirmation import citizen_approved
 from domain.citizen_auth import optional_citizen
 from domain.turn_progress import listen
 from guards.junklimit import JUNK_LIMIT_MESSAGE, client_ip, is_unwanted_turn, limiter
@@ -81,16 +82,16 @@ def _authorized_draft(request: Request, draft_id: str, stream_token: str | None)
 
 
 @router.post("/{draft_id}/reply", response_model=DraftSessionResponse)
-def reply(
-    draft_id: str,
-    req: ReplyRequest,
-    request: Request,
-    stream_token: str | None = Query(default=None),
-):
-    blocked = _guard_junk(request, req.text)
-    if blocked is not None:
-        return blocked
+def reply(draft_id: str, req: ReplyRequest, request: Request):
+    return _chat_turn(ChatReply(draft_id=draft_id, **req.model_dump()), request)
+
+
+def _reply(draft_id: str, req: ReplyRequest, request: Request, stream_token: str | None):
     draft = _authorized_draft(request, draft_id, stream_token)
+    if not (draft.status.value == "AWAITING_CONFIRM" and citizen_approved(req.text)):
+        blocked = _guard_junk(request, req.text)
+        if blocked is not None:
+            return blocked
     return get_service().reply(draft, req)
 
 
@@ -126,7 +127,7 @@ def _chat_turn(req: StartSessionRequest | ChatReply, request: Request):
         return future.result()
     try:
         result = (
-            reply(req.draft_id, ReplyRequest(text=req.text, message_id=req.message_id),
+            _reply(req.draft_id, ReplyRequest(text=req.text, message_id=req.message_id),
                   request, request.query_params.get("stream_token"))
             if isinstance(req, ChatReply) else start_session(req, request)
         )

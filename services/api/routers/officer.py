@@ -272,13 +272,41 @@ def direct_queue(
     """Human/protected queue. ``include_ai=true`` adds every open AI_LANE case."""
     where, params = _scope_sql(principal)
     ai_clause = "OR g.routing_lane = 'AI_LANE'" if include_ai else ""
+    assignment_join = ""
+    assignment_columns = "NULL AS work_order_id, NULL AS incident_code"
+    if principal.role == "OFFICER" and principal.department_id:
+        assignment_join = """
+            LEFT JOIN LATERAL (
+                SELECT w.id, i.incident_code, w.department_id
+                FROM incident_work_orders w
+                JOIN incidents i ON i.incident_id=w.incident_id AND i.work_round=w.work_round
+                WHERE w.incident_id=g.incident_id AND w.department_id=%s
+                  AND (%s::text IS NULL OR w.taluka_id=%s)
+                  AND w.status<>'RETURNED' AND NOT w.is_redacted AND NOT i.is_private_isolated
+                  AND NOT EXISTS (
+                      SELECT 1 FROM grievances member
+                      JOIN category_master category USING(category_id)
+                      WHERE member.incident_id=i.incident_id AND NOT member.is_historical
+                        AND (member.sensitive OR member.identity_hiding OR member.anon_relay_token IS NOT NULL
+                             OR category.sensitive OR category.identity_hiding)
+                  )
+                ORDER BY w.created_at DESC,w.id DESC LIMIT 1
+            ) assigned ON TRUE
+        """
+        assignment_columns = "assigned.id AS work_order_id, assigned.incident_code"
+        where = f"({where} OR (NOT g.is_historical AND assigned.id IS NOT NULL))"
+        params = [principal.department_id, principal.taluka_scope, principal.taluka_scope, *params]
+    department = ("COALESCE(assigned.department_id,g.responsible_department_id)" if assignment_join
+                  else "g.responsible_department_id")
     sql = f"""
-        SELECT g.grievance_id, g.status, g.category_id, g.responsible_department_id,
+        SELECT g.grievance_id, g.status, g.category_id, {department} AS responsible_department_id,
+               {assignment_columns},
                g.taluka_id, g.sensitive, g.identity_hiding, g.dispute_count, g.routing_lane,
                g.routing_reason_code, g.anon_relay_token, g.submitted_at, g.sla_due_at, g.assigned_officer,
                g.context_health, g.priority, g.sla_breached,
                (SELECT COUNT(*) FROM grievance_attachments a WHERE a.grievance_id = g.grievance_id) AS attachment_count
         FROM grievances g
+        {assignment_join}
         WHERE {where}
           AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
           AND (
@@ -1755,7 +1783,19 @@ def _change_version(principal: OfficerPrincipal) -> str:
             """,
             [*params, *params],
         ).fetchone()
-    return f"{row['n']}|{row['cases']}|{row['audit']}"
+        work_orders = None
+        if principal.role == "OFFICER" and principal.department_id:
+            work_orders = conn.execute(
+                """SELECT count(*) AS n,max(w.updated_at) AS changed_at
+                   FROM incident_work_orders w JOIN incidents i
+                     ON i.incident_id=w.incident_id AND i.work_round=w.work_round
+                   WHERE w.department_id=%s AND (%s::text IS NULL OR w.taluka_id=%s)""",
+                (principal.department_id,principal.taluka_scope,principal.taluka_scope),
+            ).fetchone()
+    version = f"{row['n']}|{row['cases']}|{row['audit']}"
+    if work_orders:
+        version += f"|{work_orders['n']}|{work_orders['changed_at']}"
+    return version
 
 
 @router.get("/events")

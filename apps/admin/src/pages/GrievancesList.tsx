@@ -68,7 +68,7 @@ export default function GrievancesList() {
       if (hiddenOnly && !g.identity_hiding) return false
       if (needle) {
         const hay = [
-          g.grievance_id, catLabel(g.category_id), deptName(g.responsible_department_id),
+          g.grievance_id, g.incident_code, catLabel(g.category_id), deptName(g.responsible_department_id),
           talukaName(g.taluka_id), g.category_id, g.reason_code, g.routing_lane, g.assigned_officer,
         ].filter(Boolean).join(' ').toLowerCase()
         if (!hay.includes(needle)) return false
@@ -252,7 +252,7 @@ export default function GrievancesList() {
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {rows.map((g) => (
-                <Row key={g.grievance_id} g={g} onClick={() => navigate(`/grievances/${g.grievance_id}`)}
+                <Row key={g.grievance_id} g={g} onClick={() => navigate(g.work_order_id ? `/resolver/work-orders/${g.work_order_id}` : `/grievances/${g.grievance_id}`)}
                   catLabel={catLabel(g.category_id)}
                   deptName={deptName(g.responsible_department_id)}
                   talukaName={talukaName(g.taluka_id)}
@@ -286,6 +286,7 @@ function Row({
         <div className="flex items-center gap-2 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-300">
           {(g.sensitive || g.identity_hiding) && <Lock className="h-3 w-3 text-red-500" />}#{g.grievance_id}
         </div>
+        {g.incident_code && <div className="mt-1 font-mono text-[11px] text-zinc-500">#{g.incident_code}</div>}
         <div className="mt-1 flex flex-wrap items-center gap-1">
           {!g.routing_lane && <span className="text-xs text-zinc-500">Awaiting routing</span>}
           {g.routing_lane === 'AI_LANE' && (

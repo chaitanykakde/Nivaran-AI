@@ -64,6 +64,17 @@ def test_rate_limit_returns_429_over_limit():
     assert r.json()["error"] == "rate_limited"
 
 
+def test_rate_limit_can_be_disabled_for_testing(monkeypatch):
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    monkeypatch.setenv("RATE_LIMIT_PER_MIN", "0")
+    mini = Starlette(routes=[Route("/x", ok)])
+    mini.add_middleware(RateLimitMiddleware)
+    client = TestClient(mini)
+    assert all(client.get("/x").status_code == 200 for _ in range(65))
+
+
 # --- TTL cache -----------------------------------------------------------
 
 def test_ttl_cache_get_set_and_expiry():

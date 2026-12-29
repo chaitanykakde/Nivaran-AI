@@ -24,9 +24,11 @@ import {
   X,
   UserRound,
   MessageCircle,
+  HelpCircle,
 } from "lucide-react";
 import { api, ApiError, Draft, Receipt, Account } from "./api";
 import DraftEditor, { DraftChanges } from "./DraftEditor";
+import HowToGuide from "./HowToGuide";
 import LocationDetails, {
   PlaceDetails,
   locationReply,
@@ -142,6 +144,7 @@ export default function Report({
   const [text, setText] = useState(saved?.pending?.text || saved?.text || "");
   const [privacy, setPrivacy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [showLocation, setShowLocation] = useState(false);
   const [confirmedMapAddress, setConfirmedMapAddress] = useState<string | null>(
     null,
@@ -254,6 +257,17 @@ export default function Report({
       behavior: reducedMotion ? "instant" : "smooth",
     });
   }, [turns.length, draft?.status, receipt, visible]);
+  function showReceipt(result: Receipt) {
+    setReceipt(result);
+    setDraft(null);
+    onFiled(result);
+    const saved = readStore<Receipt[]>("nivaran-react-receipts", []);
+    saveStore("nivaran-react-receipts", [
+      result,
+      ...saved.filter((entry) => entry.grievance_id !== result.grievance_id),
+    ].slice(0, 20));
+  }
+
   function apply(result: Draft) {
     const updated = {
       ...result,
@@ -268,7 +282,8 @@ export default function Report({
     ) {
       setConfirmedMapAddress(null);
     }
-    setDraft(updated.intent === "NO_GRIEVANCE" ? null : updated);
+    if (result.receipt) showReceipt(result.receipt);
+    else setDraft(updated.intent === "NO_GRIEVANCE" ? null : updated);
     if (
       !updated.ui_actions?.some((action) => action.type === "REQUEST_LOCATION")
     )
@@ -647,11 +662,26 @@ export default function Report({
           <div>
             <p className="eyebrow">
               {anonymous || !account
-                ? t("anonymous")
+                ? local(
+                    lang,
+                    "Guest mode · no sign-in required",
+                    "अतिथि मोड · साइन-इन आवश्यक नहीं",
+                    "अतिथी मोड · साइन-इन आवश्यक नाही",
+                  )
                 : local(lang, "Citizen account", "नागरिक खाता", "नागरिक खाते")}
             </p>
             <h1>{t("chat")}</h1>
           </div>
+          <button
+            type="button"
+            className="guide-trigger"
+            onClick={() => setShowGuide(true)}
+          >
+            <HelpCircle size={16} />
+            <span>
+              {local(lang, "How it works", "कैसे दर्ज करें", "कसे नोंदवावे")}
+            </span>
+          </button>
         </div>
         <div className="chat-transcript" aria-busy={task.busy}>
           {!turns.length && (
@@ -1130,21 +1160,7 @@ export default function Report({
                   onClick={() =>
                     void task.run(async () => {
                       const result = await api.confirm(draft);
-                      setReceipt(result);
-                      onFiled(result);
-                      const saved = readStore<Receipt[]>(
-                        "nivaran-react-receipts",
-                        [],
-                      );
-                      saveStore(
-                        "nivaran-react-receipts",
-                        [
-                          result,
-                          ...saved.filter(
-                            (r) => r.grievance_id !== result.grievance_id,
-                          ),
-                        ].slice(0, 20),
-                      );
+                      showReceipt(result);
                     })
                   }
                 >
@@ -1242,31 +1258,48 @@ export default function Report({
             }}
           >
             {draft?.draft_card.privacy_mode !== "MASKED_RELAY" && (
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={privacy}
-                  disabled={task.busy}
-                  onChange={(event) => {
-                    if (!draft) {
-                      setPrivacy(event.target.checked);
-                    } else if (event.target.checked) {
-                      void task.run(async () =>
-                        apply(
-                          await api.draft(
-                            draft,
-                            "edit",
-                            { privacy_requested: true },
-                            "PATCH",
+              <div className="privacy-control">
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={privacy}
+                    disabled={task.busy}
+                    onChange={(event) => {
+                      if (!draft) {
+                        setPrivacy(event.target.checked);
+                      } else if (event.target.checked) {
+                        void task.run(async () =>
+                          apply(
+                            await api.draft(
+                              draft,
+                              "edit",
+                              { privacy_requested: true },
+                              "PATCH",
+                            ),
                           ),
-                        ),
-                      );
-                    }
-                  }}
-                />
-                <ShieldCheck size={16} />
-                {t("privacy")}
-              </label>
+                        );
+                      }
+                    }}
+                  />
+                  <ShieldCheck size={16} />
+                  <span>
+                    {local(
+                      lang,
+                      "Hide my identity from the department (masked relay)",
+                      "विभाग से मेरी पहचान छिपाएँ (मास्क्ड रिले)",
+                      "विभागापासून माझी ओळख लपवा (मास्क्ड रिले)",
+                    )}
+                  </span>
+                </label>
+                <small className="privacy-hint">
+                  {local(
+                    lang,
+                    "Officers see an anonymous ID only. Sensitive reports are protected automatically.",
+                    "अधिकारियों को केवल गुमनाम आईडी दिखती है। संवेदनशील शिकायतें स्वतः सुरक्षित रहती हैं।",
+                    "अधिकाऱ्यांना फक्त निनावी आयडी दिसतो. संवेदनशील तक्रारी आपोआप सुरक्षित राहतात.",
+                  )}
+                </small>
+              </div>
             )}
             <label className="sr-only" htmlFor="message">
               {t("placeholder")}
@@ -1384,10 +1417,15 @@ export default function Report({
                 }
               >
                 {sendingVoice ? (
-                  <LoaderCircle className="voice-spinner" size={19} />
+                  <LoaderCircle className="voice-spinner" size={17} />
                 ) : (
-                  <ArrowUp size={21} />
+                  <ArrowUp size={17} />
                 )}
+                <span>
+                  {listening
+                    ? local(lang, "Finish & send", "पूरा कर भेजें", "पूर्ण करून पाठवा")
+                    : local(lang, "Send", "भेजें", "पाठवा")}
+                </span>
               </button>
             </div>
             {(voice.notice || sendingVoice) && (
@@ -1423,6 +1461,11 @@ export default function Report({
           onCancel={() => setEditing(false)}
         />
       )}
+      <HowToGuide
+        open={showGuide}
+        lang={lang}
+        onClose={() => setShowGuide(false)}
+      />
     </main>
   );
 }

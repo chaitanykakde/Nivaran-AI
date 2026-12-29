@@ -173,3 +173,25 @@
 .desk-deadline progress { width:min(100%,8rem); height:.35rem; accent-color:#236354; }
 .desk-deadline.desk-urgent { color:#9f1239; }
 .desk-deadline.desk-urgent progress { accent-color:#9f1239; }
+
+.desk-order-grievances { display:flex; flex-wrap:wrap; gap:4px 7px; }
+.desk-order-grievances code { color:#17483e; background:#e8f2e9; padding:2px 5px; border-radius:4px; }
+
+.desk-site { margin: 18px 0; border: 1px solid #d6e1d8; border-radius: 12px; overflow: hidden; background: #fff; }
+.desk-site-heading { display: flex; align-items: flex-start; gap: 11px; padding: 13px 15px; }
+.desk-site-icon { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 8px; background: #e8f1e9; color: #236354; }
+.desk-site .desk-site-heading h3 { margin: 0; font-size: 15px; }
+.desk-site .desk-site-heading p { color: #3c5348; margin: 2px 0 0; overflow-wrap: anywhere; }
+.desk-site small { color: #52665b; font-size: 12px; }
+.desk-site-map { border-block: 1px solid #dce5da; background: #e9f0e7; }
+.desk-site-map iframe { display: block; width: 100%; height: clamp(230px, 32vw, 320px); border: 0; }
+.desk-site-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; padding: 10px 14px; }
+.desk-main .desk-site .desk-site-directions { background: #236354; color: #fff; border-color: #236354; }
+.desk-main .desk-site .desk-site-directions:hover { background: #17483e; }
+.desk-verification-checklist ol { display: grid; gap: 8px; padding: 0; list-style: none; }
+.desk-verification-checklist li { padding: 9px 11px; border: 1px solid #dde6dc; border-radius: 8px; background: #fafcf9; }
+.desk-verification-checklist li span { display:inline-block; font-size:12px; margin:3px 8px 0 0; color:#53665e; }
+.desk-verification-checklist li .desk-item-met { color:#18624b; font-weight:650; }
+.desk-verification-checklist li .desk-item-open { color:#875223; font-weight:650; }
+.desk-submitted-note { white-space: pre-wrap; overflow-wrap:anywhere; }
+.desk-checklist-fields textarea { resize:vertical; }

@@ -100,3 +100,33 @@ def test_vision_falls_back_only_to_configured_model(monkeypatch):
     monkeypatch.delenv("GEMINI_VISION_MODEL")
     with pytest.raises(RuntimeError, match="Image input unavailable"):
         vision.complete_vision("fixture", (("image/jpeg", b"fixture"),), timeout=1)
+
+
+def test_completion_answers_follow_the_work_order_checklist():
+    from fastapi import HTTPException
+    from services.tools.submissions import completion_text
+
+    checklist = [
+        {"id": "cause", "requirement": "Document the cause.", "evidence_kind": "DOCUMENTED"},
+        {"id": "repair", "requirement": "Show the installed cover.", "evidence_kind": "VISUAL"},
+    ]
+    text = completion_text(None, {"cause": "The hinge broke.", "repair": "Installed a new cover."}, checklist)
+    assert "cause" in text and "The hinge broke." in text and "Installed a new cover." in text
+    assert "Show the installed cover." not in text
+    for answers in ({"cause": "Found a broken hinge."}, {"cause": " ", "repair": "Installed a new cover."},
+                    {"cause": "Broken hinge.", "repair": "New cover.", "unrelated": "extra"}):
+        with pytest.raises(HTTPException) as error:
+            completion_text(None, answers, checklist)
+        assert error.value.status_code == 422
+
+
+def test_planner_photo_requirement_is_department_specific():
+    from services.tools.proof_policy import requires_visual_checklist
+
+    brief = {"requires_visual_proof": True, "department_checklists": {
+        "D002": [{"id": "water-test", "evidence_kind": "DOCUMENTED"}],
+        "D003": [{"id": "clear-road", "evidence_kind": "VISUAL"}],
+    }}
+    assert not requires_visual_checklist(brief, "D002")
+    assert requires_visual_checklist(brief, "D003")
+    assert not requires_visual_checklist(None, "D003")

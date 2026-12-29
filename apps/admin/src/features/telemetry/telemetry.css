@@ -1,0 +1,123 @@
+.telemetry-shell {
+  --telemetry-paper: #f7f5ee;
+  --telemetry-surface: #fff;
+  --telemetry-ink: #182923;
+  --telemetry-muted: #53665e;
+  --telemetry-line: #dce4da;
+  --telemetry-accent: #236354;
+  --telemetry-soft: #e8f2e9;
+  min-height: 100vh;
+  background: var(--telemetry-paper);
+  color: var(--telemetry-ink);
+  color-scheme: light;
+}
+.telemetry-layout { max-width: 1536px; margin: auto; padding: 24px clamp(14px, 3.2vw, 48px) 38px; }
+.telemetry-page-header, .telemetry-brand, .telemetry-controls, .telemetry-replay, .telemetry-filters { display: flex; align-items: center; gap: 12px; }
+.telemetry-page-header { justify-content: space-between; flex-wrap: wrap; padding: 0 0 20px; }
+.telemetry-brand { flex: 0 0 auto; gap: 11px; }
+.telemetry-brand-icon { display: grid; place-items: center; width: 47px; height: 47px; background: #e5eee4; border: 1px solid #d8e5d9; border-radius: 12px; }
+.telemetry-brand-icon img { object-fit: contain; }
+.telemetry-brand span:not(.telemetry-brand-icon) { color: var(--telemetry-accent); font-size: 12px; font-weight: 680; }
+.telemetry-brand h1 { font-size: clamp(21px, 2.6vw, 31px); line-height: 1.12; font-weight: 720; letter-spacing: -.038em; margin: 1px 0 0; }
+.telemetry-controls { flex-wrap: wrap; gap: 10px; color: var(--telemetry-muted); }
+.telemetry-shell select, .telemetry-shell button:not(.telemetry-node), .telemetry-controls a {
+  background: var(--telemetry-surface); border: 1px solid var(--telemetry-line); border-radius: 8px;
+  font-size: 13px; min-height: 36px; padding: 6px 11px; color: var(--telemetry-ink);
+}
+.telemetry-shell button:not(.telemetry-node), .telemetry-controls a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 650; }
+.telemetry-shell button:hover, .telemetry-controls a:hover { border-color: #83a897; }
+.telemetry-shell :focus-visible { outline: 2px solid #34846e; outline-offset: 3px; }
+.telemetry-case-picker { position: relative; max-width: 100%; }
+.telemetry-case-picker select { appearance: none; width: 210px; max-width: 100%; padding-right: 34px; font-weight: 650; text-overflow: ellipsis; }
+.telemetry-case-picker svg { position: absolute; right: 12px; top: 11px; pointer-events: none; }
+.telemetry-switch { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; font-weight: 640; cursor: pointer; }
+.telemetry-switch input { appearance: none; width: 31px; height: 18px; padding: 0; border-radius: 15px; background: #bcc6bb; position: relative; transition: background .2s; }
+.telemetry-switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: white; transition: transform .2s; }
+.telemetry-switch input:checked { background: var(--telemetry-accent); }
+.telemetry-switch input:checked::after { transform: translateX(13px); }
+.telemetry-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--telemetry-line); border-radius: 99px; padding: 5px 9px; font-size: 11px; font-weight: 660; white-space: nowrap; }
+.telemetry-pill.positive { color: #175341; background: #e2f3e9; border-color: #c3e6d3; }
+.telemetry-pill.warning { color: #784418; background: #fff3df; border-color: #eed8b6; }
+.telemetry-replay { border-block: 1px solid var(--telemetry-line); min-height: 57px; margin-bottom: 18px; color: var(--telemetry-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.telemetry-replay label { white-space: nowrap; }
+.telemetry-replay input { flex: 1; min-width: 46px; height: 5px; accent-color: var(--telemetry-accent); }
+.telemetry-replay button { white-space: nowrap; }
+.telemetry-hud { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: stretch; gap: 16px; }
+.telemetry-panel { overflow: hidden; min-width: 0; background: var(--telemetry-surface); border: 1px solid var(--telemetry-line); border-radius: 13px; box-shadow: 0 2px 8px #18292306; }
+.telemetry-panel > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-height: 76px; padding: 12px 17px; border-bottom: 1px solid var(--telemetry-line); }
+.telemetry-panel h2 { margin: 0; font-size: 18px; font-weight: 720; letter-spacing: -.025em; }
+.telemetry-panel header p { margin: 1px 0 0; font-size: 12px; color: var(--telemetry-muted); }
+.telemetry-graph { background: #f9fbf7; }
+.telemetry-graph > header { background: var(--telemetry-surface); }
+.telemetry-graph-canvas {
+  position: relative;
+  background: radial-gradient(circle, #b9cabd88 1px, transparent 1px) 0 0 / 16px 16px,
+    radial-gradient(ellipse at 50% 0%, #eef6ed, transparent 85%), #f9fbf7;
+}
+.telemetry-graph-canvas .react-flow { --xy-background-color: transparent; --xy-background-color-default: transparent; }
+.telemetry-graph .react-flow__handle { width: 1px; height: 1px; border: 0; opacity: 0; }
+.telemetry-node {
+  display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; height: 49px;
+  padding: 6px 9px; border: 1px solid #c6d6ca; border-radius: 10px; background: #fff;
+  color: var(--telemetry-ink); box-shadow: 0 2px 4px #1835280a;
+  transition: border-color .2s, background .2s, box-shadow .2s;
+}
+.telemetry-node:hover, .telemetry-node[aria-pressed=true] { background: #ecf5ed; border-color: #73a18a; }
+.telemetry-node.active { background: #dff1e5; border-color: #4f9478; box-shadow: 0 0 0 3px #b7dcc641; }
+.telemetry-node-icon { width: 30px; height: 30px; display: grid; place-items: center; flex: 0 0 auto; background: #eaf2e9; border-radius: 7px; color: var(--telemetry-accent); }
+.telemetry-node.active .telemetry-node-icon { background: var(--telemetry-accent); color: #fff; }
+.telemetry-node-copy { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.telemetry-node-copy strong { font-size: 13px; font-weight: 720; line-height: 1.1; }
+.telemetry-node-copy small { font-size: 10px; line-height: 1.1; color: var(--telemetry-muted); }
+.telemetry-node-status { color: #357960; flex-shrink: 0; }
+.telemetry-node.active .telemetry-node-status { animation: telemetry-pulse 2.2s ease-in-out infinite; }
+.telemetry-return-label {
+  position: absolute; transform: translate(-50%, -50%) rotate(-90deg); color: #576d60;
+  padding: 2px 6px; border-radius: 4px; background: #f7faf5; font-size: 10px;
+  font-weight: 670; white-space: nowrap; pointer-events: none;
+}
+.telemetry-return-label.active { color: #824917; background: #fff1de; }
+@keyframes telemetry-pulse { 50% { opacity: .38; } }
+.telemetry-filters { gap: 7px; }
+.telemetry-filters select { max-width: min(200px, 52vw); }
+.telemetry-shell .telemetry-icon-button { width: 36px; padding: 0; color: var(--telemetry-accent); }
+.telemetry-feed { display: flex; flex-direction: column; }
+.telemetry-feed-scroll { height: 626px; min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #b6c9bc transparent; }
+.telemetry-log-list { position: relative; margin: 0; padding: 0; list-style: none; }
+.telemetry-log-list > li { position: absolute; top: 0; left: 0; width: 100%; }
+.telemetry-entry { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 14px 17px; border-bottom: 1px solid #e7ece5; }
+.telemetry-entry-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: var(--telemetry-soft); color: var(--telemetry-accent); }
+.telemetry-event-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11px; color: var(--telemetry-muted); }
+.telemetry-event-meta strong { font-size: 13px; font-weight: 710; color: var(--telemetry-ink); }
+.telemetry-event-meta > span { border-left: 1px solid var(--telemetry-line); padding-left: 7px; }
+.telemetry-entry time { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.telemetry-entry p { margin: 4px 0 0; font-size: 13px; line-height: 1.48; color: #344a40; overflow-wrap: anywhere; }
+.telemetry-outcomes { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.telemetry-outcome { background: #edf4eb; color: #255746; border-radius: 5px; padding: 2px 6px; font-size: 11px; }
+.telemetry-event-details { font-size: 11px; margin-top: 6px; }
+.telemetry-event-details summary { display: flex; align-items: center; gap: 4px; width: fit-content; padding: 2px 0; cursor: pointer; color: var(--telemetry-accent); font-weight: 650; list-style: none; }
+.telemetry-event-details summary::-webkit-details-marker { display: none; }
+.telemetry-event-details[open] summary svg { rotate: 180deg; }
+.telemetry-event-details dl { display: grid; gap: 4px; margin: 3px 0 0; padding: 7px 8px; color: var(--telemetry-muted); background: #f6f8f3; border-radius: 6px; }
+.telemetry-event-details dl div { display: grid; grid-template-columns: minmax(52px, 85px) 1fr; gap: 7px; }
+.telemetry-event-details dd { margin: 0; overflow-wrap: anywhere; }
+.telemetry-shell .telemetry-new-events { align-self: center; margin-top: 6px; color: var(--telemetry-accent); }
+.telemetry-empty, .telemetry-error { padding: 16px 17px; color: var(--telemetry-muted); font-size: 13px; }
+.telemetry-error { color: #8b481e; }
+@media (max-width: 860px) {
+  .telemetry-hud { grid-template-columns: minmax(0, 1fr); }
+  .telemetry-feed-scroll { height: min(600px, 68vh); }
+}
+@media (max-width: 440px) {
+  .telemetry-layout { padding-top: 17px; }
+  .telemetry-controls, .telemetry-replay { gap: 7px; }
+  .telemetry-case-picker select { width: 157px; }
+  .telemetry-node { gap: 7px; padding-inline: 7px; }
+  .telemetry-node-icon { width: 25px; height: 25px; }
+  .telemetry-node-status { display: none; }
+  .telemetry-node-copy strong { font-size: 12px; }
+  .telemetry-replay button { font-size: 11px !important; padding-inline: 6px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .telemetry-shell *, .telemetry-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

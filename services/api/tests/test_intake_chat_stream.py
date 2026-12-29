@@ -172,3 +172,68 @@ def test_reply_idempotency_and_topic_replacement(monkeypatch):
     })
     assert r2.is_success
     assert r2.json()["draft_card"]["category_id"] == "C007"
+
+
+def test_multilingual_voice_confirmation_uses_existing_commit_and_receipt():
+    client = TestClient(app)
+    for language, consent, prompt in [
+        ("en", "Yes, please file my complaint.", "Should I file this grievance?"),
+        ("hi", "हाँ, मेरी शिकायत दर्ज कर दीजिए।", "क्या मैं यह शिकायत दर्ज कर दूँ?"),
+        ("mr", "हो, माझी तक्रार नोंदवा.", "मी ही तक्रार नोंदवू का?"),
+    ]:
+        draft = client.post("/api/intake/session/start", json={
+            "channel": "WEB", "message_id": str(uuid4()),
+            "language_code": language, "transcript_source": "server_stt",
+            "text": "Water pipe leaking in Mukhed near Gandhi Nagar.",
+        }).json()
+        assert draft["status"] == "AWAITING_CONFIRM"
+        assert prompt in draft["citizen_message"]
+        auth = {"stream_token": draft["stream_token"]}
+        turn = {"message_id": str(uuid4()), "text": consent}
+        path = f"/api/intake/session/{draft['draft_id']}/reply"
+        result = client.post(path, params=auth, json=turn)
+        assert result.status_code == 200, result.text
+        filed = result.json()
+        assert filed["status"] == "SUBMITTED"
+        assert filed["receipt"]["grievance_id"] in filed["citizen_message"]
+        assert filed["receipt"]["receipt_token"] not in filed["citizen_message"]
+        retry = client.post("/api/intake/chat/stream", params=auth, json={**turn,"draft_id": draft["draft_id"]})
+        assert frames(retry)[-1][1]["receipt"] == filed["receipt"]
+        denied = client.post(path, json=turn)
+        assert denied.status_code in (401, 403)
+
+
+def test_confirmation_requires_ready_draft_and_unqualified_consent():
+    from domain.intake_confirmation import citizen_approved
+
+    for turn in ("yes but change the location", "no", "can you submit it?", "हो पण पत्ता बदलायचा आहे",
+                 "हाँ लेकिन अभी दर्ज मत करो", "please submit my grievance?"):
+        assert not citizen_approved(turn)
+
+    client = TestClient(app)
+    draft = client.post("/api/intake/session/start", json={
+        "channel": "WEB", "message_id": str(uuid4()), "text": "A water pipe is leaking.",
+    }).json()
+    assert draft["status"] == "NEEDS_INFO"
+    response = client.post(f"/api/intake/session/{draft['draft_id']}/reply",
+                           params={"stream_token": draft["stream_token"]},
+                           json={"message_id": str(uuid4()), "text": "yes"})
+    assert response.json().get("receipt") is None
+
+
+def test_natural_multilingual_approval_does_not_require_an_exact_sentence():
+    from domain.intake_confirmation import citizen_approved
+
+    accepted = [
+        "Okay, yes, submit my request.", "Yes, okay, file my complaint!", "Yes, file my grievance",
+        "Please file my grievance", "हाँ,  हाँ।", "हा हा", "मेरी तकरार सबमिट कीजिए।",
+        "मेरी शिकायत सबमिट कर दीजिए।", "हो, माझी तक्रार नोंदवा.", "ha ha",
+        "ap meri grievance confirm kar sakte hai", "हो, माझी तक्रार सबमिट करा.",
+    ]
+    # Transcription spellings and punctuation should not matter, but extra clauses should.
+    for text in accepted:
+        assert citizen_approved(text), text
+    for text in ["okay", "yes, don't file it", "yes submit my request tomorrow",
+                 "हाँ लेकिन पहले पता बदलें", "हो माझी तक्रार नोंदवू नका",
+                 "हाँ, मेरी तकरार सबमिट कीजिए लेकिन अभी नहीं", "yes, file it?"]:
+        assert not citizen_approved(text), text

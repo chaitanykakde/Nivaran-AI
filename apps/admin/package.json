@@ -11,7 +11,10 @@
     "lint": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.15.5",
+    "@xyflow/react": "^13.1.0",
     "clsx": "^2.1.1",
+    "framer-motion": "^15.0.3",
     "lucide-react": "^0.456.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

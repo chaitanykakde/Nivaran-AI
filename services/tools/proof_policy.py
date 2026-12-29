@@ -17,6 +17,21 @@ def requires_proof(context):
     return bool(context["has_before"] or context["disputed_at"])
 
 
+def requires_visual_checklist(brief, department_id):
+    if not brief or not brief.get("requires_visual_proof"):
+        return False
+    return any(item["evidence_kind"] == "VISUAL"
+               for item in brief["department_checklists"].get(department_id, []))
+
+
+def verification_brief(db, incident_id, work_round):
+    return db.execute(
+        """SELECT brief_version,verification_brief FROM incident_agent_memory
+           WHERE incident_id=%s AND work_round=%s AND verification_brief IS NOT NULL
+           ORDER BY brief_version DESC LIMIT 1""", (incident_id, work_round),
+    ).fetchone()
+
+
 def available_proof(db, order_id, disputed_at):
     return db.execute(
         """SELECT a.id,a.image_sha256,a.normalized_pixel_sha256

@@ -22,7 +22,7 @@ export const EPHEMERAL_OFFICER_SESSION = import.meta.env.VITE_OFFICER_EPHEMERAL_
 export function demoPasswordFor(username: string): string {
   if (/^officer\.d(?:00[1-9]|01[0-9]|020)$/.test(username)) return DEMO_PASSWORD
   if (username === 'resolver') return import.meta.env.VITE_DEMO_ADDRESSAL_PASS ?? DEMO_OFFICER.password
-  if (LOCAL_DEMO && ['superadmin', 'superadmin_readonly'].includes(username)) return DEMO_OFFICER.password
+  if (['superadmin', 'superadmin_readonly'].includes(username)) return DEMO_PASSWORD
   return ''
 }
 

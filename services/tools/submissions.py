@@ -5,14 +5,27 @@ from psycopg.types.json import Jsonb
 from nivaran_contracts.messaging import WorkOrderSubmitted
 from security import scrub_text
 from services.tools.outbox import publish
-from services.tools.proof_policy import available_proof, proof_context, requires_proof
+from services.tools.proof_policy import (available_proof, proof_context, requires_proof,
+                                         requires_visual_checklist, verification_brief)
 
 
-def submit(db, order, note):
+def completion_text(note, answers, checklist):
+    if answers is None:
+        if not note:
+            raise HTTPException(422, "Enter a completion note.")
+        return scrub_text(note)
+    if set(answers) != {item["id"] for item in checklist} or any(not value.strip() for value in answers.values()):
+        raise HTTPException(422, "Answer every current checklist item before submitting.")
+    sections = [f"{item['id']} — Officer response: {answers[item['id']].strip()}"
+                for item in checklist]
+    if note:
+        sections.append("Additional note: " + note)
+    return scrub_text("\n\n".join(sections))
+
+
+def submit(db, order, note, *, answers=None, brief_version=None):
     from hashlib import sha256
 
-    safe_note = scrub_text(note)
-    submission_key = sha256(safe_note.encode()).hexdigest()
     if order["status"] == "PENDING_VERIFICATION":
         return {"status":order["status"],"submission_version":order["submission_version"]}
     if order["status"] not in {"IN_PROGRESS","PARTIALLY_RESOLVED","REVISION_REQUESTED"}:
@@ -24,13 +37,16 @@ def submit(db, order, note):
         raise HTTPException(409,"A prerequisite department has outstanding work")
     iid=order["incident_id"]
     context = proof_context(db, iid)
+    memory = verification_brief(db, iid, order["work_round"])
+    brief = memory["verification_brief"] if memory else None
+    if answers is not None and (not memory or memory["brief_version"] != brief_version):
+        raise HTTPException(409, "The work checklist changed. Refresh and review the current checklist.")
+    checklist = brief["department_checklists"].get(order["department_id"], []) if brief else []
+    safe_note = completion_text(note, answers, checklist)
+    submission_key = sha256(safe_note.encode()).hexdigest()
     rows = available_proof(db, order["id"], context["disputed_at"])
-    if requires_proof(context) and not rows:
+    if (requires_proof(context) or requires_visual_checklist(brief, order["department_id"])) and not rows:
         raise HTTPException(409, "Upload a fresh after-repair photo before submitting this work order")
-    memory=db.execute(
-        """SELECT brief_version FROM incident_agent_memory WHERE incident_id=%s AND work_round=%s
-           AND verification_brief IS NOT NULL ORDER BY brief_version DESC LIMIT 1""",(iid,order["work_round"]),
-    ).fetchone()
     if not memory:
         # Orders created before the rollout carry officer-authored instructions.
         current_orders = db.execute(

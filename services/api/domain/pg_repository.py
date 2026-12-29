@@ -232,9 +232,9 @@ class PostgresRepository(Repository):
             updated = c.execute(
                 """
                 UPDATE intake_drafts SET status = 'SUBMITTED', stream_token_hash = NULL, updated_at = NOW()
-                WHERE draft_id = %s AND status = 'AWAITING_CONFIRM' AND stream_token_hash = %s
+                WHERE draft_id = %s AND status = 'AWAITING_CONFIRM' AND stream_token_hash = %s AND updated_at = %s
                 """,
-                (draft.draft_id, draft.stream_token_hash),
+                (draft.draft_id, draft.stream_token_hash, draft.updated_at),
             )
             if updated.rowcount != 1:
                 return None
@@ -589,12 +589,22 @@ class PostgresRepository(Repository):
                 rows = c.execute(
                     """SELECT a.* FROM grievance_attachments a JOIN grievances g ON g.grievance_id=%s
                        WHERE (a.grievance_id=g.grievance_id AND a.incident_id IS NULL)
-                          OR (a.kind='resolution_proof' AND a.incident_id=g.incident_id AND EXISTS (
-                              SELECT 1 FROM incident_work_orders w JOIN incidents i USING(incident_id)
-                              WHERE w.id=a.work_order_id AND w.work_round=i.work_round
-                                AND w.status IN ('VERIFIED_PASS','WORK_COMPLETED')
-                                AND (g.disputed_at IS NULL OR a.uploaded_at>g.disputed_at)
-                          ))
+                          OR (a.kind='resolution_proof' AND a.incident_id=g.incident_id
+                              AND (g.disputed_at IS NULL OR a.uploaded_at>g.disputed_at)
+                              AND (
+                                  EXISTS (
+                                      SELECT 1 FROM incident_work_orders w JOIN incidents i USING(incident_id)
+                                      WHERE w.id=a.work_order_id AND w.work_round=i.work_round
+                                        AND w.status IN ('VERIFIED_PASS','WORK_COMPLETED')
+                                  )
+                                  OR EXISTS (
+                                      SELECT 1 FROM audit_logs l JOIN incidents i USING(incident_id)
+                                      WHERE i.incident_id=a.incident_id AND a.work_order_id IS NULL
+                                        AND l.action='officer.incident_direct_resolution'
+                                        AND l.metadata->>'attachment_id'=a.id::text
+                                        AND l.metadata->>'work_round'=i.work_round::text
+                                  )
+                              ))
                        ORDER BY a.uploaded_at""", (grievance_id,),
                 ).fetchall()
             return [self._row_to_attachment(row) for row in rows]
