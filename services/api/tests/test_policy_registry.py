@@ -352,3 +352,23 @@ def test_disabled_unauthenticated_and_incomplete_activation_reject(monkeypatch):
         monkeypatch.setenv("NIVARAN_POLICY_UPDATES", "1")
         response = client.post("/api/officer/policies/V2/activate", headers=headers(), json={"checksum": "0" * 64})
         assert response.status_code == 422  # an explicit compare-and-swap expectation is required
+
+
+def test_evaluator_reads_atomic_registry_snapshot_and_stays_pinned(registry):
+    from datetime import date
+    from nivaran_catalog.policy_evaluator import PolicyEvaluator
+
+    stage(registry)
+    activate(registry)
+    with registry(readonly=True) as db:
+        v2 = PolicyEvaluator.from_record(store.current_policy(db))
+    stage(registry, "V3")
+    activate(registry, "V3", "V2")
+    with registry(readonly=True) as db:
+        v3 = PolicyEvaluator.from_record(store.current_policy(db))
+        assert store.current_policy(db)["application_status"] == "PENDING"
+        assert_existing_data(db)
+    query = {"category_id": "C001", "taluka": "Nanded", "submitted_on": date(2026, 12, 25)}
+    assert v2.evaluate(**query).due_date == date(2026, 12, 29)
+    assert v3.evaluate(**query).due_date == date(2026, 12, 27)
+    assert v2.version == "V2" and v3.version == "V3"

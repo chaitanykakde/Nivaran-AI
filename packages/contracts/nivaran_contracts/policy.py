@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -159,3 +160,34 @@ class PolicyDecision(BaseModel):
         if len(set(self.required_fields)) != len(self.required_fields):
             raise ValueError("required_fields must be unique")
         return self
+
+
+class PolicyEvaluation(PolicyDecision):
+    """Side-effect-free assessment; eligibility never authorizes closure.
+
+    Citizen answers/text are deliberately absent from this result. Only field IDs,
+    error codes and policy-owned definitions are returned for follow-up.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    snapshot_checksum: str = Field(pattern=r"^[0-9a-f]{64}$")
+    department_name: str
+    default_assignee: str
+    mock_webhook_id: str
+    submitted_on: date
+    submitted_at: datetime | None = None
+    due_date: date
+    sla_due_at: datetime | None = None
+    overdue: bool | None = None
+    privacy_mode: Literal["ANONYMOUS", "IDENTIFIED", "MASKED_RELAY"]
+    routing_lane: Literal["AI_LANE", "HUMAN_QUEUE"]
+    reason_code: str
+    review_reasons: tuple[str, ...]
+    field_definitions: tuple[PolicyFieldDefinition, ...]
+    field_errors: tuple[PolicyFieldError, ...]
+    missing_fields: tuple[PolicyFieldId, ...]
+    invalid_fields: tuple[PolicyFieldId, ...]
+    answer_error: Literal["invalid_answers_json", "answers_must_be_object"] | None = None
+    answers_complete: StrictBool
+    evidence_requirements: tuple[Literal["original_safeguards", "before_photo", "after_photo", "officer_work_note"], ...]
+    closure_authorized: Literal[False] = False

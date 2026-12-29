@@ -55,9 +55,16 @@ JSON output. Actual metadata must come from the later policy engine. Update stri
 consumers before enabling metadata in a staged deployment.
 
 Answers preserve JSON types, including `false`, zero and strings. The transport
-schema accepts JSON scalar answers; required-field/range evaluation belongs to the
-future evaluator. Definition validation already rejects malformed ranges/choices.
+schema accepts JSON scalar answers; required-field/range evaluation is performed
+by `nivaran_catalog.policy_evaluator`, not by the transport schema. Definition
+validation already rejects malformed ranges/choices.
 Version metadata is separate from event schema, workflow and submission versions.
+
+`PolicyEvaluation` is the shared evaluator's detailed result: effective department
+and mock duty label, date/timestamp deadline, review/privacy, follow-up errors,
+evidence requirements and escalation windows. It never includes citizen answer
+values and always has `closure_authorized=false`. Its frozen top-level fields and
+snapshot checksum identify an assessment, not a case mutation or action permission.
 
 ## Token and audio contracts
 

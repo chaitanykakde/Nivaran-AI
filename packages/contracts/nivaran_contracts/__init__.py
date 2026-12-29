@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .audit import AI_SYSTEM_ACTOR, AiSystemAuditPayload
 from .policy import (
-    CategoryId, DepartmentId, PolicyAnswer, PolicyCodeSet, PolicyDecision,
+    CategoryId, DepartmentId, PolicyAnswer, PolicyCodeSet, PolicyDecision, PolicyEvaluation,
     PolicyFieldDefinition, PolicyFieldError, PolicyFieldId, PolicyVersion,
     SUPPORTED_POLICY_CODES,
 )
@@ -59,7 +59,7 @@ from .tokens import (
 __version__ = "0.1.0"
 
 __all__ = [
-    "CategoryId", "DepartmentId", "PolicyAnswer", "PolicyCodeSet", "PolicyDecision",
+    "CategoryId", "DepartmentId", "PolicyAnswer", "PolicyCodeSet", "PolicyDecision", "PolicyEvaluation",
     "PolicyFieldDefinition", "PolicyFieldError", "PolicyFieldId", "PolicyVersion",
     "SUPPORTED_POLICY_CODES",
     # enums

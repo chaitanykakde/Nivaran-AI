@@ -277,3 +277,56 @@ def validate_directory(folder: Path) -> SnapshotValidation:
             with path.open("rb") as stream:
                 files[name] = stream.read(MAX_FILE_BYTES + 1)
     return validate_snapshot(folder.name, files)
+
+
+class InvalidStoredSnapshot(ValueError):
+    """Stored configuration cannot be verified; never continue with partial rules."""
+
+
+def restore_snapshot(document: dict, checksum: str) -> ValidatedSnapshot:
+    """Verify registry JSON using the same complete validator as CSV imports.
+
+    Re-encoding normalized rows avoids a second, drifting definition of valid
+    snapshots. Exact normalized JSON equality also rejects coerced stored types.
+    """
+    try:
+        version = document["version"]
+        if version not in VERSION_COUNTS or set(document) != {"version", "files"}:
+            raise ValueError
+        if set(document["files"]) != set(CONFIG_FILES):
+            raise ValueError
+        files = {}
+        for name in CONFIG_FILES:
+            headers = list(HEADERS[name])
+            if name == MASTER:
+                headers += ["required_fields"]
+                if version in {"V3", "V4"}:
+                    headers += ["evidence_mode"]
+                if version == "V4":
+                    headers += ["escalation_hours"]
+            stream = io.StringIO(newline="")
+            writer = csv.DictWriter(stream, fieldnames=headers)
+            writer.writeheader()
+            for row in document["files"][name]:
+                # Defaults added by normalization are not extra CSV columns.
+                expected_keys = set(headers) | ({"evidence_mode", "escalation_hours"} if name == MASTER else set())
+                if set(row) != expected_keys:
+                    raise ValueError
+                converted = {key: row[key] for key in headers}
+                for key, value in converted.items():
+                    if type(value) is bool:
+                        converted[key] = "True" if value else "False"
+                    elif key in {"required_fields", "escalation_hours"}:
+                        converted[key] = "|".join(str(part) for part in value)
+                writer.writerow(converted)
+            files[name] = stream.getvalue().encode("utf-8")
+        result = validate_snapshot(version, files)
+        if not result.valid:
+            raise ValueError
+        snapshot = result.snapshot
+        canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        if canonical != snapshot.canonical_json or checksum != snapshot.checksum:
+            raise ValueError
+        return snapshot
+    except (KeyError, TypeError, ValueError, csv.Error, OverflowError, RecursionError):
+        raise InvalidStoredSnapshot("Policy snapshot integrity or validation failed.") from None

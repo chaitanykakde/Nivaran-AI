@@ -6,7 +6,7 @@ This is the working plan for improving Nivaran against the HackFusion extension.
 | --- | --- |
 | Working branch | `phase5ui` |
 | Reviewed base commit | `7d2a9af` |
-| Implementation progress | Phases 1 and 2 implemented on `phase5ui`; see sections 17–18 for scope, checks and remaining limits |
+| Implementation progress | Phases 1–3 implemented on `phase5ui`; see sections 17–19 for scope, checks and remaining limits |
 | Extension brief | `/Users/vishalbhutekar/Desktop/Extensions 1.pdf`, all three pages |
 | Update package | `/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates.zip` |
 | Extracted inputs | `/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates/` |
@@ -663,3 +663,138 @@ Final checks for this phase:
 mandatory review/masking, answers, due dates, evidence rules and escalation windows.
 Phase 4 will then make all runtime readers use that snapshot and process the durable
 application jobs safely.
+
+## 19. Phase 3 implementation record: shared policy evaluator
+
+The shared evaluator is implemented in
+`packages/catalog/nivaran_catalog/policy_evaluator.py`. It is a pure calculation
+(no database writes, model calls, live clock reads, work orders or case closure).
+Every assessment uses one pinned, fully validated snapshot and identifies its
+version/checksum. Existing live intake/routing paths remain unchanged until Phase 4.
+
+### 19.1 What we have now and how it works
+
+| Requirement | Implemented calculation | Simple example / safety rule |
+| --- | --- | --- |
+| Exact routing | Match the confirmed category and exact taluka; apply local department/SLA when present, otherwise master defaults | V3 C001/Ardhapur → D001, 1 day; C001/Nanded → D021, 2 days. Unknown IDs/locations fail safely instead of guessing |
+| Matching duty owner | Read name/mock webhook from the final selected department; a local override uses that department's demo duty-officer label | A local rule selecting D001 returns Public Works duty officer, not the master D021 Road Inspection label. This label does not grant an officer account permission |
+| Human review | Combine sensitive, hidden, auto-resolution prohibition and local review with existing hard locks and trusted prior-case safeguards | Local False never clears master protection. D020 fallback, dispute/reopen, compound, misconduct, degraded context and unavailable model safeguards still force review |
+| Identity privacy | Protected flags and prior/requested masking override identified login mode | A protected C060 case remains MASKED_RELAY even when the caller is identified; review-only categories do not automatically invent an identity-hiding requirement |
+| Required answers | Parse a JSON object, validate only the primary category's required fields, and report ordered missing/invalid field IDs | JSON false is a valid boolean. A JSON whole number such as 1.0 is valid for integer constraints; true, "1" and 1.5 are not interchangeable with integer 1 |
+| Changing definitions | Evaluate against this snapshot's current enum/range/required fields on every call | affected_sites=250 passes V3 but fails V4; impact=district fails V2 but passes V3; V4 asks for newly missing days_seen |
+| Invalid answer payload | Malformed JSON, duplicate keys or a non-object produces a safe answer_error plus follow-ups, while retaining the review/privacy decision | A protected report still routes for human attention while its malformed reply is corrected; raw answer contents never appear in errors |
+| Original-date deadlines | Add effective SLA calendar days to the original submission date; optional as_of is supplied by the caller | Dec 25 C001/Nanded → Dec 29 under V2, Dec 27 under V3, Dec 28 under V4. Activation/check time never restarts case age |
+| Timestamp deadlines | For aware timestamps, preserve local time in Asia/Kolkata while adding calendar days, and expose the resulting UTC deadline | A UTC timestamp crossing midnight in India uses the district's submission date. Naive timestamps are rejected. Date-only inputs do not invent a midnight timestamp |
+| Evidence policy | Return original, before_after or officer_note and explicit proof kinds, always retaining original safeguards | before_after requires both before and after photo; officer_note requests a work note. This is a requirement, not proof that a repair happened |
+| Escalation windows | Return supervisor/senior hours from V4, with 24/12 defaults for V2/V3 | V4 C001 returns 12/6. The evaluator does not advance ownership or start timers; that workflow is Phase 5 |
+| Closure safety | Every result has closure_authorized=false | AI_LANE is a policy lane, not permission to execute or close. Original location, readiness, authorization, evidence and citizen-confirmation checks remain necessary |
+
+Trusted prior-case context can retain sensitive/identity-hidden flags and earlier
+human-review requirements. Protected secondary categories also protect the whole
+assessment, including secondary local review requirements. For compound cases,
+primary category fields/SLA/evidence/windows remain the primary policy; coordination
+goes to D020/human review. The evaluator does not invent multi-task scheduling or
+merge unrelated department deadlines.
+
+For V3/V4, evidence_mode chooses the evidence format. The original_safeguards
+marker retains authorization, privacy, human-review and citizen-confirmation
+protections; it does not force the V2 photo format onto an officer_note category.
+
+### 19.2 Shared Python usage
+
+```python
+from datetime import date
+from pathlib import Path
+from nivaran_catalog import EvaluationContext, PolicyEvaluator
+from nivaran_catalog.policy_snapshots import validate_directory
+
+validation = validate_directory(
+    Path("packages/catalog/tests/fixtures/policy_updates/V4")
+)
+assert validation.valid
+evaluator = PolicyEvaluator(validation.snapshot)
+result = evaluator.evaluate(
+    category_id="C001",
+    taluka="Nanded",
+    submitted_on=date(2026, 12, 25),
+    answers={"landmark": "Public library", "access_blocked": False, "days_seen": 3},
+    as_of=date(2026, 12, 29),
+    context=EvaluationContext(),
+)
+```
+
+This returns D021, a Dec 28 deadline, before/after evidence and 12/6-hour escalation
+windows. Its deadline is already overdue on the demo date. It does not create or
+modify a case. Original answers are not mutated or included in the result.
+
+For a persisted registry snapshot, use
+`PolicyEvaluator.from_record(record)` with the complete result of
+`policy_store.current_policy(db)` or `get_snapshot(db, version)`. Restoration checks
+the checksum, normalized types and complete policy again using the existing strict
+validator. A partial/mixed/corrupt record is rejected. A null legacy pointer is not
+silently treated as V4; the existing legacy path remains separate.
+
+An evaluator already pinned to V2 stays V2 when V3 activates. Phase 4 must read the
+current registry version for each operation and fence stale results before applying
+side effects. No new global active-policy cache has been introduced here.
+
+### 19.3 Independent batch check against all supplied inputs
+
+Run this from the repository root; repeat for V2, V3 and V4:
+
+```sh
+.venv/bin/python scripts/check_policy_cases.py \
+  "/Users/vishalbhutekar/Desktop/HackFusion_Policy_Updates/V4"
+```
+
+The checker reads each input independently and compares the evaluator against a
+separate raw-CSV/SQLite implementation (`scripts/policy_case_reference.py`). The
+reference uses SQL joins, SQL date arithmetic and SQLite JSON types; it does not
+call the evaluator or its snapshot/answer-validation helpers. Complaint wording is
+not classified, deduplicated, logged or exported. NEW and OPEN inputs are separate
+tests; no previous version's decisions are invented from the state label.
+
+Optional arguments are `--as-of YYYY-MM-DD`, `--cases path/to/inputs.csv`, and
+`--output path/to/new-results.jsonl`. The optional output includes safe per-input
+policy facts and field errors, not complaint text or answer values. Existing output
+files and supplied configuration/input files cannot be overwritten. Exit status is
+0 only if inputs are nonempty/valid and comparisons match; otherwise it is 1.
+
+Actual run against the supplied files, with demo date **2026-12-29**:
+
+| Measure | V2 | V3 | V4 |
+| --- | ---: | ---: | ---: |
+| Independent inputs evaluated | 8,000 | 8,000 | 8,000 |
+| Mismatches against reference | 0 | 0 | 0 |
+| Invalid input rows | 0 | 0 | 0 |
+| NEW / OPEN | 5,990 / 2,010 | 6,410 / 1,590 | 6,660 / 1,340 |
+| Exact local matches | 2,000 | 2,000 | 1,990 |
+| Human review, including original safeguards | 3,776 | 4,340 | 4,335 |
+| Identity masked | 2,200 | 2,720 | 2,801 |
+| Follow-up required | 2,417 | 4,020 | 4,094 |
+| Due before demo date | 1,341 | 1,067 | 949 |
+
+The earlier table in section 6.1 counted only master/local review conditions. The
+new evaluator also preserves the existing D020 fallback review rule, adding
+174 / 150 / 125 human-review decisions respectively. This deliberate safeguard
+explains the changed review totals; identity masking is not added solely because
+the fallback department requires human review.
+
+These are comparisons against our independent reference, not official expected
+outputs or proof that live cases have migrated. Original supplied folders and
+800-row retrieval history remain unchanged.
+
+### 19.4 Verification and next work
+
+- Full offline backend suite with the isolated registry PostgreSQL enabled: **901 passed, 32 skipped**.
+- New evaluator/harness tests: **80 passed**, including hand-reviewed examples, all 2,400 category/taluka combinations and 414 answer-type comparisons against the SQL reference.
+- Added a real PostgreSQL registry/evaluator test proving that V2/V3 assessments stay pinned and application jobs remain PENDING; existing catalog/history/case/order data remain unchanged.
+- Citizen web API checks: **10 passed**. Citizen and officer browser TypeScript checks passed.
+- Shared Python/TypeScript result contracts now describe the assessment; no browser/native flow, migration, active-reader or escalation-workflow change is claimed.
+- `tzdata` is declared for portable district timezone support; timezone loading is lazy so existing catalog imports do not depend on timestamp evaluation.
+
+**Next: Phase 4.** Connect intake, confirmation, routing, privacy, evidence, deadlines
+and reference readers to this evaluator; revalidate open cases; consume durable
+application jobs once; and fence stale work without changing original IDs/dates or
+discarding earlier decisions. The original overall completion estimate is still the
+baseline review estimate, not an updated percentage or end-to-end certification.
