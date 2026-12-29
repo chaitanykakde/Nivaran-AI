@@ -122,7 +122,7 @@ class Bridge:
         now = self.clock()
         if (call.get("assistantId") != self.settings.assistant_id
                 or call.get("orgId") != self.settings.org_id
-                or call.get("type") != "inboundPhoneCall"):
+                or call.get("type") not in {"inboundPhoneCall", "webCall"}):
             raise ToolError("call_not_allowed")
         if created < self.booted_at or created > now + 5 or now >= created + self.settings.session_ttl_seconds:
             raise ToolError("call_expired_or_predates_process")

@@ -297,6 +297,19 @@ def test_submission_disabled_by_default_even_after_valid_consent(h):
         assert not any(r.url.path.endswith("/confirm") for r in h.requests)
 
 
+def test_dashboard_web_call_uses_same_auth_consent_and_submission_off(h):
+    h.config = h.config.model_copy(update={"submission_enabled": False})
+    h.app = create_app(h.config, transport=httpx.MockTransport(h.backend), clock=lambda: h.now)
+    with TestClient(h.app) as client:
+        call = {**h.call(), "type": "webCall"}
+        prepare(h, client, call)
+        assert result(h.tool(client, call, "nivaran_confirm"))["error"] == "fresh_explicit_caller_confirmation_required"
+        h.transcript(client, call)
+        assert result(h.tool(client, call, "nivaran_confirm"))["error"] == "submission_disabled_pending_stub_validation"
+        assert not any(r.url.path.endswith("/confirm") for r in h.requests)
+        assert result(h.tool(client, {**call, "orgId": "foreign-org"}))["error"] == "call_not_allowed"
+
+
 @pytest.mark.asyncio
 async def test_concurrent_confirm_retries_only_submit_once(h):
     async with h.app.router.lifespan_context(h.app):

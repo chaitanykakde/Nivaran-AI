@@ -72,8 +72,9 @@ fresh caller-consent check passes. Enable submission separately only after revie
 5. Paste SYSTEM_PROMPT.md. Attach the existing five tool IDs in `model.toolIds`.
    [assistant.patch.example.json](assistant.patch.example.json) is a **partial settings
    template**: preserve the assistant's selected model/provider/voice when merging it.
-   Only inbound phone calls are allowed (`call.type=inboundPhoneCall`); the dashboard
-   web-call tester is intentionally rejected. Assign the saved assistant to an
+   Inbound phone calls (`call.type=inboundPhoneCall`) and dashboard/browser calls
+   (`call.type=webCall`) are allowed with identical auth, isolation and consent guards.
+   Outbound calls remain rejected. Assign the saved assistant to an
    existing inbound number only after approval. No live call has been run here.
 6. Set **both assistant and tool server timeouts to 45 seconds**; reopen and verify
    saved settings (the user's editor reverted 45 to 20). Backend timeout is 20 seconds.

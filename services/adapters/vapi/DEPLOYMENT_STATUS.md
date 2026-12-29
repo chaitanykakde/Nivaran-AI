@@ -1,5 +1,14 @@
 # Current deployment status
 
+Dashboard-call backend update: `webCall` is now accepted alongside inbound phone
+calls. Image `nivaran-vapi-webcall:512cf1680497` is deployed; authenticated synthetic
+webCall checks through public HTTPS passed auth, intake, idempotency, isolation,
+fresh consent and submission-disabled enforcement. 152 focused tests pass (35
+adapter tests). The previous adapter container is retained as
+`nivaran-vapi-adapter-rollback-512cf1680497`. API/MCP health passed before and after.
+Chrome MCP remains unavailable/unregistered in the current session; dashboard
+credential/tool setup is not completed or claimed. No real call was made.
+
 Branch: `phase-four-test`. No push has been made. Submission is disabled and no real
 Vapi call or grievance has been created. This status supersedes the original
 staging-only result; the public path is not considered verified until noted below.
@@ -54,7 +63,9 @@ no account upgrade was attempted. A CloudFront private origin removes this domai
 1. Public edge checks passed: unauthenticated HTTPS POST **401**, plain HTTP POST
    **403**, existing API reference route **200**. CloudFront reports Deployed; all
    prior eight behaviors/default/TLS settings were preserved. Authenticated synthetic
-   HTTPS verification is running separately against the isolated stub.
+   HTTPS verification **passed** against the isolated stub: start/reply/edit/review,
+   replay, call isolation, fresh final consent and submission-disabled enforcement.
+   Zero real calls and zero real grievances were created.
 2. The Google challenge cleared and native Chrome control now works. The Vapi MCP
    integration is still not connected. Browser inspection verified org
    `90be9646-d7bb-4f96-92d4-679927edad49`; this actual org is now allowlisted on-host.
@@ -68,6 +79,12 @@ no account upgrade was attempted. A CloudFront private origin removes this domai
    separately approve a controlled test before enabling real registration.
 5. Commit/push only `phase-four-test` once the requested work is complete. No main or
    other branch is to be pushed.
+
+Browser-control access became unavailable before credential setup could finish.
+No unauthenticated tool or assistant configuration was published. The existing
+tools still require the saved credential, endpoint URL and verified timeout before
+attachment/publication. The AWS endpoint is live in **stub validation mode**, not
+production grievance-registration mode.
 
 Existing assistant: `e65e7e15-ecf0-49d5-8f11-e7464a3e8e4b`. Existing tool IDs verified
 from the dashboard (the v2 labels are versions, not function-name suffixes):
