@@ -4,13 +4,13 @@ Telegram intake bot. It does not change or redeploy the live Nivaran API.
 
 The bot:
 
-1. Reads a typed complaint or a voice note from Telegram
-2. Converts the voice note to text with Deepgram `nova-3` + `language=multi`
-3. Feeds that transcript straight to the live intake API, so the AI answers the spoken complaint
-4. Asks the API follow-up questions
-5. Speaks the reply with the same Deepgram voices as the website
-6. Confirms the draft
-7. Returns the GRV number
+1. Starts a voice conversation on `/start`, in Hindi unless the citizen picks Marathi or English
+2. Speaks the same welcome as the app, then asks the citizen to talk
+3. Converts each voice note to text through the Nivaran speech API and discards the recording
+4. Sends that transcript to `POST /api/intake/chat/stream`, the same intake stream as the app
+5. Shows the reply text at once, then sends it as a voice note with the woman voices Priya, Anjali, or Sneha
+6. Explains the mic button once per chat, and accepts a location pin or photo when the agent asks. Each step is asked in one message, and the location button goes away once the pin is shared or the step is over
+7. Confirms the draft and returns the GRV number
 
 ## Run
 

@@ -37,6 +37,25 @@ void main() {
     expect(resp.showConfirmCard, isFalse);
   });
 
+  test('parses a transient Google address suggestion', () {
+    final resp = DraftSessionResponse.fromJson({
+      'draft_id': 'd1',
+      'status': 'NEEDS_INFO',
+      'google_address_suggestion': 'Test Road, Nanded, Maharashtra',
+      'missing_required_fields': ['location_spot'],
+      'ui_actions': [
+        {'type': 'REQUEST_LOCATION', 'allow_manual': true},
+      ],
+      'draft_card': {
+        'broad_location_taluka': 'Nanded',
+        'address_from_gps': false,
+      },
+    });
+    expect(resp.googleAddressSuggestion, 'Test Road, Nanded, Maharashtra');
+    expect(resp.draftCard.address, isNull);
+    expect(resp.shouldConfirmLocationDetails, isTrue);
+  });
+
   test('normalizes public grievance ids', () {
     expect(normalizeGrievanceId('#GRV-2026-000171'), 'GRV-2026-000171');
     expect(normalizeGrievanceId('2026-000171'), 'GRV-2026-000171');

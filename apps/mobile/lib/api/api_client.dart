@@ -42,6 +42,15 @@ abstract class NivaranApi {
     required String streamToken,
     required String text,
   });
+  Future<DraftSessionResponse> streamChat({
+    required String text,
+    required String languageCode,
+    bool privacyRequested = false,
+    String? draftId,
+    String? streamToken,
+    void Function(String text)? onDelta,
+    void Function(String stage)? onProgress,
+  });
   Future<ConfirmCommitResponse> confirm({
     required String draftId,
     required String streamToken,
@@ -53,6 +62,16 @@ abstract class NivaranApi {
     required double longitude,
     double? accuracyMeters,
   });
+  Future<DraftSessionResponse> editDraft({
+    required String draftId,
+    required String streamToken,
+    required Map<String, dynamic> changes,
+  });
+  Future<DraftSessionResponse> requestLocationReview({
+    required String draftId,
+    required String streamToken,
+  });
+  Future<List<String>> getTalukas();
   Future<DraftSessionResponse> uploadAttachment({
     required String draftId,
     required String streamToken,
@@ -192,6 +211,119 @@ class ApiClient implements NivaranApi {
   }
 
   @override
+  Future<DraftSessionResponse> streamChat({
+    required String text,
+    required String languageCode,
+    bool privacyRequested = false,
+    String? draftId,
+    String? streamToken,
+    void Function(String text)? onDelta,
+    void Function(String stage)? onProgress,
+  }) async {
+    final messageId = newMessageId();
+    final body = draftId == null
+        ? <String, dynamic>{
+            'channel': AppConfig.channel,
+            'message_id': messageId,
+            'text': text,
+            'transcript_source': AppConfig.transcriptSource,
+            'language_code': languageCode,
+            'privacy_requested': privacyRequested,
+          }
+        : <String, dynamic>{
+            'draft_id': draftId,
+            'message_id': messageId,
+            'text': text,
+          };
+    try {
+      final request = http.Request(
+        'POST',
+        _uri(
+          '/api/intake/chat/stream',
+          streamToken == null ? null : {'stream_token': streamToken},
+        ),
+      );
+      request.headers.addAll({
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+        if (draftId == null && !anonymousReport) ...citizenHeaders,
+      });
+      request.body = jsonEncode(body);
+      final streamed =
+          await _http.send(request).timeout(AppConfig.requestTimeout);
+      final contentType = streamed.headers['content-type'] ?? '';
+      if (streamed.statusCode < 200 ||
+          streamed.statusCode >= 300 ||
+          !contentType.contains('text/event-stream')) {
+        throw ApiException('Intake streaming is unavailable');
+      }
+      var buffer = '';
+      await for (final piece in streamed.stream
+          .transform(utf8.decoder)
+          .timeout(AppConfig.requestTimeout)) {
+        buffer += piece;
+        var boundary = RegExp(r'\r?\n\r?\n').firstMatch(buffer);
+        while (boundary != null) {
+          final frame = buffer.substring(0, boundary.start);
+          buffer = buffer.substring(boundary.end);
+          final event = _sseEvent(frame);
+          if (event != null) {
+            final name = event.$1;
+            final data = event.$2;
+            if (name == 'error') {
+              throw ApiException(
+                data['detail']?.toString() ??
+                    'The intake stream could not finish',
+                statusCode: data['status_code'] is int
+                    ? data['status_code'] as int
+                    : null,
+              );
+            }
+            if (name == 'progress') {
+              final stage = data['stage']?.toString();
+              if (stage != null && stage.isNotEmpty) onProgress?.call(stage);
+            }
+            if (name == 'delta') {
+              final chunk = data['text']?.toString() ?? '';
+              if (chunk.isNotEmpty) onDelta?.call(chunk);
+            }
+            if (name == 'done') {
+              return DraftSessionResponse.fromJson(data);
+            }
+          }
+          boundary = RegExp(r'\r?\n\r?\n').firstMatch(buffer);
+        }
+      }
+      throw ApiException('The intake stream ended early');
+    } on ApiException catch (error) {
+      // A rejected turn is final. A broken stream falls back to the finished reply.
+      if (error.statusCode != null) rethrow;
+    } catch (_) {
+      // The website falls back to the finished reply when the stream drops.
+    }
+    final json = await _postJson(
+      '/api/intake/chat',
+      body,
+      query: streamToken == null ? null : {'stream_token': streamToken},
+      authenticated: draftId == null && !anonymousReport,
+    );
+    return DraftSessionResponse.fromJson(json);
+  }
+
+  (String, Map<String, dynamic>)? _sseEvent(String frame) {
+    String? name;
+    final data = <String>[];
+    for (final line in frame.split(RegExp(r'\r?\n'))) {
+      if (line.startsWith('event:')) name = line.substring(6).trim();
+      if (line.startsWith('data:')) data.add(line.substring(5).trimLeft());
+    }
+    if (name == null || data.isEmpty) return null;
+    final decoded = jsonDecode(data.join('\n'));
+    if (decoded is! Map<String, dynamic>) return null;
+    return (name, decoded);
+  }
+
+  @override
   Future<ConfirmCommitResponse> confirm({
     required String draftId,
     required String streamToken,
@@ -222,6 +354,51 @@ class ApiClient implements NivaranApi {
       query: {'stream_token': streamToken},
     );
     return DraftSessionResponse.fromJson(json);
+  }
+
+  @override
+  Future<DraftSessionResponse> editDraft({
+    required String draftId,
+    required String streamToken,
+    required Map<String, dynamic> changes,
+  }) async {
+    final json = await _patchJson(
+      '/api/intake/session/$draftId/edit',
+      changes,
+      query: {'stream_token': streamToken},
+    );
+    return DraftSessionResponse.fromJson(json);
+  }
+
+  @override
+  Future<DraftSessionResponse> requestLocationReview({
+    required String draftId,
+    required String streamToken,
+  }) async {
+    final json = await _postJson(
+      '/api/intake/session/$draftId/location-review',
+      const <String, dynamic>{},
+      query: {'stream_token': streamToken},
+    );
+    return DraftSessionResponse.fromJson(json);
+  }
+
+  @override
+  Future<List<String>> getTalukas() async {
+    final json = await _getJson('/api/reference/talukas');
+    final raw = json['talukas'];
+    final names = <String>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is String && item.trim().isNotEmpty) {
+          names.add(item.trim());
+        } else if (item is Map && item['taluka_name'] is String) {
+          final name = (item['taluka_name'] as String).trim();
+          if (name.isNotEmpty) names.add(name);
+        }
+      }
+    }
+    return names;
   }
 
   @override
@@ -449,6 +626,33 @@ class ApiClient implements NivaranApi {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
               if (authenticated) ...citizenHeaders,
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(AppConfig.requestTimeout);
+      return _decode(response);
+    } on TimeoutException {
+      throw ApiException(
+          'The request timed out. Please check your connection.');
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('Could not reach the server. Please try again.');
+    }
+  }
+
+  Future<Map<String, dynamic>> _patchJson(
+    String path,
+    Map<String, dynamic> body, {
+    Map<String, String>? query,
+  }) async {
+    try {
+      final response = await _http
+          .patch(
+            _uri(path, query),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
             },
             body: jsonEncode(body),
           )

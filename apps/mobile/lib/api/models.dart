@@ -37,6 +37,7 @@ class DraftCard {
     this.broadLocationTaluka,
     this.broadLocationLocality,
     this.address,
+    this.addressFromGps = false,
     this.nearbyLandmark,
     this.latitude,
     this.longitude,
@@ -56,6 +57,7 @@ class DraftCard {
   final String? broadLocationTaluka;
   final String? broadLocationLocality;
   final String? address;
+  final bool addressFromGps;
   final String? nearbyLandmark;
   final double? latitude;
   final double? longitude;
@@ -76,6 +78,7 @@ class DraftCard {
       broadLocationTaluka: json['broad_location_taluka'] as String?,
       broadLocationLocality: json['broad_location_locality'] as String?,
       address: json['address'] as String?,
+      addressFromGps: json['address_from_gps'] as bool? ?? false,
       nearbyLandmark: json['nearby_landmark'] as String?,
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
@@ -113,6 +116,7 @@ class DraftSessionResponse {
     this.fallbackReason,
     this.uiActions = const [],
     this.attachments = const [],
+    this.googleAddressSuggestion,
   });
 
   final String draftId;
@@ -132,6 +136,9 @@ class DraftSessionResponse {
   final String? fallbackReason;
   final List<Map<String, dynamic>> uiActions;
   final List<DraftAttachment> attachments;
+
+  /// Transient Google Maps street address. Display only; never stored.
+  final String? googleAddressSuggestion;
 
   factory DraftSessionResponse.fromJson(Map<String, dynamic> json) {
     return DraftSessionResponse(
@@ -156,6 +163,7 @@ class DraftSessionResponse {
       fallbackReason: json['fallback_reason'] as String?,
       uiActions: _mapList(json['ui_actions']),
       attachments: _attachmentList(json['attachments']),
+      googleAddressSuggestion: json['google_address_suggestion'] as String?,
     );
   }
 
@@ -164,6 +172,26 @@ class DraftSessionResponse {
 
   bool get wantsImages =>
       uiActions.any((action) => action['type'] == 'REQUEST_IMAGES');
+
+  bool get missingExactPlace =>
+      missingRequiredFields.contains('location_spot') ||
+      missingRequiredFields.contains('broad_location_locality');
+
+  bool get allowsManualLocation {
+    for (final action in uiActions) {
+      if (action['type'] == 'REQUEST_LOCATION') {
+        return action['allow_manual'] != false;
+      }
+    }
+    return false;
+  }
+
+  /// After a GPS pin, the citizen still has to confirm an address or landmark.
+  bool get shouldConfirmLocationDetails =>
+      wantsLocation &&
+      allowsManualLocation &&
+      (draftCard.broadLocationTaluka ?? '').trim().isNotEmpty &&
+      missingExactPlace;
 
   String get agentText {
     final msg = (citizenMessage ?? '').trim();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:nivaran_mobile/api/api_client.dart';
@@ -18,6 +19,9 @@ class FakeApi implements NivaranApi {
     this.uploadHandler,
     this.deleteAttachmentHandler,
     this.finishAttachmentsHandler,
+    this.editHandler,
+    this.locationReviewHandler,
+    this.talukas = const ['Nanded', 'Degloor'],
   });
 
   String? lastLanguage;
@@ -28,12 +32,20 @@ class FakeApi implements NivaranApi {
   int uploadCalls = 0;
   int deleteAttachmentCalls = 0;
   int finishAttachmentsCalls = 0;
+  int editCalls = 0;
+  int locationReviewCalls = 0;
+  Map<String, dynamic>? lastEdit;
   String? lastText;
   DraftSessionResponse Function(String text)? startHandler;
   DraftSessionResponse Function(String text)? replyHandler;
   ConfirmCommitResponse Function()? confirmHandler;
   GrievanceStatus Function(String id)? statusHandler;
   DraftSessionResponse Function(double lat, double lng)? locationHandler;
+  DraftSessionResponse Function(Map<String, dynamic> changes)? editHandler;
+  DraftSessionResponse Function()? locationReviewHandler;
+  List<String> talukas;
+  List<String>? streamChunks;
+  Duration streamGap = Duration.zero;
   DraftSessionResponse Function(
       Uint8List bytes, String filename, String mimeType)? uploadHandler;
   DraftSessionResponse Function(String attachmentId)? deleteAttachmentHandler;
@@ -80,6 +92,35 @@ class FakeApi implements NivaranApi {
   }
 
   @override
+  Future<DraftSessionResponse> streamChat({
+    required String text,
+    required String languageCode,
+    bool privacyRequested = false,
+    String? draftId,
+    String? streamToken,
+    void Function(String text)? onDelta,
+    void Function(String stage)? onProgress,
+  }) async {
+    onProgress?.call('reading');
+    final resp = draftId == null || streamToken == null
+        ? await startSession(
+            text: text,
+            languageCode: languageCode,
+            privacyRequested: privacyRequested,
+          )
+        : await reply(draftId: draftId, streamToken: streamToken, text: text);
+    final replyText = resp.agentText;
+    final chunks = streamChunks ??
+        (replyText.isEmpty ? const <String>[] : <String>[replyText]);
+    for (final chunk in chunks) {
+      if (chunk.isEmpty) continue;
+      onDelta?.call(chunk);
+      if (streamGap > Duration.zero) await Future<void>.delayed(streamGap);
+    }
+    return resp;
+  }
+
+  @override
   Future<ConfirmCommitResponse> confirm({
     required String draftId,
     required String streamToken,
@@ -106,6 +147,37 @@ class FakeApi implements NivaranApi {
     return locationHandler?.call(latitude, longitude) ??
         session(status: 'NEEDS_INFO', message: 'Location received.');
   }
+
+  @override
+  Future<DraftSessionResponse> editDraft({
+    required String draftId,
+    required String streamToken,
+    required Map<String, dynamic> changes,
+  }) async {
+    editCalls++;
+    lastEdit = Map<String, dynamic>.from(changes);
+    if (nextError != null) throw nextError!;
+    return editHandler?.call(changes) ??
+        session(status: 'AWAITING_CONFIRM', message: 'Please review.');
+  }
+
+  @override
+  Future<DraftSessionResponse> requestLocationReview({
+    required String draftId,
+    required String streamToken,
+  }) async {
+    locationReviewCalls++;
+    if (nextError != null) throw nextError!;
+    return locationReviewHandler?.call() ??
+        session(
+          status: 'AWAITING_CONFIRM',
+          message: 'An officer will confirm the location.',
+          needsLocationTriage: true,
+        );
+  }
+
+  @override
+  Future<List<String>> getTalukas() async => List<String>.from(talukas);
 
   @override
   Future<DraftSessionResponse> uploadAttachment({
@@ -184,11 +256,16 @@ class FakeApi implements NivaranApi {
 
   @override
   Future<Uint8List> synthesize(String text, String language) async {
-    lastSpoken = text;
-    return Uint8List.fromList(const [1, 2, 3]);
+    synthesized.add('$language|$text');
+    if (speechGap > Duration.zero) await Future<void>.delayed(speechGap);
+    if (speechFails) throw ApiException('Speech playback failed (502).');
+    return Uint8List.fromList(utf8.encode(text));
   }
 
-  String? lastSpoken;
+  /// Every Deepgram request, as `language|text`.
+  final List<String> synthesized = [];
+  bool speechFails = false;
+  Duration speechGap = Duration.zero;
 
   @override
   Uri liveSpeechUri({String? languageHint}) =>
@@ -207,6 +284,9 @@ DraftSessionResponse session({
   String? privacyMode,
   List<Map<String, dynamic>> uiActions = const [],
   List<Map<String, dynamic>> attachments = const [],
+  List<String> missingRequiredFields = const [],
+  String? googleAddressSuggestion,
+  String detectedLanguage = 'en',
 }) {
   return DraftSessionResponse.fromJson({
     'draft_id': draftId,
@@ -215,12 +295,14 @@ DraftSessionResponse session({
     'stream_token': streamToken,
     'citizen_message': message,
     'questions': [message],
-    'missing_required_fields': [],
+    'missing_required_fields': missingRequiredFields,
+    if (googleAddressSuggestion != null)
+      'google_address_suggestion': googleAddressSuggestion,
     'needs_location_triage': needsLocationTriage,
     'is_compound': isCompound,
     'intent': intent ?? 'NEW_GRIEVANCE',
     'privacy_mode': privacyMode,
-    'detected_language': 'en',
+    'detected_language': detectedLanguage,
     'ui_actions': uiActions,
     'attachments': attachments,
     'draft_card': card ??
@@ -246,7 +328,10 @@ class FakeLocationCapture implements LocationCapture {
   Future<void> openSettings() async {}
 
   @override
-  Future<LocationCaptureResult> capture() async {
+  Future<void> openLocationSettings() async {}
+
+  @override
+  Future<LocationCaptureResult> capture({bool highAccuracy = false}) async {
     if (error != null) throw error!;
     return result ??
         const LocationCaptureResult(
@@ -323,20 +408,37 @@ class FakeSpeech implements SpeechCapture {
 
 class FakeTts implements TtsPlayer {
   int speakCalls = 0;
+  int clipCalls = 0;
+  int phoneCalls = 0;
+  bool phoneFails = false;
   String? lastText;
+  String? lastLanguage;
   final List<String> spoken = [];
+  final List<String> prepared = [];
   Duration delay = Duration.zero;
+
+  @override
+  Future<void> prepare(String language) async {
+    prepared.add(language);
+  }
 
   @override
   Future<void> speak(Uint8List mpegBytes) async {
     speakCalls++;
+    clipCalls++;
+    // The fake API returns the sentence itself as the clip bytes.
+    lastText = utf8.decode(mpegBytes);
+    spoken.add(lastText!);
     if (delay > Duration.zero) await Future<void>.delayed(delay);
   }
 
   @override
   Future<void> speakText(String text, String language) async {
+    if (phoneFails) throw StateError('No woman voice');
     speakCalls++;
+    phoneCalls++;
     lastText = text;
+    lastLanguage = language;
     spoken.add(text);
     if (delay > Duration.zero) await Future<void>.delayed(delay);
   }

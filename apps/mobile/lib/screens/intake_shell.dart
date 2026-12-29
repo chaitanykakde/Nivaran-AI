@@ -10,6 +10,7 @@ import '../theme.dart';
 import '../widgets/brand.dart' show LanguagePills;
 import '../widgets/confirm_card.dart';
 import '../widgets/draft_correction_sheet.dart';
+import '../widgets/location_details_form.dart';
 import '../widgets/landing/citizen_intro.dart';
 import '../widgets/receipt_card.dart';
 import 'track_page.dart';
@@ -157,8 +158,8 @@ class _IntakeShellState extends State<IntakeShell> {
                                               controller: c,
                                               scroll: _scroll,
                                               onTrack: c.openTracking,
-                                              onManualLocation: () =>
-                                                  _composerFocus.requestFocus(),
+                                              onManualLocation:
+                                                  c.focusManualLocation,
                                             ),
                                     ),
                                   ),
@@ -576,7 +577,7 @@ class _Conversation extends StatelessWidget {
       children: [
         if (controller.agentSpeaking) ...[
           Text(
-            controller.t('agentSpeaking'),
+            controller.speakingLabel,
             textAlign: TextAlign.center,
             style: const TextStyle(
                 color: AppColors.indigo, fontWeight: FontWeight.w700),
@@ -594,7 +595,7 @@ class _Conversation extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             controller.agentSpeaking
-                ? controller.t('agentSpeaking')
+                ? controller.speakingLabel
                 : controller.openingMic
                     ? controller.t('openingMic')
                     : controller.hearing
@@ -632,7 +633,15 @@ class _Conversation extends StatelessWidget {
           const SizedBox(height: 16),
         ],
         for (final turn in controller.turns) ...[
-          _Bubble(turn: turn, officer: controller.t('officer')),
+          _Bubble(
+            turn: turn,
+            officer: controller.t('officer'),
+            stageLabel: controller.t(switch (controller.replyStage) {
+              'checking' => 'stageChecking',
+              'preparing' => 'stagePreparing',
+              _ => 'stageReading',
+            }),
+          ),
           if (turn.fromUser)
             for (final id in _mentionedCases(turn.text))
               Align(
@@ -716,9 +725,14 @@ Set<String> _mentionedCases(String text) =>
         .toSet();
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.turn, required this.officer});
+  const _Bubble({
+    required this.turn,
+    required this.officer,
+    this.stageLabel,
+  });
   final ChatTurn turn;
   final String officer;
+  final String? stageLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -733,7 +747,16 @@ class _Bubble extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.border),
           ),
-          child: const _TypingDots(),
+          child: turn.text.trim().isEmpty
+              ? Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    const _TypingDots(),
+                    if ((stageLabel ?? '').isNotEmpty) Text(stageLabel!),
+                  ],
+                )
+              : Text(turn.text),
         ),
       );
     }
@@ -798,40 +821,113 @@ class _LocationActionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locating = controller.locating;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
+    final session = controller.session;
+    final canReviewUnknown =
+        (session?.draftCard.broadLocationTaluka ?? '').trim().isNotEmpty &&
+            session?.missingExactPlace == true;
+    return Container(
+      key: const Key('location-action-card'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FilledButton.icon(
-            key: const Key('share-location'),
-            onPressed: controller.busy ? null : controller.shareCurrentLocation,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.indigo,
-              foregroundColor: Colors.white,
-            ),
-            icon: locating
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
+          Row(
+            children: [
+              const Icon(Icons.place_outlined,
+                  color: AppColors.indigo, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  controller.t('incidentLocation'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const Key('share-location'),
+                onPressed:
+                    controller.busy ? null : controller.shareCurrentLocation,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.indigo,
+                  foregroundColor: Colors.white,
+                ),
+                icon: locating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.my_location, size: 18),
+                label: Text(
+                  locating
+                      ? controller.t('locating')
+                      : controller.t('shareLocation'),
+                ),
+              ),
+              if (session?.allowsManualLocation != false)
+                OutlinedButton(
+                  key: const Key('enter-manually'),
+                  onPressed: locating || controller.busy ? null : onManual,
+                  child: Text(controller.t('enterManually')),
+                ),
+              if (canReviewUnknown)
+                TextButton(
+                  key: const Key('unknown-exact-location'),
+                  onPressed:
+                      controller.busy ? null : controller.requestLocationReview,
+                  child: Text(controller.t('unknownExactLocation')),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            controller.t('locationSuggestHint'),
+            style: const TextStyle(color: AppColors.muted, fontSize: 12),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const Key('location-terms'),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: Text(controller.t('locationTerms')),
+                  content: SingleChildScrollView(
+                    child: Text(controller.t('locationTermsBody')),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(controller.t('close')),
                     ),
-                  )
-                : const Icon(Icons.my_location, size: 18),
-            label: Text(
-              locating
-                  ? controller.t('locating')
-                  : controller.t('shareLocation'),
+                  ],
+                ),
+              ),
+              child: Text(controller.t('locationTerms')),
             ),
           ),
-          OutlinedButton(
-            key: const Key('enter-manually'),
-            onPressed: locating ? null : onManual,
-            child: Text(controller.t('enterManually')),
-          ),
+          if (controller.showLocationDetails)
+            LocationDetailsForm(
+              key: ValueKey(
+                '${session?.draftId}:${session?.draftCard.broadLocationTaluka ?? ''}:${session?.googleAddressSuggestion ?? ''}',
+              ),
+              controller: controller,
+            ),
         ],
       ),
     );
@@ -1166,7 +1262,7 @@ class _ComposerBar extends StatelessWidget {
                                 Expanded(
                                   child: Text(
                                     controller.agentSpeaking
-                                        ? controller.t('agentSpeaking')
+                                        ? controller.speakingLabel
                                         : controller.t('openingMic'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,

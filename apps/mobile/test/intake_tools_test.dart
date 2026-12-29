@@ -281,4 +281,146 @@ void main() {
     await asking;
     await tester.pump(const Duration(seconds: 3));
   });
+
+  testWidgets(
+      'GPS suggestion is shown for confirmation and is not stored as the address',
+      (tester) async {
+    const suggestion = 'Test Road, Nanded, Maharashtra';
+    final api = FakeApi(
+      startHandler: (_) => session(
+        status: 'NEEDS_INFO',
+        message: 'Where is the pipe leak?',
+        missingRequiredFields: const ['location_spot'],
+        uiActions: const [
+          {'type': 'REQUEST_LOCATION', 'allow_manual': true},
+        ],
+        card: const {
+          'category_id': 'C003',
+          'broad_location_taluka': 'Nanded',
+        },
+      ),
+      locationHandler: (_, __) => session(
+        status: 'NEEDS_INFO',
+        message:
+            'Check the map suggestion below and enter your incident address or a named landmark.',
+        missingRequiredFields: const ['location_spot'],
+        googleAddressSuggestion: suggestion,
+        uiActions: const [
+          {'type': 'REQUEST_LOCATION', 'allow_manual': true},
+        ],
+        card: const {
+          'category_id': 'C003',
+          'broad_location_taluka': 'Nanded',
+          'latitude': 19.1538,
+          'longitude': 77.3210,
+          'location_source': 'GPS',
+        },
+      ),
+      editHandler: (changes) => session(
+        status: 'NEEDS_INFO',
+        message: 'Would you like to attach photos?',
+        uiActions: const [
+          {'type': 'REQUEST_IMAGES', 'optional': true, 'max_files': 3},
+        ],
+        card: const {
+          'category_id': 'C003',
+          'broad_location_taluka': 'Nanded',
+          'latitude': 19.1538,
+          'longitude': 77.3210,
+          'location_source': 'GPS',
+        },
+      ),
+    );
+    final controller = IntakeController(
+      api: api,
+      speech: FakeSpeech(),
+      receipts: memoryStore(),
+      locationCapture: FakeLocationCapture(),
+      imageCapture: FakeImageCapture(),
+    )..setLanguage('en');
+
+    await tester.pumpWidget(_wrap(controller));
+    await controller.sendText('Water pipe leaking');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('share-location')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('save-location-details')), findsOneWidget);
+    expect(find.text(suggestion), findsOneWidget);
+    expect(controller.session?.draftCard.address, isNull);
+
+    await tester.tap(find.byKey(const Key('save-location-details')));
+    await tester.pumpAndSettle();
+
+    expect(api.editCalls, 1);
+    expect(api.lastEdit, {
+      'broad_location_taluka': 'Nanded',
+      'confirm_suggested_location': true,
+      'nearby_landmark': '',
+    });
+    expect(find.byKey(const Key('image-action-card')), findsOneWidget);
+  });
+
+  testWidgets('manual location details are saved through the draft edit API',
+      (tester) async {
+    final api = FakeApi(
+      startHandler: (_) => session(
+        status: 'NEEDS_INFO',
+        message: 'Where is the leak?',
+        missingRequiredFields: const ['location_spot'],
+        uiActions: const [
+          {'type': 'REQUEST_LOCATION', 'allow_manual': true},
+        ],
+        card: const {'category_id': 'C003'},
+      ),
+      editHandler: (_) => session(
+        status: 'AWAITING_CONFIRM',
+        message: 'Please review.',
+        card: const {
+          'category_id': 'C003',
+          'category_label': 'Water Supply — Pipeline leakage',
+          'broad_location_taluka': 'Nanded',
+          'broad_location_locality': 'Ward 4 school gate',
+          'address': 'Ward 4 school gate',
+          'nearby_landmark': 'Central school',
+        },
+      ),
+    );
+    final controller = IntakeController(
+      api: api,
+      speech: FakeSpeech(),
+      receipts: memoryStore(),
+      locationCapture: FakeLocationCapture(),
+      imageCapture: FakeImageCapture(),
+    )..setLanguage('en');
+
+    await tester.pumpWidget(_wrap(controller));
+    await controller.sendText('There is a water leak');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('save-location-details')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('enter-manually')));
+    await tester.tap(find.byKey(const Key('enter-manually')));
+    await tester.pumpAndSettle();
+    expect(controller.showLocationDetails, isTrue);
+    await tester.ensureVisible(find.byKey(const Key('location-taluka')));
+    await tester.tap(find.byKey(const Key('location-taluka')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nanded').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('location-address--false')), 'Ward 4 school gate');
+    await tester.enterText(
+        find.byKey(const Key('location-landmark')), 'Central school');
+    await tester.ensureVisible(find.byKey(const Key('save-location-details')));
+    await tester.tap(find.byKey(const Key('save-location-details')));
+    await tester.pumpAndSettle();
+
+    expect(api.lastEdit, {
+      'broad_location_taluka': 'Nanded',
+      'address': 'Ward 4 school gate',
+      'nearby_landmark': 'Central school',
+    });
+    expect(find.byKey(const Key('review-card')), findsOneWidget);
+  });
 }
