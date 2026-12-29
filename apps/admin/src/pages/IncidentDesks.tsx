@@ -9,7 +9,7 @@ import './incident-desks.css'
 import OfficialNotices from './OfficialNotices'
 import IncidentLocation from '../components/IncidentLocation'
 
-type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
+type Queue = 'history' | 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
 type OrderStatus = 'PENDING_VERIFICATION' | 'VERIFIED_PASS' | 'REVISION_REQUESTED' | 'ASSIGNED' | 'IN_PROGRESS' | 'PARTIALLY_RESOLVED' | 'WORK_COMPLETED' | 'RETURNED' | 'WAIVED'
 type Receipt = { grievance_id: string; status: string }
 type Audit = { actor: string; actor_type: string; action: string; reason_code?: string; created_at: string; metadata?: { reason?: string; ai_audit?: { reasoning?: string; model?: string } } }
@@ -37,10 +37,11 @@ type Member = Receipt & {
   address?: string; nearby_landmark?: string; intake_confidence?: string; dispute_reason?: string
   anon_relay_token?: string; ai_draft?: string; routing_reason_code?: string
 }
-type Attachment = { id: string; kind: string; caption?: string }
+type Attachment = { id: string; kind: string; caption?: string; grievance_id?: string }
 type Precedent = { grievance_id: string; scrubbed_summary?: string; resolution_text?: string }
 type Detail = {
   returned_work?: { reason?: string; department_id?: string; orders: Order[]; attachments: Attachment[] } | null
+  approval_blocker?: string | null
   direct_resolution?: { proof_required: boolean } | null
   verification_brief?: {expected_solution:string; department_checklists:Record<string,{id:string;requirement:string}[]>}; incident: Incident; members: Member[]; attachments: Attachment[]; precedents: Precedent[]; orders: Order[]; audit: Audit[]; advisory_label: string }
 type ThreadMessage = { grievance_id: string; sender_role: string; relay_alias?: string; body: string; created_at: string }
@@ -54,6 +55,7 @@ const queues: { key: Queue; slug: string; label: string }[] = [
   { key: 'joint-orders', slug: 'joint-orders', label: 'Joint work orders' },
   { key: 'ai-handled', slug: 'ai-handled', label: 'AI-handled incidents' },
   { key: 'pending-intake', slug: 'pending-intake', label: 'Awaiting routing' },
+  { key: 'history', slug: 'history', label: 'Resolution history' },
 ]
 const fmt = (value?: string) => value ? value.toLowerCase().replace(/_/g, ' ').replace(/^./, char => char.toUpperCase()) : '—'
 const handoffOwner: Record<string, string> = {
@@ -74,29 +76,30 @@ async function deskApi<T>(token: string, path: string, data?: object | FormData,
   return payload as T
 }
 
-function useDeskData<T>(path: string, autoRefresh = false) {
+function useDeskData<T>(path: string | undefined, autoRefresh = false) {
   const { session, onAuthError } = useAuth()
   const token = session!.token
   const [load, setLoad] = useState(0)
   const [result, setResult] = useState<{ path: string; token: string; value?: T; error?: string }>()
   useEffect(() => {
+    if (!path) return
     let active = true
     deskApi<T>(token, path).then(value => { if (active) setResult({ path, token, value }) })
       .catch(err => {
         if (!active) return
         if (isAuthError(err)) onAuthError()
-        else setResult({ path, token, error: err.message })
+        else setResult(previous => ({ path, token, error: err.message, value: previous?.path===path && previous.token===token ? previous.value : undefined }))
       })
     return () => { active = false }
   }, [token, path, load, onAuthError])
   useEffect(() => {
-    if (!autoRefresh) return
+    if (!autoRefresh || !path) return
     const interval = window.setInterval(() => {
       if (!document.hidden) setLoad(version => version + 1)
     }, 10000)
     return () => window.clearInterval(interval)
-  }, [autoRefresh])
-  const current = result?.path === path && result.token === token ? result : undefined
+  }, [autoRefresh,path])
+  const current = result && result.path === path && result.token === token ? result : undefined
   return { token, value: current?.value, error: current?.error, refresh: () => setLoad(version => version + 1) }
 }
 
@@ -218,17 +221,18 @@ function DeskLayout({ central }: { central: boolean }) {
   const { session, logout } = useAuth()
   const navigate = useNavigate()
   const { deptName, talukaName } = useReference()
-  const human = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/human-queue' : '/department/work-orders')
-  const protectedQueue = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/sensitive-disputes' : '/department/work-orders?filter=disputed')
-  const sla = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/sla-watchlist' : '/department/work-orders?filter=sla_at_risk')
+  const human = useDeskData<{ incidents: Incident[]; total:number }>(central ? '/incidents/human-queue' : '/department/work-orders')
+  const protectedQueue = useDeskData<{ incidents: Incident[]; total:number }>(central ? '/incidents/sensitive-disputes' : '/department/work-orders?filter=disputed')
+  const sla = useDeskData<{ incidents: Incident[]; total:number }>(central ? '/incidents/sla-watchlist' : '/department/work-orders?filter=sla_at_risk')
   const links = central ? queues.map(item => ({
     path: `/addressal/${item.slug}`, label: item.label,
-    count: item.key === 'human-queue' ? human.value?.incidents.length : item.key === 'sensitive-disputes' ? protectedQueue.value?.incidents.length : item.key === 'sla-watchlist' ? sla.value?.incidents.length : undefined,
+    count: item.key === 'human-queue' ? human.value?.total : item.key === 'sensitive-disputes' ? protectedQueue.value?.total : item.key === 'sla-watchlist' ? sla.value?.total : undefined,
   })) : [
     { path: '/resolver/work-orders', label: 'Assigned work orders' },
     { path: '/resolver/disputes', label: 'Reopened disputes' },
     { path: '/resolver/sla', label: 'SLA deadlines' },
   ]
+  const notifications = useDeskData<{unread:number}>(central ? undefined : "/department/notifications",true)
   const navIcons = central ? [Inbox, ShieldCheck, Clock3, Layers3, Bot] : [ListChecks, CircleAlert, Clock3]
   return <div className="desk-shell">
     <aside className="desk-sidebar">
@@ -240,6 +244,7 @@ function DeskLayout({ central }: { central: boolean }) {
       </div>
       <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
         <NavLink to={central ? "/addressal/official-notices" : "/resolver/official-notices"}><span><Inbox size={17}/>Official notices</span></NavLink>
+        {!central && <NavLink to="/resolver/notifications"><span>Notifications</span>{!!notifications.value?.unread && <small>{notifications.value.unread}</small>}</NavLink>}
         {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
       </nav>
       <Link className="desk-button" to="/accounts">Switch account</Link>
@@ -256,6 +261,7 @@ function DeskLayout({ central }: { central: boolean }) {
           <Route path="/resolver/work-orders" element={<ResolverQueue key="all" filter="all" title="Assigned work orders" />} />
           <Route path="/resolver/disputes" element={<ResolverQueue key="disputed" filter="disputed" title="Reopened disputes" />} />
           <Route path="/resolver/sla" element={<ResolverQueue key="sla" filter="sla_at_risk" title="Department SLA deadlines" />} />
+          <Route path="/resolver/notifications" element={<DepartmentNotifications onRead={notifications.refresh}/>} />
           <Route path="/resolver/official-notices" element={<OfficialNotices departmentDesk />} />
           <Route path="/resolver/work-orders/:id" element={<ResolverWorkspace />} />
           <Route path="*" element={<Navigate to="/resolver/work-orders" replace />} />
@@ -267,6 +273,32 @@ function DeskLayout({ central }: { central: boolean }) {
 
 export default DeskLayout
 
+function DepartmentNotifications({ onRead }: { onRead: () => void }) {
+  const {value,error,token,refresh}=useDeskData<{notifications:{
+    id:string;kind:string;created_at:string;work_order_id:string;incident_code:string;is_read:boolean
+  }[]}>("/department/notifications",true)
+  const [failure,setFailure]=useState('')
+  async function mark(id:string) {
+    try {
+      await deskApi(token,"/department/notifications/"+id+"/read",{})
+      setFailure('')
+      refresh()
+      onRead()
+    } catch (err) { setFailure(err instanceof Error ? err.message : 'Could not mark notification read') }
+  }
+  return <><div className="desk-heading"><h1>Notifications</h1><button onClick={refresh}>Refresh</button></div>
+    {(error || failure) && <ErrorState error={error || failure}/>}
+    {!value && !error && <p role="status">Loading notifications…</p>}
+    {value?.notifications.length===0 && <p>No notifications yet.</p>}
+    {value?.notifications.map(item=><article key={item.id} className="desk-card">
+      <div className="desk-small-row"><strong>{item.kind==='SLA_REMINDER'?'SLA reminder':item.kind==='ASSIGNED'?'Work assigned':'Proof revision requested'}</strong>
+        {!item.is_read && <Badge state="UNREAD"/>}<time dateTime={item.created_at}>{deadlineDate.format(Date.parse(item.created_at))} IST</time></div>
+      <div className="desk-actions"><Link to={"/resolver/work-orders/"+item.work_order_id}>{item.incident_code} · Open work order</Link>
+        {!item.is_read && <button onClick={()=>void mark(item.id)}>Mark as read</button>}</div>
+    </article>)}
+  </>
+}
+
 function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
   const { departments, deptName, talukaName } = useReference()
   const [filters, setFilters] = useSearchParams()
@@ -274,26 +306,26 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
   const [notice, setNotice] = useState('')
   const [takeover, setTakeover] = useState<Incident>()
   const query = new URLSearchParams(filters).toString()
-  const { value, error, token, refresh } = useDeskData<{ incidents: Incident[] }>(`/incidents/${queue}?${query}`, true)
-  const human = useDeskData<{ incidents: Incident[] }>('/incidents/human-queue')
-  const protectedList = useDeskData<{ incidents: Incident[] }>('/incidents/sensitive-disputes')
-  const sla = useDeskData<{ incidents: Incident[] }>('/incidents/sla-watchlist')
+  const { value, error, token, refresh } = useDeskData<{ incidents: Incident[]; total:number }>(`/incidents/${queue}?${query}`, true)
+  const human = useDeskData<{ incidents: Incident[]; total:number }>('/incidents/human-queue')
+  const protectedList = useDeskData<{ incidents: Incident[]; total:number }>('/incidents/sensitive-disputes')
+  const sla = useDeskData<{ incidents: Incident[]; total:number }>('/incidents/sla-watchlist')
   const views = [
-    ['Active human incidents', human.value?.incidents.length, '/addressal/queue'],
+    ['Active human incidents', human.value?.total, '/addressal/queue'],
     ['Pending department review', human.value?.incidents.filter(i => i.status === 'READY_FOR_CENTRAL_APPROVAL').length, '/addressal/queue?status=READY_FOR_CENTRAL_APPROVAL'],
-    ['Sensitive & disputes', protectedList.value?.incidents.length, '/addressal/sensitive-disputes'],
-    ['SLA at risk', sla.value?.incidents.length, '/addressal/sla-watchlist'],
+    ['Sensitive & disputes', protectedList.value?.total, '/addressal/sensitive-disputes'],
+    ['SLA at risk', sla.value?.total, '/addressal/sla-watchlist'],
   ] as const
   const focused = value?.incidents.find(row => row.incident_code === selected) ?? value?.incidents[0]
   return <>
     <div className="desk-heading"><h1>{title}</h1><button onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
     {queue === 'pending-intake' && <p className="desk-muted">Filed cases that are waiting for enrichment or lane assignment.</p>}
-    {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Privacy shield</strong><div>Masked relay · Human review · Automatic closure disabled</div></div></div>}
+    {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Privacy shield</strong><div>Protected incidents require explicit permission. Unprotected citizen disputes remain visible in this queue.</div></div></div>}
     {queue === 'human-queue' && <div className="desk-kpis">{views.map(([label, count, to]) => <Link className="desk-card" key={label} to={to}><span>{label}</span><strong>{count ?? '—'}</strong></Link>)}</div>}
     {queue === 'sla-watchlist' && <div className="desk-kpis">{['BREACHED','CRITICAL','HIGH_RISK','WATCH'].map(t => <div className="desk-card" key={t}><Badge state={t}/><strong>{value?.incidents.filter(i=>i.sla_risk===t).length ?? '—'}</strong></div>)}</div>}
     {value && <QueueDeadline deadlines={value.incidents.filter(row => isActive(row.status)).map(row => row.sla_deadline)} />}
     <QueueFilters filters={filters} apply={setFilters} departments={departments} defaultSort={queue === 'sla-watchlist' ? 'deadline' : 'newest'}
-      lookup="#INC, #GRV or area" statuses={['OPEN','IN_REVIEW','WAITING_ON_DEPT','PARTIALLY_RESOLVED','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL','REOPENED','RESOLVED_PENDING_ACK','RESOLVED','CLOSED']} />
+      lookup="#INC, #GRV or area" statuses={queue==='history' ? ['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'] : ['OPEN','IN_REVIEW','WAITING_ON_DEPT','PARTIALLY_RESOLVED','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL','REOPENED']} />
     {error && <ErrorState error={error} />}
     {!value && !error && <p role="status">Loading incidents…</p>}
     {value && !value.incidents.length && <p className="desk-card">No incidents match this view.</p>}
@@ -319,7 +351,7 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
         </div>
         <details className="desk-queue-details"><summary>Related work and receipts</summary>
       {i.is_chronic_hotspot && <p>{i.recurrence_count} recent recurrences</p>}
-      {queue === 'sla-watchlist' && <button onClick={() => deskApi(token,`/incidents/${i.incident_code}/sla-reminder`, {}).then(() => setNotice(`Escalation reminder recorded for ${i.incident_code}.`)).catch(e => setNotice(e.message))}>Send escalation reminder</button>}
+      {queue === 'sla-watchlist' && <button onClick={() => deskApi(token,`/incidents/${i.incident_code}/sla-reminder`, {}).then(() => setNotice(`Reminder request processed for ${i.incident_code}.`)).catch(e => setNotice(e.message))}>Send escalation reminder</button>}
       {queue === 'sla-watchlist' && <p>SLA limit {i.sla_days ?? '—'} days · Historical department average {i.historical_department_hours == null ? 'unavailable' : `${Number(i.historical_department_hours).toFixed(1)}h`}</p>}
       {i.work_orders && <div className="desk-actions">{i.work_orders.map(w => <span className="desk-badge desk-indigo" key={w.id}>{deptName(w.department_id)} · {fmt(w.status)}</span>)}<span className="desk-muted">{i.work_orders.filter(w => !['WORK_COMPLETED','WAIVED','VERIFIED_PASS'].includes(w.status)).length} remaining</span></div>}
       {queue === 'ai-handled' && <>
@@ -333,6 +365,15 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
       </details>
     </article>)}
     </section>}
+    {value && value.total>100 && <div className="desk-actions">
+      <span>{value.total} matching incidents</span>
+      {[-100,100].map(delta=>{
+        const next=Number(filters.get('offset') || '0')+delta
+        return <button key={delta} disabled={next<0 || next>=value.total} onClick={()=>{
+          const params=new URLSearchParams(filters);params.set('offset',String(next));setFilters(params)
+        }}>{delta<0?'Previous page':'Next page'}</button>
+      })}
+    </div>}
     {takeover && <ActionDialog dialog={{
       title: `Take over ${takeover.incident_code}`, submit: 'Move to human queue',
       fields: <TextField label="Reason for takeover" />,
@@ -366,19 +407,23 @@ function Photo({ image, token }: { image: Attachment; token: string }) {
 }
 
 function Evidence({ data, token, orderId }: { data: Detail; token: string; orderId?: string }) {
-  const g=data.members[0]
+  const [memberId,setMemberId]=useState('')
+  const g=data.members.find(member=>member.grievance_id===memberId) || data.members[0]
   const gps=g?.latitude!=null && g?.longitude!=null
   return <div className="desk-card">
     <h2>Overview & evidence</h2>
+    {data.members.length>1 && <label className="desk-field">Citizen report<select value={g?.grievance_id ?? ''} onChange={event=>setMemberId(event.target.value)}>
+      {data.members.map(member=><option key={member.grievance_id}>{member.grievance_id}</option>)}
+    </select></label>}
     <p>{g?.scrubbed_summary || data.orders[0]?.instructions || 'No complaint text available.'}</p>
     {g?.detected_language && <Badge state={g.detected_language.toUpperCase()} />}
     <IncidentLocation site={g} protectedCase={data.incident.protected || data.orders.some(order => order.is_redacted)}
-      pinLookup={gps ? { token, path: `/incidents/${data.incident.incident_code}/pin-address${orderId ? `?work_order_id=${orderId}` : ''}` } : undefined} />
+      pinLookup={gps && g===data.members[0] ? { token, path: `/incidents/${data.incident.incident_code}/pin-address${orderId ? `?work_order_id=${orderId}` : ''}` } : undefined} />
     {g && <div className="desk-notice"><div><strong>{data.advisory_label}</strong><p>{g.ai_draft || fmt(g.routing_reason_code)} · Confidence {fmt(g.intake_confidence)}</p></div></div>}
     <div className="desk-split">
       {(['citizen','resolution_proof'] as const).map(kind=><section key={kind}><h3>{kind==='citizen'?'Before photos':'After-repair proof'}</h3>
-        <div className="desk-photos">{data.attachments.filter(a=>a.kind===kind).map(a=><Photo key={a.id} image={a} token={token}/>)}</div>
-        {!data.attachments.some(a=>a.kind===kind) && <p className="desk-muted">No photo available.</p>}
+        <div className="desk-photos">{data.attachments.filter(a=>a.kind===kind && (kind!=='citizen' || !g || a.grievance_id===g.grievance_id)).map(a=><Photo key={a.id} image={a} token={token}/>)}</div>
+        {!data.attachments.some(a=>a.kind===kind && (kind!=='citizen' || !g || a.grievance_id===g.grievance_id)) && <p className="desk-muted">No photo available.</p>}
       </section>)}
     </div>
   </div>
@@ -392,7 +437,7 @@ function Precedents({ data }: { data: Detail }) {
 
 function Thread({ data, token, orderId }: { data: Detail; token: string; orderId?: string }) {
   const path=`/incidents/${data.incident.incident_code}/messages`
-  const { value, error, refresh }=useDeskData<{messages:ThreadMessage[]}>(path+(orderId?`?work_order_id=${orderId}`:''))
+  const { value, error, refresh }=useDeskData<{messages:ThreadMessage[]}>(path+(orderId?`?work_order_id=${orderId}`:''),true)
   const [failure,setFailure]=useState('')
   async function send(e:FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -422,7 +467,7 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
   const [tab,setTab]=useState('Overview & evidence')
   const [dialog,setDialog]=useState<Dialog>()
   const [notice,setNotice]=useState('')
-  if (error) return <ErrorState error={error}/>
+  if (error && !data) return <ErrorState error={error}/>
   if (!data) return <p role="status">Loading incident…</p>
   const i=data.incident
   const centralReview=['OPEN','IN_REVIEW','REOPENED'].includes(i.status) && i.routing_lane==='HUMAN_QUEUE'
@@ -434,10 +479,11 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
     {departments.filter(d=>!multiple||d.department_id!=='D020').map(d=><option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
   </select></label>
   return <>
-    {!codeOverride && <Link className="desk-back" to="/addressal/queue"><ArrowLeft size={16}/> Back to queue</Link>}
+    {error && <ErrorState error={error}/>}
+    {!codeOverride && <Link className="desk-back" to={isActive(i.status) ? "/addressal/queue" : "/addressal/history"}><ArrowLeft size={16}/> Back to queue</Link>}
     <header className="desk-workspace-heading desk-row">
       <div><p className="desk-case-reference">{i.incident_code}</p><h1>{i.category || 'Incident'}</h1><p>{deptName(i.department_id)}</p></div>
-      <div className="desk-actions"><Badge state={i.status}/><Countdown due={i.sla_deadline} days={i.sla_days}/></div>
+      <div className="desk-actions"><Badge state={i.status}/><Countdown due={i.sla_deadline} days={i.sla_days} active={isActive(i.status)}/></div>
     </header>
     {notice && <p role="status" className="desk-notice desk-green">{notice}</p>}
     {i.handoff_delayed && <div className="desk-notice">
@@ -456,9 +502,12 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
       {centralReview && !data.orders.length && <button className="desk-primary" onClick={()=>action('dispatch','Issue department work order','Dispatch',<>{deptField()}<TextField label="Field instructions"/><label className="desk-check"><input type="checkbox" name="redacted" defaultChecked={i.protected}/> Redacted task</label></>,f=>({department_id:str(f,'department'),instructions:str(f,'note'),is_redacted:f.has('redacted')}))}>Assign department</button>}
       {i.trace_url && <a className="desk-button" href={i.trace_url} target="_blank" rel="noreferrer">View live AI trace <ExternalLink size={14}/></a>}
       {i.routing_lane==='AI_LANE' && ['OPEN','IN_REVIEW','WAITING_ON_DEPT','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) && <button onClick={()=>action('takeover','Take over incident','Move to human queue',<TextField label="Reason"/>,f=>({reason:str(f,'note')}))}>Take over to human queue</button>}
-      {i.routing_lane==='HUMAN_QUEUE' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) && <button onClick={()=>action('transfer','Transfer department','Return to central review',<>{deptField()}<TextField label="Transfer reason"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Transfer department · {i.transfer_count ?? 0}/2</button>}
+      {i.routing_lane==='HUMAN_QUEUE' && isActive(i.status) && !i.joint_work_order && !!data.orders.length &&
+        <button onClick={()=>action('transfer','Transfer and assign department','Assign new work order',
+          <>{deptField()}<TextField label="Transfer reason"/><TextField label="Field instructions" name="instructions"/></>,
+          f=>({department_id:str(f,'department'),reason:str(f,'note'),instructions:str(f,'instructions')}))}>Transfer and assign</button>}
       {i.remaining_hours!=null && i.remaining_hours>0 && i.sla_risk!=='ON_TRACK' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) &&
-        <button onClick={()=>deskApi(token,`${path}/sla-reminder`,{}).then(()=>setNotice('Escalation reminder recorded in the audit.')).catch(e=>setNotice(e.message))}>Send escalation reminder</button>}
+        <button onClick={()=>deskApi(token,`${path}/sla-reminder`,{}).then(()=>setNotice('Reminder request processed.')).catch(e=>setNotice(e.message))}>Send escalation reminder</button>}
       {['RESOLVED_PENDING_ACK','RESOLVED','CLOSED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) &&
         <button onClick={()=>action('reopen-resolution','Reopen incident for correction','Reopen incident',
           <TextField label="Reason for reopening"/>,f=>({reason:str(f,'note')}))}>Reopen for correction</button>}
@@ -473,7 +522,8 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
             if (file instanceof File && !file.size) f.delete('file')
             return f
           })}>Resolve and send to citizen</button>}
-      {canApprove && <button className="desk-primary" onClick={()=>action('approve-resolve','Approve incident resolution','Approve and request citizen confirmation',
+      {data.approval_blocker && <p role="status">{data.approval_blocker}</p>}
+      {canApprove && !data.approval_blocker && <button className="desk-primary" onClick={()=>action('approve-resolve','Approve incident resolution','Approve and request citizen confirmation',
         <><p>{i.receipts.length} citizen records will move to awaiting confirmation.</p><TextField label="Resolution note"/></>,f=>({completion_note:str(f,'note')}))}>Approve & resolve incident</button>}
     </div>
     {(i.protected||i.disputed) && <div className="desk-notice desk-shield"><ShieldCheck size={22}/><div><strong>Privacy shield {data.members[0]?.anon_relay_token}</strong><p>{data.members.find(g=>g.dispute_reason)?.dispute_reason || 'Protected case · human review only'}</p></div></div>}
@@ -507,7 +557,10 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
       {data.orders.map(w=><div className="desk-small-row" key={w.id}><strong>{deptName(w.department_id)}</strong><Badge state={w.status}/><span>{w.completion_note || w.waive_reason || w.instructions}</span>
         {w.dependencies?.map(dep=><span key={dep.department_id}>After {deptName(dep.department_id)} · {fmt(dep.status)}</span>)}
         {w.judge_verdict && <span>{w.judge_verdict.advisory_label} · {Math.round(w.judge_verdict.confidence*100)}% · {w.judge_verdict.mismatch_reason || w.judge_verdict.matched_items.join(', ')}</span>}
-        {w.joint_work_order_id && i.status==='WAITING_ON_DEPT' && !['WORK_COMPLETED','WAIVED','VERIFIED_PASS'].includes(w.status) && <button onClick={()=>setDialog({title:'Waive department sub-task',submit:'Waive with reason',fields:<TextField label="Waiver reason"/>,action:f=>deskApi(token,`/work-orders/${w.id}/waive`,{reason:str(f,'note')})})}>Waive sub-task</button>}</div>)}
+        {w.joint_work_order_id && w.status==='RETURNED' && <button onClick={()=>action('replace-joint-assignment/'+w.id,
+          'Reassign returned work','Assign department',<>{deptField()}<TextField label="Field instructions"/></>,
+          f=>({department_id:str(f,'department'),instructions:str(f,'note')}))}>Reassign returned work</button>}
+        {w.joint_work_order_id && ['WAITING_ON_DEPT','PARTIALLY_RESOLVED'].includes(i.status) && ['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED','RETURNED'].includes(w.status) && <button onClick={()=>setDialog({title:'Waive department sub-task',submit:'Waive with reason',fields:<TextField label="Waiver reason"/>,action:f=>deskApi(token,`/work-orders/${w.id}/waive`,{reason:str(f,'note')})})}>Waive sub-task</button>}</div>)}
     </section>}
     {tab==='AI & precedents' && <>{data.verification_brief && <section className="desk-card">
       <h2>Verification checklist</h2><p>{data.verification_brief.expected_solution}</p>

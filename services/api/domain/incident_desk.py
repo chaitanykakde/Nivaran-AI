@@ -155,12 +155,24 @@ def transfer(db, row, principal, reason, department_id=None, *, returned_order=N
     if row["status"] in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK"):
         raise HTTPException(409, "Resolved incident cannot be transferred")
     count = row["transfer_count"] + 1
-    dest = "D020" if count >= 2 else department_id or row["department_id"]
+    if row["joint_work_order"]:
+        if not returned_order:
+            raise HTTPException(409, "Manage individual orders in the joint work-order view.")
+        db.execute("UPDATE incident_work_orders SET status='RETURNED',updated_at=now() WHERE id=%s",
+                   (returned_order["id"],))
+        audit(db,row,principal,"incident_transfer",reason=scrub_text(reason),
+              returned_order_id=str(returned_order["id"]),returned_by_department_id=returned_order["department_id"],
+              work_round=row["work_round"])
+        db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',updated_at=now() WHERE incident_id=%s",(row["incident_id"],))
+        db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true WHERE incident_id=%s AND NOT is_historical",
+                   (row["incident_id"],))
+        return {"department_id":returned_order["department_id"],"status":row["status"]}
+    dest = department_id or row["department_id"]
     if not db.execute("SELECT 1 FROM department_directory WHERE department_id=%s", (dest,)).fetchone():
         raise HTTPException(422, "Unknown department")
     db.execute(
         """UPDATE incident_work_orders SET status='RETURNED',updated_at=now()
-           WHERE incident_id=%s AND work_round=%s AND status IN ('ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED')""",
+           WHERE incident_id=%s AND work_round=%s AND status IN ('ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED','PENDING_VERIFICATION')""",
         (row["incident_id"], row["work_round"]),
     )
     db.execute("UPDATE joint_work_orders SET status='SUPERSEDED',updated_at=now() WHERE incident_id=%s", (row["incident_id"],))
@@ -172,7 +184,7 @@ def transfer(db, row, principal, reason, department_id=None, *, returned_order=N
     db.execute(
         """UPDATE grievances SET status='IN_REVIEW',routing_lane='HUMAN_QUEUE',solver_path='HUMAN',
            routing_reason_code=%s,updated_at=now() WHERE incident_id=%s AND NOT is_historical""",
-        ("D020_TRANSFER_ESCALATION" if count >= 2 else "CENTRAL_TRANSFER_REVIEW", row["incident_id"]),
+        ("CENTRAL_TRANSFER_REVIEW", row["incident_id"]),
     )
     details = {"reason": scrub_text(reason), "department_id": dest, "transfer_count": count,
                "work_round": row["work_round"]}
@@ -222,21 +234,9 @@ def approve(db, row, principal, note):
         w["status"] not in ("WORK_COMPLETED", "WAIVED", "VERIFIED_PASS") for w in orders
     ):
         raise HTTPException(409, "Complete or waive all current work orders before approval")
-    context = proof_context(db, row["incident_id"])
-    memory = verification_brief(db, row["incident_id"], row["work_round"])
-    brief = memory["verification_brief"] if memory else None
-    photo_policy = requires_proof(context)
-    completed = [order for order in orders if order["status"] != "WAIVED"]
-    if photo_policy and not completed:
-        raise HTTPException(409, "This incident requires after-repair proof before approval")
-    cutoff = context["disputed_at"]
-    for order in completed:
-        if (photo_policy or requires_visual_checklist(brief, order["department_id"])) and not db.execute(
-            """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
-               AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
-            (order["id"], cutoff, cutoff),
-        ).fetchone():
-            raise HTTPException(409, "Current after-repair proof is required for completed work orders")
+    problem = approval_proof_problem(db, row, orders)
+    if problem:
+        raise HTTPException(409, problem)
     if any("human_verification_disposition" in order for order in orders):
         db.execute(
             """UPDATE incident_work_orders SET human_verification_disposition=%s
@@ -244,6 +244,25 @@ def approve(db, row, principal, note):
             (scrub_text(note),row["incident_id"],row["work_round"]),
         )
     return send_for_confirmation(db, row, principal, note, "incident_approve_resolution")
+
+
+def approval_proof_problem(db, row, orders):
+    context = proof_context(db, row["incident_id"])
+    memory = verification_brief(db, row["incident_id"], row["work_round"])
+    brief = memory["verification_brief"] if memory else None
+    photo_policy = requires_proof(context)
+    completed = [order for order in orders if order["status"] != "WAIVED"]
+    if photo_policy and not completed:
+        return "This incident requires after-repair proof before approval"
+    cutoff = context["disputed_at"]
+    for order in completed:
+        if (photo_policy or requires_visual_checklist(brief, order["department_id"])) and not db.execute(
+            """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
+               AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
+            (order["id"], cutoff, cutoff),
+        ).fetchone():
+            return "Current after-repair proof is required for completed work orders"
+    return None
 
 
 def can_resolve_directly(row, orders):

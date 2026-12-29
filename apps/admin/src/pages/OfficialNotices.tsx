@@ -149,6 +149,7 @@ export default function OfficialNotices({ departmentDesk = false }: { department
             <option value="">Select a department feed</option>
             {data?.sources?.map(source=><option key={source.source_id} value={source.source_id}>{source.issuer}</option>)}
           </select></label>
+          {data && !data.sources?.length && <p>No official feeds are enabled. Departments can still publish through their notice desks when a source is configured.</p>}
           <button className="desk-primary" disabled={working || !feed} onClick={()=>void action('/sync',{source_id:feed})}>Sync selected feed</button>
           <button disabled={working} onClick={()=>setRevision(value=>value+1)}>Refresh</button>
         </div>

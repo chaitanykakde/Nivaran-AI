@@ -47,6 +47,7 @@ class JointDispatch(BaseModel):
 
 class Transfer(Reason):
     department_id: str
+    instructions: Note | None = None
 
 
 class Triage(BaseModel):
@@ -135,11 +136,12 @@ LEFT JOIN LATERAL (
 def queue_or_detail(
     queue: str, p: P, department_id: str | None = None, priority: str | None = None,
     status: str | None = None, unmapped_only: bool = False, search: str = Query("", max_length=100),
-    limit: int = Query(100, ge=1, le=200), sort: Literal["newest", "deadline"] | None = None,
+    limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0), sort: Literal["newest", "deadline"] | None = None,
 ):
     desk.central(p)
     scopes = {
         "human-queue": "routing_lane='HUMAN_QUEUE' AND NOT protected AND NOT disputed AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
+        "history": "status IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
         "ai-handled": "routing_lane='AI_LANE'",
         "sensitive-disputes": "routing_lane='HUMAN_QUEUE' AND (protected OR disputed)",
         "sla-watchlist": "(handoff_delayed OR sla_risk<>'ON_TRACK') AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
@@ -170,13 +172,15 @@ def queue_or_detail(
         order = "latest_submitted_at DESC NULLS LAST,incident_code DESC"
         if sort == "deadline" or (sort is None and queue == "sla-watchlist"):
             order = "sla_deadline NULLS LAST," + order
+        selection = " FROM (" + _INCIDENTS + ") queue WHERE " + " AND ".join(filters)
+        total = db.execute("SELECT count(*) AS total" + selection, params).fetchone()["total"]
         rows = db.execute(
-            "SELECT * FROM (" + _INCIDENTS + ") queue WHERE " + " AND ".join(filters)
-            + " ORDER BY " + order + " LIMIT %s", (*params, limit),
+            "SELECT *" + selection + " ORDER BY " + order + " LIMIT %s OFFSET %s", (*params, limit, offset),
         ).fetchall()
         for row in rows:
+            row.pop("enrichment_snapshot", None)
+        for row in rows:
             if queue == "ai-handled":
-                row["audit"] = audit_items(db, row["incident_id"], ai_only=True)
                 row["gate_checks"] = db.execute(
                     """SELECT intake_confidence,routing_reason_code,precedent_ids
                        FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id""",
@@ -184,7 +188,7 @@ def queue_or_detail(
                 ).fetchall()
             if queue == "joint-orders":
                 row["work_orders"] = desk.work_orders(db, row["incident_id"], row["work_round"])
-        return {"incidents": rows}
+        return {"incidents": rows, "total": total}
 
 
 def audit_items(db, incident_id, *, ai_only=False):
@@ -245,7 +249,7 @@ def detail(db, i, *, order=None):
     returned_department = returned.get("returned_by_department_id")
     if return_event and not returned_department:
         returned_department = return_event["actor"].removeprefix("officer.").upper()
-    returned_orders = [work for work in prior_orders if (
+    returned_orders = [work for work in [*prior_orders,*[w for w in orders if not order and w["status"]=="RETURNED"]] if (
         str(work["id"]) == returned.get("returned_order_id")
         or not returned.get("returned_order_id") and work["department_id"] == returned_department
     )]
@@ -276,8 +280,14 @@ def detail(db, i, *, order=None):
                    "orders": returned_orders,
                    "attachments": [item for item in attachments if item["work_order_id"] in work_ids]}
     direct = not order and desk.can_resolve_directly(i, orders)
+    approval_blocker = None
+    if not order and orders and all(work["status"] in {"WORK_COMPLETED","WAIVED","VERIFIED_PASS"} for work in orders):
+        approval_blocker = (
+            "Reopen this incident and split the protected cases before approving."
+            if len(members)>1 and desk.protected(db,i) else desk.approval_proof_problem(db,i,orders)
+        )
     return {"incident":row,"members":members,"attachments":attachments,"precedents":precedents,
-            "orders":orders,"verification_brief":brief, "returned_work":handoff,
+            "orders":orders,"verification_brief":brief, "returned_work":handoff, "approval_blocker":approval_blocker,
             "direct_resolution":{"proof_required":desk.direct_proof_required(db, i, prior_orders)} if direct else None,
             "audit":audits, "advisory_label":ADVISORY}
 
@@ -296,7 +306,7 @@ def triage(code: str, req: Triage, p: P):
                 raise HTTPException(422,"Unknown taluka")
             taluka_name=taluka["taluka_name"]
         if req.category_id:
-            category = db.execute("SELECT sensitive,identity_hiding FROM category_master WHERE category_id=%s",(req.category_id,)).fetchone()
+            category = db.execute("SELECT sensitive,identity_hiding,responsible_department_id,sla_days FROM category_master WHERE category_id=%s",(req.category_id,)).fetchone()
             if not category:
                 raise HTTPException(422,"Unknown category")
             if (category["sensitive"] or category["identity_hiding"]) and not p.can_view_sensitive:
@@ -321,6 +331,18 @@ def triage(code: str, req: Triage, p: P):
              category["identity_hiding"],category["sensitive"],category["identity_hiding"],
              category["sensitive"],category["identity_hiding"],desk.safe_alias(),i["incident_id"]),
         )
+        if req.category_id:
+            db.execute(
+                """UPDATE grievances SET responsible_department_id=%s,sla_due_at=submitted_at+%s*interval '1 day'
+                   WHERE incident_id=%s AND NOT is_historical""",
+                (category["responsible_department_id"], category["sla_days"], i["incident_id"]),
+            )
+            db.execute(
+                """UPDATE incidents SET department_id=%s,sla_deadline=(
+                    SELECT min(sla_due_at) FROM grievances WHERE incident_id=%s AND NOT is_historical
+                ) WHERE incident_id=%s""",
+                (category["responsible_department_id"], i["incident_id"], i["incident_id"]),
+            )
         desk.audit(db,i,p,"incident_triage",**req.model_dump(exclude_none=True))
         return {"updated":True}
 
@@ -344,7 +366,15 @@ def joint(code: str, req: JointDispatch, p: P):
 @router.post("/api/officer/incidents/{code}/transfer")
 def transfer(code: str, req: Transfer, p: P):
     with _connect() as db:
-        return desk.transfer(db,desk.central_incident(db,code,p,write=True),p,req.reason,req.department_id)
+        current = desk.central_incident(db,code,p,write=True)
+        if req.instructions and current["joint_work_order"]:
+            raise HTTPException(409, "Joint assignments must be handled per department.")
+        result = desk.transfer(db,current,p,req.reason,req.department_id)
+        if req.instructions:
+            updated = desk.incident(db,code)
+            result["orders"] = desk.add_orders(db,updated,p,[req.department_id],req.instructions,False)
+            result["status"] = "WAITING_ON_DEPT"
+        return result
 
 
 @router.post("/api/officer/incidents/{code}/resolve-direct")
@@ -401,6 +431,8 @@ async def resolve_direct(
 @router.post("/api/officer/incidents/{code}/approve-resolve")
 def approve(code: str, req: Complete, p: P):
     with _connect() as db:
+        if not req.completion_note:
+            raise HTTPException(422,"Enter a resolution note for the citizen.")
         return desk.approve(db,desk.central_incident(db,code,p,write=True),p,req.completion_note)
 
 
@@ -458,8 +490,66 @@ def reminder(code: str, p: P):
         i=desk.central_incident(db,code,p,write=True)
         if i["status"] in ("RESOLVED","RESOLVED_PENDING_ACK","CLOSED"):
             raise HTTPException(409,"The incident is no longer active")
-        desk.audit(db,i,p,"sla_reminder",department_id=i["department_id"],work_round=i["work_round"])
-        return {"recorded":True}
+        orders = [order for order in desk.work_orders(db,i["incident_id"],i["work_round"])
+                  if order["status"] in {"ASSIGNED","IN_PROGRESS","PARTIALLY_RESOLVED","REVISION_REQUESTED","PENDING_VERIFICATION"}]
+        if not orders:
+            raise HTTPException(409,"Assign a department work order before sending reminders.")
+        sent = 0
+        for order in orders:
+            sent += db.execute(
+                """INSERT INTO officer_notifications(work_order_id,kind,dedup_key)
+                   VALUES (%s,'SLA_REMINDER','reminder:' || %s::text || ':' ||
+                           floor(extract(epoch FROM now())/300)::text)
+                   ON CONFLICT DO NOTHING""", (order["id"],order["id"]),
+            ).rowcount
+        if sent:
+            desk.audit(db,i,p,"sla_reminder",departments=sorted({order["department_id"] for order in orders}),sent=sent)
+        return {"sent":sent}
+
+
+_NOTIFICATION_SCOPE = """
+ FROM officer_notifications n JOIN incident_work_orders w ON w.id=n.work_order_id
+ JOIN incidents i ON i.incident_id=w.incident_id
+ WHERE w.department_id=%s AND (%s::text IS NULL OR w.taluka_id=%s)
+ AND w.work_round=i.work_round AND w.status<>'RETURNED'
+"""
+
+
+@router.get("/api/officer/department/notifications")
+def officer_notifications(p: P):
+    desk.department(p)
+    scope = (p.department_id,p.taluka_scope,p.taluka_scope)
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT n.id,n.kind,n.created_at,n.work_order_id,i.incident_code, EXISTS (
+                  SELECT 1 FROM officer_notification_reads r WHERE r.notification_id=n.id AND r.username=%s
+               ) AS is_read""" + _NOTIFICATION_SCOPE + " ORDER BY n.created_at DESC,n.id DESC LIMIT 100",
+            (p.username,*scope),
+        ).fetchall()
+        unread = db.execute(
+            """SELECT count(*) AS total""" + _NOTIFICATION_SCOPE + """
+               AND NOT EXISTS (SELECT 1 FROM officer_notification_reads r
+                               WHERE r.notification_id=n.id AND r.username=%s)""",
+            (*scope,p.username),
+        ).fetchone()["total"]
+    return {"notifications":rows,"unread":unread}
+
+
+@router.post("/api/officer/department/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: UUID,p: P):
+    desk.department(p)
+    with _connect() as db:
+        allowed = db.execute(
+            "SELECT 1" + _NOTIFICATION_SCOPE + " AND n.id=%s",
+            (p.department_id,p.taluka_scope,p.taluka_scope,notification_id),
+        ).fetchone()
+        if not allowed:
+            raise HTTPException(404,"Notification not found")
+        db.execute(
+            """INSERT INTO officer_notification_reads(notification_id,username)
+               VALUES (%s,%s) ON CONFLICT DO NOTHING""",(notification_id,p.username),
+        )
+    return {"read":True}
 
 
 @router.post("/api/officer/incidents/{code}/retry-handoff")
@@ -728,6 +818,45 @@ def return_order(order_id: UUID, req: Reason, p: P):
         return desk.transfer(db,desk.incident(db,w["incident_code"],lock=True),p,req.reason,returned_order=w)
 
 
+@router.post("/api/officer/incidents/{code}/replace-joint-assignment/{order_id}")
+def replace_joint_assignment(code: str, order_id: UUID, req: Dispatch, p: P):
+    with _connect() as db:
+        row = desk.central_incident(db,code,p,write=True)
+        orders = desk.work_orders(db,row["incident_id"],row["work_round"])
+        old = next((order for order in orders if order["id"]==order_id),None)
+        if not row["joint_work_order"] or not old or old["status"]!="RETURNED":
+            raise HTTPException(409,"Only a returned current joint assignment can be replaced.")
+        if req.department_id=="D020" or any(order["department_id"]==req.department_id for order in orders):
+            raise HTTPException(422,"Choose a different executing department without an assignment in this round.")
+        if not db.execute("SELECT 1 FROM department_directory WHERE department_id=%s",(req.department_id,)).fetchone():
+            raise HTTPException(422,"Unknown department")
+        new = db.execute(
+            """INSERT INTO incident_work_orders(incident_id,joint_work_order_id,work_round,department_id,
+                   taluka_id,instructions,is_redacted,due_at,proof_required)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (row["incident_id"],old["joint_work_order_id"],row["work_round"],req.department_id,
+             old["taluka_id"],scrub_text(req.instructions),old["is_redacted"] or desk.protected(db,row),
+             old["due_at"],old["proof_required"]),
+        ).fetchone()["id"]
+        db.execute("UPDATE incident_work_orders SET status='WAIVED',waive_reason='Reassigned by Addressal',updated_at=now() WHERE id=%s",
+                   (order_id,))
+        if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+            memory = verification_brief(db,row["incident_id"],row["work_round"])
+            if not memory:
+                raise HTTPException(409,"This joint order is missing its verification checklist.")
+            brief = memory["verification_brief"]
+            brief["department_checklists"][req.department_id] = brief["department_checklists"][old["department_id"]]
+            db.execute(
+                """INSERT INTO incident_agent_memory(incident_id,work_round,brief_version,verification_brief)
+                   VALUES (%s,%s,%s,%s)""",
+                (row["incident_id"],row["work_round"],memory["brief_version"]+1,Jsonb(brief)),
+            )
+            db.execute("UPDATE work_order_dependencies SET predecessor_id=%s WHERE predecessor_id=%s",(new,order_id))
+            db.execute("UPDATE work_order_dependencies SET successor_id=%s WHERE successor_id=%s",(new,order_id))
+        desk.audit(db,row,p,"incident_dispatch",department_id=req.department_id,previous_order_id=str(order_id),work_order_id=str(new))
+        return {"work_order_id":new,"status":"ASSIGNED"}
+
+
 @router.post("/api/officer/work-orders/{order_id}/waive")
 def waive(order_id: UUID, req: Reason, p: P):
     desk.central(p,write=True)
@@ -740,9 +869,9 @@ def waive(order_id: UUID, req: Reason, p: P):
             raise HTTPException(404,"Work order not found")
         i=desk.central_incident(db,record["incident_code"],p,write=True)
         w=next((o for o in desk.work_orders(db,i["incident_id"],i["work_round"]) if o["id"]==order_id),None)
-        if not w or not w["joint_work_order_id"] or i["status"]!="WAITING_ON_DEPT":
+        if not w or not w["joint_work_order_id"] or i["status"] not in {"WAITING_ON_DEPT","PARTIALLY_RESOLVED"}:
             raise HTTPException(409,"Waive a current joint sub-task before approval")
-        result = transition(db,w,p,"WAIVED","waive_reason",req.reason,{"ASSIGNED","IN_PROGRESS","PARTIALLY_RESOLVED","REVISION_REQUESTED"})
+        result = transition(db,w,p,"WAIVED","waive_reason",req.reason,{"ASSIGNED","IN_PROGRESS","PARTIALLY_RESOLVED","REVISION_REQUESTED","RETURNED"})
         orders = desk.work_orders(db, i["incident_id"], i["work_round"])
         if all(order["status"] in ("WORK_COMPLETED", "VERIFIED_PASS", "WAIVED") for order in orders):
             desk.mark_ready_for_approval(db, i["incident_id"])

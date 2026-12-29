@@ -54,7 +54,11 @@ def _assess(row, before, after, fixture):
                          "intake_image_summary":before[0]["intake_image_summary"] if before else None},
                         images=images,fixture=fixture)
     if verdict.verdict=="PASS" and (verdict.confidence<.85 or set(verdict.matched_items)!={item.id for item in checklist}):
-        verdict=_revision("The evidence does not support every required checklist item at the verification threshold.")
+        missing = [item.requirement for item in checklist if item.id not in verdict.matched_items]
+        reason = ("Provide evidence for: " + "; ".join(missing)) if missing else (
+            "The Judge matched the checklist but confidence fell below 85%. Clarify how the repair was verified."
+        )
+        verdict = verdict.model_copy(update={"verdict":"REVISION_REQUESTED","mismatch_reason":reason[:1500]})
     return verdict,usage
 
 
