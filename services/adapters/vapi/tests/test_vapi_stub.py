@@ -38,7 +38,7 @@ async def test_actual_stub_and_adapter_verify_consent_but_never_submit(monkeypat
                 return response.json()["results"][0]
 
             assert "result" in await tool("nivaran_start", {"text": "Synthetic validation only"})
-            assert "result" in await tool("nivaran_reply", {"text": "Synthetic test location"})
+            assert "result" in await tool("nivaran_edit", {"address": "Synthetic test location"})
             assert "result" in await tool("nivaran_review")
             assert (await tool("nivaran_confirm"))["error"] == "fresh_explicit_caller_confirmation_required"
             now[0] += 1

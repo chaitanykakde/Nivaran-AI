@@ -87,7 +87,8 @@ def test_full_flow_strict_payloads_server_only_tokens_and_artifacts_off(h, caplo
         assert set(sent) == {"channel", "message_id", "text", "transcript_source", "language_code", "privacy_requested"}
         assert sent["channel"] == "APP" and sent["transcript_source"] == "server_stt"
         assert "9876543210" not in sent["text"]
-        assert "result" in result(h.tool(client, call, "nivaran_reply", {"text": "Nanded bus stand"}))
+        assert result(h.tool(client, call, "nivaran_reply", {"text": "Yes, submit my grievance"}))["error"] == "use_edit_or_review_and_confirm"
+        assert len(h.requests) == 1
         assert "result" in result(h.tool(client, call, "nivaran_edit", {"category_id": "C006", "urgency": "HIGH"}))
         assert "result" in result(h.tool(client, call, "nivaran_review"))
         assert h.transcript(client, call).status_code == 200  # live event; no artifacts required in body
