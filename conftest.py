@@ -30,6 +30,8 @@ for _key in (
 os.environ["LLM_PROVIDER"] = "mock"
 os.environ["NIVARAN_POLICY_RUNTIME"] = "0"
 os.environ["NIVARAN_ESCALATION"] = "0"
+os.environ["NIVARAN_DURABLE_INTAKE"] = "0"
+os.environ["NIVARAN_WORKFLOW_REVIEW"] = "0"
 os.environ["NIVARAN_USE_AGENT"] = "0"
 os.environ["NIVARAN_ALLOW_INMEMORY"] = "1"
 os.environ["EMBEDDING_PROVIDER"] = "mock"

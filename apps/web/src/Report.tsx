@@ -1,3 +1,11 @@
+import {
+  pendingStart,
+  queueStart,
+  clearPendingStart,
+  pendingSubmission,
+  queueSubmission,
+  clearPendingSubmission,
+} from "./submissionQueue";
 import { PolicyFields } from "./PolicyFields";
 /// <reference types="vite/client" />
 import {
@@ -254,6 +262,7 @@ export default function Report({
     });
   }, [turns.length, draft?.status, receipt, visible]);
   function showReceipt(result: Receipt) {
+    clearPendingSubmission(owner);
     setReceipt(result);
     setDraft(null);
     onFiled(result);
@@ -297,6 +306,51 @@ export default function Report({
       );
     return updated;
   }
+  useEffect(() => {
+    let active = true;
+    async function recover() {
+      const operation = pendingSubmission(owner);
+      if (!operation) {
+        const opening = pendingStart(owner);
+        if (opening)
+          try {
+            const recovered = await api.recoverStart(opening);
+            if (active) {
+              clearPendingStart(owner);
+              apply(recovered);
+            }
+          } catch (error) {
+            if (error instanceof ApiError && [404, 410].includes(error.status))
+              clearPendingStart(owner);
+          }
+        return;
+      }
+      try {
+        const result = await api.submitRecoverable(operation);
+        if (active) showReceipt(result);
+      } catch (error) {
+        if (!active) return;
+        if (
+          error instanceof ApiError &&
+          [401, 403, 409, 410, 422].includes(error.status)
+        ) {
+          clearPendingSubmission(owner);
+          setMessage(
+            "Please reopen your draft and review it before submitting again. Your report has not been submitted twice.",
+          );
+        } else
+          setMessage(
+            "We are waiting for a connection to check your submission. Keep this browser's saved data until your receipt appears.",
+          );
+      }
+    }
+    void recover();
+    window.addEventListener("online", recover);
+    return () => {
+      active = false;
+      window.removeEventListener("online", recover);
+    };
+  }, [owner]);
   async function send(value: string) {
     if (!value.trim() || task.busy || receipt) return;
     await task.run(async () => {
@@ -331,6 +385,7 @@ export default function Report({
             : {
                 ...body,
                 channel: "WEB",
+                draft_access_token: queueStart(owner, messageId).access_token,
                 language_code: source.current?.language || lang,
                 transcript_source: source.current?.source || "client_stt",
                 privacy_requested: privacy,
@@ -351,6 +406,7 @@ export default function Report({
         );
         if (chatRequest.current !== controller || controller.signal.aborted)
           return;
+        clearPendingStart(owner);
         source.current = null;
         pendingTurn.current = null;
         apply(result);
@@ -844,6 +900,11 @@ export default function Report({
               </div>
             )}
           </div>
+          {draft?.reminders?.map((reminder) => (
+            <p key={reminder} className="notice" role="status">
+              {reminder}
+            </p>
+          ))}
           {draft && !receipt && (
             <PolicyFields
               key={`${draft.draft_id}:${draft.policy_version}:${JSON.stringify(draft.policy_answers)}`}
@@ -1185,9 +1246,18 @@ export default function Report({
                   onClick={() =>
                     void task.run(async () => {
                       try {
-                        const result = await api.confirm(draft);
+                        const result = draft.policy_version
+                          ? await api.submitRecoverable(
+                              queueSubmission(owner, draft),
+                            )
+                          : await api.confirm(draft);
                         showReceipt(result);
                       } catch (error) {
+                        if (
+                          error instanceof ApiError &&
+                          [401, 403, 409, 410, 422].includes(error.status)
+                        )
+                          clearPendingSubmission(owner);
                         if (error instanceof ApiError && error.status === 409)
                           apply(await api.resume(draft));
                         throw error;

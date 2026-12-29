@@ -269,6 +269,8 @@ class PostgresRepository(Repository):
             gid = grievance.grievance_id
             event = submission_event(grievance)
             self._insert_grievance(c, grievance)
+            c.execute("""INSERT INTO submission_operations(draft_id,recovery_hash,grievance_id)
+                         VALUES (%s,%s,%s)""",(draft.draft_id,hash_token(raw_receipt),gid))
             from services.tools.escalation import sync_id
             sync_id(c,gid)
             c.execute(
@@ -304,6 +306,23 @@ class PostgresRepository(Repository):
                 (grievance_id,),
             ).fetchone()
         return self._row_to_grievance(r) if r else None
+
+    def draft_reminders(self, draft_id: str):
+        from services.tools.reminders import enabled
+        if not enabled():
+            return []
+        with self._conn() as db:
+            rows=db.execute("""SELECT stage FROM draft_reminders WHERE draft_id=%s AND delivered_at IS NOT NULL
+                              ORDER BY created_at DESC LIMIT 1""",(draft_id,)).fetchall()
+        return ["Your report is still saved. Please review it and confirm when you are ready." if row["stage"]=="AWAITING_CONFIRM"
+                else "Your report is still saved. Please add the remaining details when you can." for row in rows]
+
+    def recover_submission(self, draft_id: str, token: str):
+        with self._conn() as db:
+            row=db.execute("""SELECT o.grievance_id FROM submission_operations o JOIN receipt_tokens r USING(grievance_id)
+                            WHERE o.draft_id=%s AND o.recovery_hash=%s AND r.token_hash=%s
+                              AND r.expires_at>now() AND NOT r.revoked""",(draft_id,hash_token(token),hash_token(token))).fetchone()
+        return self.get_grievance(row["grievance_id"]) if row else None
 
     def escalation_status(self, grievance_id: str):
         from services.tools.escalation import enabled, snapshot

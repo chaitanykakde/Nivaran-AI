@@ -101,7 +101,7 @@ def audit(db, row, principal: OfficerPrincipal, action: str, **metadata) -> None
 
 def work_orders(db, incident_id, round_number):
     return db.execute(
-        "SELECT * FROM incident_work_orders WHERE incident_id=%s AND work_round=%s ORDER BY created_at,id",
+        "SELECT * FROM incident_work_orders WHERE incident_id=%s AND work_round=%s AND superseded_by IS NULL ORDER BY created_at,id",
         (incident_id, round_number),
     ).fetchall()
 
@@ -157,6 +157,15 @@ def add_orders(db, row, principal, departments, instructions, redacted, *, autom
 def transfer(db, row, principal, reason, department_id=None, *, returned_order=None):
     if row["status"] in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK"):
         raise HTTPException(409, "Resolved incident cannot be transferred")
+    from services.tools.task_ownership import enabled as task_review_enabled
+    if task_review_enabled():
+        if returned_order:
+            db.execute("UPDATE incident_work_orders SET status='RETURNED',updated_at=now() WHERE id=%s",(returned_order["id"],))
+            db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',status='IN_REVIEW',updated_at=now() WHERE incident_id=%s",(row["incident_id"],))
+            audit(db,row,principal,"task_returned",work_order_id=str(returned_order["id"]),reason=scrub_text(reason))
+            return {"status":"IN_REVIEW","task_only":True}
+        if work_orders(db,row["incident_id"],row["work_round"]):
+            raise HTTPException(409,"Choose the individual task to reassign. Other teams can continue their work.")
     count = row["transfer_count"] + 1
     dest = "D020" if count >= 2 else department_id or row["department_id"]
     if not db.execute("SELECT 1 FROM department_directory WHERE department_id=%s", (dest,)).fetchone():

@@ -63,6 +63,7 @@ class DraftCard(BaseModel):
 class StartSessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    draft_access_token: str | None = Field(default=None,min_length=43,max_length=128,pattern=r"^[A-Za-z0-9_-]+$")
     channel: Channel
     message_id: str = Field(..., description="Client message id for idempotency.")
     text: str
@@ -151,6 +152,7 @@ class DraftSessionResponse(_PolicyResponse):
     attachments: list[dict] = Field(default_factory=list)
     receipt: ConfirmCommitResponse | None = None
     # Optional until the versioned policy engine supplies these values.
+    reminders: list[str] = Field(default_factory=list)
     field_definitions: list[PolicyFieldDefinition] = Field(default_factory=list)
     policy_answers: dict[PolicyFieldId, PolicyAnswer] = Field(default_factory=dict)
     field_errors: list[PolicyFieldError] = Field(default_factory=list)

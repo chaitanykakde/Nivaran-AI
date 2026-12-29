@@ -50,6 +50,9 @@ def worker():
             with connect() as db:
                 scan(db)
                 dispatch(db)
+                from services.tools import reminders
+                reminders.scan(db)
+                reminders.dispatch(db)
         except Exception:
             logging.exception('Local worker cycle failed; database work remains retryable')
         time.sleep(2)
@@ -87,7 +90,7 @@ def main():
     # Build an explicit environment: never inherit production credentials/settings.
     env = {key:os.environ[key] for key in ('PATH','HOME','TMPDIR','LANG') if key in os.environ}
     env.update(DATABASE_URL=dsn,NIVARAN_DB_PERSIST='1',NIVARAN_ALLOW_INMEMORY='0',
-        NIVARAN_ESCALATION='1',NIVARAN_POLICY_RUNTIME='1',NIVARAN_POLICY_UPDATES='1',NIVARAN_USE_AGENT='1',LLM_PROVIDER='mock',
+        NIVARAN_WORKFLOW_REVIEW='1',NIVARAN_DURABLE_INTAKE='1',NIVARAN_ESCALATION='1',NIVARAN_POLICY_RUNTIME='1',NIVARAN_POLICY_UPDATES='1',NIVARAN_USE_AGENT='1',LLM_PROVIDER='mock',
         EMBEDDING_PROVIDER='mock',NIVARAN_INCIDENT_DESKS='1',NIVARAN_AGENT_WORKFLOW='1',
         NIVARAN_LOCAL_SUBMISSION_OUTBOX='1',WORKER_SQS_ENABLED='0',CITIZEN_EMAIL_ENABLED='0',
         LANGFUSE_ENABLED='0',NIVARAN_GEOCODER='off',STORAGE_BACKEND='local',

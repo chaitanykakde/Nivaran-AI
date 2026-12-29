@@ -27,6 +27,25 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  citizen-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix apps/web && npm ci --prefix apps/admin
+      - run: npm test --prefix apps/web
+      - run: npm run build --prefix apps/web && npm run build --prefix apps/admin
+      - run: cd apps/web && npx playwright install --with-deps chromium
+      - name: Browser acceptance with offline fixtures
+        run: |
+          npm run preview --prefix apps/web -- --port 4175 &
+          npm run preview --prefix apps/admin -- --port 4176 &
+          export CHROME_PATH=$(cd apps/web && node --input-type=module -e "import { chromium } from '@playwright/test'; process.stdout.write(chromium.executablePath())")
+          export CITIZEN_TEST_URL=http://127.0.0.1:4175 ADMIN_TEST_URL=http://127.0.0.1:4176
+          npm run test:e2e --prefix apps/web
+
   flutter:
     runs-on: ubuntu-latest
     defaults:

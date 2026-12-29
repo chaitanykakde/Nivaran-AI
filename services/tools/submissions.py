@@ -95,7 +95,7 @@ def submit(db, order, note, *, answers=None, brief_version=None):
 
         if not db.execute(
             """SELECT 1 FROM incident_work_orders WHERE incident_id=%s AND work_round=%s
-               AND status NOT IN ('WORK_COMPLETED','WAIVED','VERIFIED_PASS')""",
+               AND superseded_by IS NULL AND status NOT IN ('WORK_COMPLETED','WAIVED','VERIFIED_PASS')""",
             (iid, event.work_round),
         ).fetchone():
             mark_ready_for_approval(db, iid)

@@ -50,6 +50,13 @@ def _assess(row, before, after, fixture):
     eligible=[photo for photo in after if not cutoff or photo["uploaded_at"]>cutoff]
     images=tuple(jpeg_for_judge(storage.read(photo["storage_key"]))
                  for photo in before[:1]+eligible[:1]) if visual else ()
+    from services.tools.task_ownership import enabled as strengthened
+    if strengthened() and visual and before and eligible:
+        from agents.judge.evidence import visual_findings
+        findings=visual_findings(storage.read(before[0]["storage_key"]),storage.read(eligible[0]["storage_key"]))
+        if findings:
+            result=_revision("An officer should review whether these photos show a fresh repair at the same place.")
+            return result.model_copy(update={"requires_human_review":True,"evidence_findings":list(findings)}), Usage("deterministic-precheck",None,None)
     items = [item.model_dump() for item in checklist]
     if not visual:
         for item in items:
@@ -61,6 +68,10 @@ def _assess(row, before, after, fixture):
                         images=images,fixture=fixture)
     if verdict.verdict=="PASS" and (verdict.confidence<.85 or set(verdict.matched_items)!={item.id for item in checklist}):
         verdict=_revision("The evidence does not support every required checklist item at the verification threshold.")
+    if strengthened() and visual and verdict.location_match != "SUPPORTED":
+        verdict=verdict.model_copy(update={"verdict":"REVISION_REQUESTED","requires_human_review":True,
+                  "evidence_findings":["LOCATION_UNCERTAIN" if verdict.location_match != "MISMATCH" else "LOCATION_MISMATCH"],
+                  "mismatch_reason":"An officer needs to confirm that the evidence shows this location."})
     return verdict,usage
 
 
@@ -155,7 +166,7 @@ def advance_verified_incident(db, incident, *, previously_verified=False):
         return False
     orders = db.execute(
         """SELECT status, is_redacted, completion_note FROM incident_work_orders
-           WHERE incident_id=%s AND work_round=%s ORDER BY id""", (iid, incident["work_round"]),
+           WHERE incident_id=%s AND work_round=%s AND superseded_by IS NULL ORDER BY id""", (iid, incident["work_round"]),
     ).fetchall()
     if not orders or any(order["status"] != "VERIFIED_PASS" or order["is_redacted"] for order in orders):
         return False
@@ -166,9 +177,10 @@ def advance_verified_incident(db, incident, *, previously_verified=False):
 
 def _apply(db,incident,order,event,verdict,usage,note,failed):
     iid=event.incident_id
-    rejected=bool(verdict and verdict.verdict=="REVISION_REQUESTED")
+    manual=bool(verdict and verdict.requires_human_review)
+    rejected=bool(verdict and verdict.verdict=="REVISION_REQUESTED" and not manual)
     attempts=order["verification_attempts"]+int(rejected)
-    state="REVISION_REQUESTED" if rejected else "VERIFIED_PASS" if verdict else "WORK_COMPLETED"
+    state="WORK_COMPLETED" if manual else "REVISION_REQUESTED" if rejected else "VERIFIED_PASS" if verdict else "WORK_COMPLETED"
     db.execute(
         """UPDATE incident_work_orders SET status=%s,verification_attempts=%s,completion_note=%s,
            verified_at=CASE WHEN %s='VERIFIED_PASS' THEN now() ELSE NULL END,updated_at=now() WHERE id=%s""",
@@ -182,15 +194,18 @@ def _apply(db,incident,order,event,verdict,usage,note,failed):
     if verdict:
         stage = "judge.evidence_precheck" if usage.model == "deterministic-precheck" else "judge.apply"
         confidence = None if stage == "judge.evidence_precheck" else verdict.confidence
-        audit(db,iid,stage,usage,confidence,verdict.mismatch_reason or "Required checklist items matched",decision=verdict.verdict,public_explanation=verdict.public_explanation)
+        audit(db,iid,stage,usage,confidence,verdict.mismatch_reason or "Required checklist items matched",decision="HUMAN_REVIEW" if manual else verdict.verdict,public_explanation=verdict.public_explanation)
     elif failed:
         audit(db,iid,"judge.degraded",usage,None,"Automated verification was unavailable. Addressal must verify the submission.",decision="HUMAN_REVIEW")
+    if manual:
+        db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',updated_at=now() WHERE incident_id=%s",(iid,))
+        db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',human_review=true,routing_reason_code='EVIDENCE_REVIEW' WHERE incident_id=%s AND NOT is_historical",(iid,))
     if rejected:
         db.execute("UPDATE incidents SET updated_at=now() WHERE incident_id=%s",(iid,))
         return
     remaining=db.execute(
         """SELECT status FROM incident_work_orders WHERE incident_id=%s AND work_round=%s
-           AND status NOT IN ('VERIFIED_PASS','WAIVED')""",(iid,event.work_round),
+           AND superseded_by IS NULL AND status NOT IN ('VERIFIED_PASS','WAIVED')""",(iid,event.work_round),
     ).fetchall()
     if not remaining and advance_verified_incident(db, incident):
         return

@@ -865,3 +865,23 @@ def citizen_reply(gid: str, req: CitizenMessage, request: Request):
             (thread["incident_id"],gid,thread["work_order_id"],thread["relay_alias"],scrub_text(req.body)),
         )
         return {"sent":True}
+
+
+class ReassignTask(BaseModel):
+    department_id: str = Field(pattern=r'^D[0-9]{3}$')
+    reason: str = Field(min_length=10,max_length=1500)
+
+
+@router.post('/api/officer/incidents/{code}/tasks/{order_id}/reassign')
+def reassign_task(code: str, order_id: UUID, req: ReassignTask, p: P):
+    from services.tools import task_ownership
+    if not task_ownership.enabled():
+        raise HTTPException(404,'Task reassignment is disabled')
+    with _connect() as db:
+        incident=desk.central_incident(db,code,p,write=True)
+        order=db.execute('SELECT * FROM incident_work_orders WHERE id=%s AND incident_id=%s FOR UPDATE',(order_id,incident['incident_id'])).fetchone()
+        if not order:
+            raise HTTPException(404,'Task not found')
+        result=task_ownership.move(db,incident,order,req.department_id,req.reason)
+        desk.audit(db,incident,p,'task_reassignment',work_order_id=str(order_id),department_id=req.department_id,blocked=result['blocked'])
+        return result

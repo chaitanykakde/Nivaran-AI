@@ -47,9 +47,9 @@ test("private citizen tracking shows service and owner deadlines with escalation
   const panel = page.getByRole("region", { name: "Escalation ownership" });
   await expect(panel).toContainText("senior officer");
   await expect(panel).toContainText("Service deadline");
-  await expect(panel).toContainText("Current owner deadline");
-  await expect(panel).toContainText("Human intervention is required");
-  await expect(panel).toContainText("1 updates delivered");
+  await expect(panel).toContainText("Officer’s response due");
+  await expect(panel).toContainText("An officer needs to review this now");
+  await expect(panel).toContainText("1 updates are available");
 });
 
 test("officer inbox shows delivered notifications and failed delivery without inventing success", async ({
@@ -128,15 +128,22 @@ test("officer inbox shows delivered notifications and failed delivery without in
       "/addressal/escalations",
   );
   await expect(
-    page.getByRole("heading", { name: "Escalation ownership", exact: true }),
+    page.getByRole("heading", {
+      name: "Responsibility and deadlines",
+      exact: true,
+    }),
   ).toBeVisible();
-  await expect(page.getByText("FAILED", { exact: false })).toBeVisible();
+  await expect(
+    page.getByText("Needs attention", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: gid, exact: true }).click();
   await expect(
-    page.getByText("Owner: Demo senior officer — Road Inspection Cell"),
+    page.getByText("Sample senior officer — Road Inspection Cell"),
   ).toBeVisible();
   await expect(
-    page.getByText("Senior deadline missed.", { exact: false }),
+    page.getByText("The senior officer’s deadline has passed.", {
+      exact: false,
+    }),
   ).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -36,6 +36,7 @@ export type Draft = PolicyDraftMetadata & {
   status: string;
   citizen_message?: string;
   questions?: string[];
+  reminders?: string[];
   intent?: string;
   ui_actions?: Array<{
     type?: string;
@@ -365,6 +366,29 @@ export class CitizenApi {
       `/api/intake/session/${encodeURIComponent(draft.draft_id)}`,
       undefined,
       { query: { stream_token: draft.stream_token || "" } },
+    );
+  }
+  recoverStart(operation: {
+    message_id: string;
+    access_token: string;
+    channel: string;
+  }) {
+    const { message_id, access_token, channel } = operation;
+    return this.request<Draft>("/api/intake/session/recover-start", {
+      message_id,
+      access_token,
+      channel,
+    });
+  }
+  submitRecoverable(operation: {
+    draft_id: string;
+    stream_token: string;
+    recovery_token: string;
+  }) {
+    return this.request<Receipt>(
+      `/api/intake/session/${operation.draft_id}/submit`,
+      { recovery_token: operation.recovery_token },
+      { headers: { Authorization: `Bearer ${operation.stream_token}` } },
     );
   }
   confirm(draft: Draft) {

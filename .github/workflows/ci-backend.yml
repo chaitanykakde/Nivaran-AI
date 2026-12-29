@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "municipal-grievance-mcp/**"
+      - "agents/**"
       - "services/**"
       - "packages/**"
       - "scripts/**"
@@ -12,6 +13,7 @@ on:
   pull_request:
     paths:
       - "municipal-grievance-mcp/**"
+      - "agents/**"
       - "services/**"
       - "packages/**"
       - "scripts/**"
@@ -45,7 +47,7 @@ jobs:
         run: |
           pip install ./packages/contracts ./packages/catalog ./packages/db \
             fastapi uvicorn websockets "psycopg[binary]" boto3 httpx httpx2 \
-            langgraph redis python-multipart pyyaml pytest pytest-asyncio
+            langgraph redis python-multipart pyyaml pytest pytest-asyncio pillow
           pip install -r municipal-grievance-mcp/requirements.txt
       # Offline and deterministic: conftest.py forces mock LLM/embeddings and no AWS.
       - name: Tests

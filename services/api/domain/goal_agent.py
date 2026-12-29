@@ -182,7 +182,7 @@ def _system_prompt() -> str:
         "intent=OUT_OF_JURISDICTION. Do NOT file a ticket and do NOT invent a Nanded taluka. Politely explain that Nivaran-AI only serves "
         "Nanded district's 16 talukas, suggest reporting on Maharashtra's Aaple Sarkar portal (grievances.maharashtra.gov.in), their local "
         "municipal corporation portal, or CPGRAMS (pgportal.gov.in), and note that if the issue is actually inside Nanded they can share the Nanded taluka.\n"
-        "- Non-municipal / out-of-scope issue with NO real match in the 30 civic categories (e.g. private home Wi-Fi/broadband/ISP outage, mobile SIM network, "
+        "- Non-municipal / out-of-scope issue with NO real match in the currently active civic categories (e.g. private home Wi-Fi/broadband/ISP outage, mobile SIM network, "
         "private bank/e-commerce/personal dispute) -> intent=OUT_OF_SCOPE. NEVER force-fit an unrelated category like C015 Gram Panchayat for a private internet issue! "
         "Politely explain what Nanded civic issues Nivaran-AI handles (water supply, roads/potholes, streetlights, drainage, solid waste, public health, schools, parks, "
         "revenue/certificates, safety/harassment) and suggest the right place (e.g. their ISP / TRAI / National Consumer Helpline / CPGRAMS).\n"
@@ -203,11 +203,11 @@ def _system_prompt() -> str:
         "'Are you at the spot right now? You can tap Share Current Location below, or just type the area or a nearby landmark.'\n"
         "- NEVER call request_supporting_images and request_current_location in the same turn.\n"
         "- ONLY AFTER issue + taluka + 1 concrete spot are complete: if images_prompted=false, images_skipped=false, "
-        "attachment_count=0, and NOT a sensitive/emergency category (C010, C017, C018, C026, C030), call request_supporting_images (max_files=3), "
+        "attachment_count=0, and not flagged sensitive, identity-hiding or urgent under the active guidelines, call request_supporting_images (max_files=3), "
         "then STOP calling tools and ask once if they'd like to attach up to 3 optional photos or tap Skip to review and submit. "
         "Do NOT tell them to 'tap Confirm' in the same turn that you ask for photos!\n"
         "- If the citizen skips photos / says no / nahi / नको / skip, OR has attached photos and is ready to review, OR for sensitive/emergency "
-        "fast-track (C010, C017, C018, C026, C030): call prepare_confirmation_card and present the clean review summary. "
+        "fast-track (as identified by the active guidelines): call prepare_confirmation_card and present the clean review summary. "
         "If the citizen clearly declines during the active photo offer, set images_skipped=true using update_draft. "
         "Apply any location or issue correction in their message before review.\n"
         "- If asked for the taluka and the citizen says they do not know or asks to proceed, set needs_location_triage=true, location_confidence=LOW, "
@@ -464,7 +464,14 @@ class GoalIntakeAgent:
     def _prompt(self, draft: DraftRecord, scrubbed_turn: str, toolbox: IntakeToolbox) -> str:
         lister = getattr(toolbox.repo, "list_attachments_for_draft", None)
         attachment_count = len(lister(draft.draft_id)) if callable(lister) else 0
+        from nivaran_catalog.live_policy import current
+        from domain.policy_intake import apply
+        engine=current()
+        effective=apply(draft,engine) if engine else None
         state = {
+            "active_policy_version":engine.version if engine else "V1",
+            "active_category_count":len(toolbox.catalog.categories),
+            "effective_policy":effective.model_dump(mode="json") if effective else None,
             "draft_id": draft.draft_id,
             "intent": draft.intent,
             "primary_category_id": draft.category_id,
@@ -493,7 +500,7 @@ class GoalIntakeAgent:
             "recent_dialogue": list(draft.ext_metadata.get("dialogue") or [])[-8:],
             "tool_results": toolbox.log[-8:],
         }
-        return _system_prompt() + "\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
+        return _system_prompt() + "\nUse STATE.effective_policy for the responsible department, required details and privacy. It includes active local rules and takes precedence over a category default. Never invent categories outside the current search tool results.\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
 
     def _last_card(self, toolbox: IntakeToolbox) -> dict[str, Any] | None:
         for entry in reversed(toolbox.log):

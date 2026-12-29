@@ -277,11 +277,16 @@ class EnrichmentPipeline:
             )
         if metrics:
             recurrence, workload = (future.result(timeout=2) for future in metrics)
+            from services.tools.task_ownership import enabled as stronger_review
+            if stronger_review():
+                from incident_metrics import cited_recurrence
+                recurrence=cited_recurrence(decision.category_id,taluka_id,to_pgvector_literal(vector) if vector else None,
+                                            EMBEDDING_VERSION,record.get("broad_location_locality"))
             snapshot = {**recurrence, **workload, "sla_days": decision.sla_days}
             conn.execute(
                 """UPDATE incidents SET recurrence_count=%s,is_chronic_hotspot=%s,
                    enrichment_snapshot=%s::jsonb,enriched_at=now() WHERE incident_id=%s""",
-                (recurrence["recurrence_count"],recurrence["recurrence_count"]>=3,json.dumps(snapshot),incident_uuid),
+                (recurrence["recurrence_count"],recurrence["recurrence_count"]>=3,json.dumps(snapshot,default=str),incident_uuid),
             )
         payload = {
             "schema_version": "1.0",

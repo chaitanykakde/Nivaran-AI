@@ -241,7 +241,7 @@ function DeskLayout({ central }: { central: boolean }) {
         {!central && <span className="desk-scope"><LockKeyhole size={13} /> Department scoped · {session?.taluka_scope ? talukaName(session.taluka_scope) : 'All talukas'}</span>}
       </div>
       {central && <NavLink to="/addressal/policies">Policy updates</NavLink>}
-      <NavLink to={central ? '/addressal/escalations' : '/resolver/escalations'}>Escalations and notifications</NavLink>
+      <NavLink to={central ? '/addressal/escalations' : '/resolver/escalations'}>Follow-up and deadlines</NavLink>
       <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
         <NavLink to={central ? "/addressal/official-notices" : "/resolver/official-notices"}><span><Inbox size={17}/>Official notices</span></NavLink>
         {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
@@ -459,11 +459,12 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
           Review submission manually
         </button>}
     </div>}
+    {i.routing_lane==='HUMAN_QUEUE' && data.orders.filter(w=>['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED','RETURNED'].includes(w.status)).map(w=><section className="desk-notice" key={w.id}><p>{deptName(w.department_id)} · {fmt(w.status)}</p><button onClick={()=>action(`tasks/${w.id}/reassign`,'Choose the right team for this task','Reassign this task',<>{deptField()}<TextField label="Why does this task need a different team?"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Reassign this task</button></section>)}
     <div className="desk-actions desk-toolbar">
       {centralReview && !data.orders.length && <button className="desk-primary" onClick={()=>action('dispatch','Issue department work order','Dispatch',<>{deptField()}<TextField label="Field instructions"/><label className="desk-check"><input type="checkbox" name="redacted" defaultChecked={i.protected}/> Redacted task</label></>,f=>({department_id:str(f,'department'),instructions:str(f,'note'),is_redacted:f.has('redacted')}))}>Assign department</button>}
       {i.trace_url && <a className="desk-button" href={i.trace_url} target="_blank" rel="noreferrer">View live AI trace <ExternalLink size={14}/></a>}
       {i.routing_lane==='AI_LANE' && ['OPEN','IN_REVIEW','WAITING_ON_DEPT','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) && <button onClick={()=>action('takeover','Take over incident','Move to human queue',<TextField label="Reason"/>,f=>({reason:str(f,'note')}))}>Take over to human queue</button>}
-      {i.routing_lane==='HUMAN_QUEUE' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) && <button onClick={()=>action('transfer','Transfer department','Return to central review',<>{deptField()}<TextField label="Transfer reason"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Transfer department · {i.transfer_count ?? 0}/2</button>}
+      {!data.orders.length && i.routing_lane==='HUMAN_QUEUE' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) && <button onClick={()=>action('transfer','Transfer department','Return to central review',<>{deptField()}<TextField label="Transfer reason"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Transfer department · {i.transfer_count ?? 0}/2</button>}
       {i.remaining_hours!=null && i.remaining_hours>0 && i.sla_risk!=='ON_TRACK' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) &&
         <button onClick={()=>deskApi(token,`${path}/sla-reminder`,{}).then(()=>setNotice('Escalation reminder recorded in the audit.')).catch(e=>setNotice(e.message))}>Send escalation reminder</button>}
       {['RESOLVED_PENDING_ACK','RESOLVED','CLOSED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) &&

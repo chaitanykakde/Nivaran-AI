@@ -28,9 +28,10 @@ export function PolicyFields({
         void save(answers);
       }}
     >
-      <h3>Additional details · {policy.policy_version}</h3>
+      <h3>A few more details</h3>
       <p>
-        These details help the officer apply the current policy to your report.
+        These answers help the officer understand what happened and arrange the
+        right help.
       </p>
       {fields.map((field) => {
         const value = answers[field.field_id];

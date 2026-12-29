@@ -459,6 +459,7 @@ class DraftService:
                    if draft.status == DraftStatus.AWAITING_CONFIRM else (questions[0] if questions else None))
         return DraftSessionResponse(
             draft_id=draft.draft_id,
+            reminders=getattr(self._repo,"draft_reminders",lambda draft_id:[])(draft.draft_id),
             status=draft.status,
             loop_round=draft.loop_round,
             stream_token=stream_token,
@@ -526,10 +527,14 @@ class DraftService:
         if existing is not None:
             if existing.citizen_id != citizen_id:
                 raise DraftServiceError("Message ID already in use", 409)
-            return self._to_response(existing, stream_token=None)
+            if req.draft_access_token:
+                from nivaran_contracts import verify_token
+                if not existing.stream_token_hash or not verify_token(req.draft_access_token,existing.stream_token_hash):
+                    raise DraftServiceError("This message belongs to a different saved draft",403)
+            return self._to_response(existing, stream_token=req.draft_access_token)
 
         now = self._now()
-        raw_token = generate_token()
+        raw_token = req.draft_access_token or generate_token()
         language = detect_intake_language(req.text, req.language_code)
         draft = DraftRecord(
             draft_id=str(uuid.uuid4()),
@@ -560,7 +565,17 @@ class DraftService:
         if self._intake_agent is None:
             self._recompute_slots(draft, latest_text=req.text)
 
-        self._repo.create_draft(draft)
+        try:
+            self._repo.create_draft(draft)
+        except Exception as exc:
+            from psycopg.errors import UniqueViolation
+            if not isinstance(exc,UniqueViolation):
+                raise
+            existing=self._repo.get_draft_by_idempotency(idempotency_key)
+            from nivaran_contracts import verify_token
+            if not existing or not req.draft_access_token or not verify_token(req.draft_access_token,existing.stream_token_hash or ""):
+                raise DraftServiceError("A saved draft already uses this message. Please reopen it.",409) from None
+            return self._to_response(existing,stream_token=req.draft_access_token)
         self._audit_intake_turn("draft.started", draft)
         return self._to_response(draft, stream_token=raw_token)
 
@@ -1034,7 +1049,7 @@ class DraftService:
         self._audit("draft.location_review_requested", draft_id=draft.draft_id)
         return self._to_response(draft)
 
-    def confirm(self, draft: DraftRecord) -> ConfirmCommitResponse:
+    def confirm(self, draft: DraftRecord, *, recovery_token: str | None = None) -> ConfirmCommitResponse:
         if draft.status == DraftStatus.SUBMITTED and draft.draft_id in self._confirm_cache:
             return self._confirm_cache[draft.draft_id]
         from .policy_intake import apply
@@ -1140,7 +1155,7 @@ class DraftService:
                 "location_source": draft.location_source,
             },
         )
-        raw_receipt = generate_token()
+        raw_receipt = recovery_token or generate_token()
         if engine:
             from dataclasses import asdict
             from nivaran_catalog.live_policy import assess

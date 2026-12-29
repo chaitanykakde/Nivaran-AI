@@ -31,7 +31,7 @@ echo "==> Writing PgBouncer/Redis/neural runtime env"
 python3 "${APP_DIR}/infra/docker/write_runtime_env.py"
 
 echo "==> Stopping app containers to free RAM for the image build"
-$COMPOSE stop api worker routing outbox reembed sla resolution || true
+$COMPOSE stop api worker routing outbox reembed sla resolution planner judge || true
 
 echo "==> Building image"
 $COMPOSE build api
@@ -39,12 +39,14 @@ $COMPOSE build api
 echo "==> Starting Redis + PgBouncer"
 $COMPOSE up -d redis pgbouncer
 
-echo "==> Applying DB migrations + seed against RDS (DDL bypasses transaction pool)"
+echo "==> Applying additive DB migrations (DDL bypasses transaction pool)"
 RDS_URL=$(grep '^DATABASE_URL=' "${APP_DIR}/.env" | cut -d= -f2-)
 docker run --rm --env-file "${APP_DIR}/.env" -e DATABASE_URL="$RDS_URL" -e PGBOUNCER=0 \
   nivaran-backend:latest python packages/db/migrate.py
-docker run --rm --env-file "${APP_DIR}/.env" -e DATABASE_URL="$RDS_URL" -e PGBOUNCER=0 \
-  nivaran-backend:latest python packages/seed-data/seed.py
+if [ "${SEED_EMPTY_DATABASE:-0}" = "1" ]; then
+  docker run --rm --env-file "${APP_DIR}/.env" -e DATABASE_URL="$RDS_URL" -e PGBOUNCER=0 \
+    nivaran-backend:latest python scripts/seed_empty_database.py
+fi
 
 echo "==> Ensuring Super Admin read-only DB role"
 docker run --rm --user root --env-file "${APP_DIR}/.env" -e RDS_DATABASE_URL="$RDS_URL" -v "${APP_DIR}:/opt/nivaran" \

@@ -130,7 +130,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/grievances" icon={FileWarning} label={t.nav.grievances} onClick={onNavigate} />
         <NavItem to="/cases" icon={Archive} label={t.nav.cases} onClick={onNavigate} />
         <NavItem to="/activity" icon={ScrollText} label={t.nav.logs} onClick={onNavigate} />
-        <NavItem to="/escalations" icon={ScrollText} label="Escalations" />
+        <NavItem to="/escalations" icon={ScrollText} label="Follow-up" />
         <NavItem to="/policies" icon={ScrollText} label="Policy updates" />
         <NavItem to="/settings" icon={Settings} label={t.nav.settings} onClick={onNavigate} />
       </nav>

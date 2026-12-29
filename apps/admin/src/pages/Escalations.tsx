@@ -1,60 +1,41 @@
 import { useEffect, useState } from 'react'
+import { Bell, Clock3, UserCheck, AlertCircle } from 'lucide-react'
 import { API_BASE } from '../lib/config'
 import { useAuth } from '../lib/auth'
 
-type Notification = { notification_id: string; grievance_id: string; department_id: string; level: string; kind: string; level_due_at: string; delivered_at: string }
-type Timeline = { grievance_id: string; display_name: string; level: string; service_due_at: string; level_due_at: string; policy_version: string; intervention_required: boolean; history: Array<{ event_id: string; kind: string; to_level: string; occurred_at: string; level_due_at: string }> }
-const date = (value: string) => new Date(value).toLocaleString()
+type Notice = { notification_id:string;grievance_id:string;department_id:string;level:string;kind:string;level_due_at:string;delivered_at:string }
+type Delivery = {event_id:string;grievance_id:string;status:string;retry_count:number}
+type Timeline = {grievance_id:string;display_name:string;level:string;service_due_at:string;level_due_at:string;policy_version:string;intervention_required:boolean;history:Array<{event_id:string;kind:string;to_level:string;occurred_at:string;level_due_at:string}>}
+const date=(value:string)=>new Date(value).toLocaleString()
+const owner=(level:string)=>({DUTY:'Assigned officer',SUPERVISOR:'Supervisor',SENIOR:'Senior officer'}[level]||'Officer')
+const update=(kind:string)=>({DUTY_ASSIGNED:'An officer has been assigned',ADVANCED:'Responsibility moved to the next officer',INTERVENTION_REQUIRED:'Senior officer action is overdue',POLICY_UPDATED:'Guidelines and deadlines updated',RECONCILED:'Earlier deadline recorded'}[kind]||'Complaint updated')
 
 export default function Escalations() {
-  const { session } = useAuth()
-  const central = session?.role !== 'OFFICER'
-  const [notifications, setNotifications] = useState<Notification[]>([])
-  const [deliveries, setDeliveries] = useState<Array<{ event_id: string; grievance_id: string; status: string; retry_count: number }>>([])
-  const [id, setId] = useState('')
-  const [timeline, setTimeline] = useState<Timeline | null>(null)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function request(path: string) {
-    const response = await fetch(`${API_BASE}/api/officer/escalations${path}`, { headers: { Authorization: `Bearer ${session?.token}` } })
-    const body = await response.json()
-    if (!response.ok) throw new Error(body.detail || 'Unable to load escalation information')
-    return body
+  const {session}=useAuth()
+  const central=session?.role!=='OFFICER'
+  const [notices,setNotices]=useState<Notice[]>([])
+  const [deliveries,setDeliveries]=useState<Delivery[]>([])
+  const [id,setId]=useState('')
+  const [timeline,setTimeline]=useState<Timeline|null>(null)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  async function request(path:string) {
+    const response=await fetch(`${API_BASE}/api/officer/escalations${path}`,{headers:{Authorization:`Bearer ${session?.token}`}})
+    const body=await response.json();if(!response.ok)throw new Error(body.detail||'We could not load these updates. Please try again.');return body
   }
-  async function refresh() {
-    setBusy(true); setError('')
-    try {
-      setNotifications((await request('/notifications')).notifications)
-      if (central) setDeliveries((await request('/delivery-status')).deliveries)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Request failed') }
-    finally { setBusy(false) }
-  }
-  useEffect(() => { void refresh(); const timer = window.setInterval(() => { void refresh() }, 15000); return () => window.clearInterval(timer) }, [session?.token])
-  return <main className="p-6 space-y-5">
-    <h1 className="text-2xl font-semibold">Escalation ownership</h1>
-    <p>Duty officer → supervisor → senior officer. The original service deadline stays visible alongside the current owner’s deadline.</p>
-    <p>Demo owner labels identify responsibility. Access follows the existing department, taluka and protected-report permissions.</p>
-    <button className="rounded border px-4 py-2" disabled={busy} onClick={() => void refresh()}>Refresh notifications</button>
-    {error && <p role="alert">{error}</p>}
-    <form className="flex gap-3" onSubmit={e => { e.preventDefault(); setBusy(true); setError(''); setTimeline(null); void request('/'+encodeURIComponent(id.trim())).then(setTimeline).catch(e => setError(e.message)).finally(() => setBusy(false)) }}>
-      <label>Grievance ID <input required value={id} placeholder="GRV-2026-000001" onChange={e => setId(e.target.value)} className="border rounded p-2" /></label>
-      <button className="rounded border px-4 py-2" disabled={busy}>Show ownership timeline</button>
-    </form>
-    {timeline && <section className="border rounded p-4 space-y-2">
-      <h2 className="font-semibold">{timeline.grievance_id} · {timeline.level}</h2>
-      <p>Owner: {timeline.display_name}</p><p>Policy: {timeline.policy_version}</p>
-      <p>Service deadline: {date(timeline.service_due_at)}</p><p>Current level deadline: {date(timeline.level_due_at)}</p>
-      {timeline.intervention_required && <p role="alert">Senior deadline missed. Human intervention is required; senior responsibility is retained.</p>}
-      <ol>{timeline.history.map(event => <li key={event.event_id} className="border-t py-2">{date(event.occurred_at)} · {event.kind.replace(/_/g,' ')} · {event.to_level} · Due {date(event.level_due_at)}</li>)}</ol>
+  async function refresh(){setBusy(true);setError('');try{setNotices((await request('/notifications')).notifications);if(central)setDeliveries((await request('/delivery-status')).deliveries)}catch(e){setError(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}}
+  async function lookup(value:string){setBusy(true);setError('');setTimeline(null);try{setTimeline(await request('/'+encodeURIComponent(value.trim())))}catch(e){setError(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}}
+  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),15000);return()=>window.clearInterval(timer)},[session?.token])
+  return <main className="release-page" aria-busy={busy}>
+    <header className="release-header"><span className="release-kicker">Complaint follow-up</span><h1>Responsibility and deadlines</h1><p>See who needs to act next, when their response is due, and which updates have reached the complaint inbox.</p></header>
+    <div className="release-stats"><section><Bell size={22}/><div><small>Updates delivered</small><strong>{notices.length}</strong></div></section>{central&&<section><AlertCircle size={22}/><div><small>Delivery needs attention</small><strong>{deliveries.filter(item=>item.status==='FAILED').length}</strong></div></section>}<section><UserCheck size={22}/><div><small>Responsibility moves through</small><strong>Officer → Supervisor → Senior</strong></div></section></div>
+    {error&&<div className="release-alert" role="alert">{error}</div>}
+    <section className="release-card"><h2>Find a complaint</h2><p>Use the complaint number to view its current officer and full follow-up history.</p><form className="release-form" onSubmit={e=>{e.preventDefault();void lookup(id)}}><label>Complaint number<input required value={id} placeholder="GRV-2026-000001" onChange={e=>setId(e.target.value)}/></label><div className="release-actions"><button className="release-primary" disabled={busy}>View follow-up history</button><button type="button" disabled={busy} onClick={()=>void refresh()}>Refresh updates</button></div></form></section>
+    {timeline&&<section className="release-card"><div className="release-section-heading"><UserCheck size={22}/><div><h2>{timeline.grievance_id}</h2><p>{owner(timeline.level)} is responsible now.</p></div></div><p><strong>{timeline.display_name.replace('Demo ','Sample ')}</strong></p><p className="release-note">These sample positions describe responsibility. Staff access still follows the existing department permissions.</p><div className="release-stats"><section><Clock3 size={22}/><div><small>Service deadline</small><strong>{date(timeline.service_due_at)}</strong></div></section><section><Clock3 size={22}/><div><small>Current officer’s deadline</small><strong>{date(timeline.level_due_at)}</strong></div></section></div>
+      {timeline.intervention_required&&<div className="release-alert" role="status">The senior officer’s deadline has passed. Human intervention is required. Responsibility stays with the senior officer.</div>}
+      <h2>Follow-up history</h2><ol className="release-timeline">{timeline.history.map(event=><li key={event.event_id}><time>{date(event.occurred_at)}</time><strong>{update(event.kind)}</strong><p>{owner(event.to_level)} · Response due {date(event.level_due_at)}</p></li>)}</ol>
     </section>}
-    <section><h2 className="font-semibold">Delivered in-app notifications</h2>
-      {!notifications.length && <p>No notifications in your scope.</p>}
-      <div className="overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{['Report','Department','Owner level','Update','Level deadline','Delivered'].map(label => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{notifications.map(item => <tr className="border-t" key={item.notification_id}><td className="p-2"><button onClick={() => { setId(item.grievance_id); setError(''); setTimeline(null); void request('/'+item.grievance_id).then(setTimeline).catch(e => setError(e.message)) }}>{item.grievance_id}</button></td><td>{item.department_id}</td><td>{item.level}</td><td>{item.kind.replace(/_/g,' ')}</td><td>{date(item.level_due_at)}</td><td>{date(item.delivered_at)}</td></tr>)}</tbody></table></div>
-    </section>
-    {central && <section><h2 className="font-semibold">Notification delivery status</h2>
-      <p>Delivered means saved in the scoped in-app inbox. Failed deliveries remain visible for investigation.</p>
-      <ul>{deliveries.map(item => <li key={item.event_id}>{item.grievance_id} · {item.status} · Attempts retried: {item.retry_count}</li>)}</ul>
-    </section>}
+    <section className="release-card"><h2>Complaint inbox updates</h2><p>These updates have been saved in the relevant officer and citizen inboxes.</p>{!notices.length?<p className="release-empty">You have no updates to review.</p>:<div className="release-table-wrap"><table className="release-table"><thead><tr><th>Complaint</th><th>Responsible position</th><th>Update</th><th>Response due</th></tr></thead><tbody>{notices.map(item=><tr key={item.notification_id}><td><button onClick={()=>{setId(item.grievance_id);void lookup(item.grievance_id)}}>{item.grievance_id}</button></td><td>{owner(item.level)}</td><td>{update(item.kind)}</td><td>{date(item.level_due_at)}</td></tr>)}</tbody></table></div>}</section>
+    {central&&<section className="release-card"><h2>Updates waiting to reach an inbox</h2><p>Unsuccessful updates remain here for attention. Complaint ownership and deadlines stay recorded.</p>{!deliveries.some(item=>item.status!=='SENT')?<p className="release-success">All queued updates have reached their inboxes.</p>:deliveries.filter(item=>item.status!=='SENT').map(item=><p className="release-history-row" key={item.event_id}><strong>{item.grievance_id}</strong><span>{item.status==='FAILED'?'Needs attention':'Will try again shortly'}</span></p>)}</section>}
   </main>
 }

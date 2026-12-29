@@ -395,42 +395,50 @@ export default function Track({ lang }: { lang: Lang }) {
       {result?.escalation && (
         <section className="panel" aria-label="Escalation ownership">
           <h2>
-            Current responsibility: {result.escalation.level.toLowerCase()}{" "}
-            officer
+            Responsible now: {result.escalation.level.toLowerCase()} officer
           </h2>
           <p>
             Service deadline:{" "}
             {new Date(result.escalation.service_due_at).toLocaleString()}
           </p>
           <p>
-            Current owner deadline:{" "}
+            Officer’s response due:{" "}
             {new Date(result.escalation.level_due_at).toLocaleString()}
           </p>
           {["RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"].includes(
             result.status,
           ) && (
             <p>
-              Automatic escalation is paused while this report is completed or
-              awaiting your response.
+              Further deadline reminders are paused while this report is
+              completed or awaiting your response.
             </p>
           )}
           {result.escalation.intervention_required && (
             <p role="status">
-              The senior deadline was missed. Human intervention is required.
+              The senior officer’s deadline has passed. An officer needs to
+              review this now.
             </p>
           )}
           <ol>
             {result.escalation.history.map((event) => (
               <li key={event.event_id}>
                 {new Date(event.occurred_at).toLocaleString()} ·{" "}
-                {event.kind.replace(/_/g, " ").toLowerCase()} ·{" "}
-                {event.to_level.toLowerCase()}
+                {(
+                  {
+                    DUTY_ASSIGNED: "Officer assigned",
+                    ADVANCED: "Moved to the next responsible officer",
+                    POLICY_UPDATED: "Guidelines updated",
+                    INTERVENTION_REQUIRED: "Senior officer action needed",
+                    RECONCILED: "Earlier deadline recorded",
+                  } as Record<string, string>
+                )[event.kind] || "Update recorded"}{" "}
+                · {event.to_level.toLowerCase()}
               </li>
             ))}
           </ol>
           <p>
-            {result.escalation.notifications.length} updates delivered to your
-            private case inbox.
+            {result.escalation.notifications.length} updates are available in
+            your private complaint inbox.
           </p>
         </section>
       )}
