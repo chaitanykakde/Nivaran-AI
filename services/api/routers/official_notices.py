@@ -1,17 +1,22 @@
 """Addressal controls enqueue work. This API does not fetch or interpret documents."""
 from datetime import datetime, timezone
+from hashlib import sha256
+import re
 import os
 from typing import Annotated, Literal
 from uuid import UUID
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from psycopg.types.json import Jsonb
+from pydantic import Field, ValidationError
 
-from domain.incident_desk import central
-from guards.officer_auth import OfficerPrincipal, require_officer
-from nivaran_contracts.notices import NoticeSummary, ShortText
+from domain.incident_desk import central, department
+from guards.officer_auth import OfficerPrincipal, require_officer, require_officer_write
+from nivaran_contracts.notices import ADVISORY_DEPARTMENTS, LOCKED_CATEGORIES, NoticeSummary, ShortText, official_url
 from nivaran_contracts.verification import Contract
+from services.tools.notice_read import invalidate_notice_cache
 from security import scrub_text
 from .officer import _connect
 
@@ -26,35 +31,197 @@ def access(principal, *, write=False):
         raise HTTPException(404,"Official notices are disabled")
 
 
-def queue(db, trigger, principal, *, title=None, body=None):
+def queue(db, trigger, principal, *, title=None, body=None, source_id=None):
     result = db.execute(
-        """INSERT INTO notice_sync_runs(trigger,requested_by,upload_title,upload_body)
-           VALUES (%s,%s,%s,%s) RETURNING run_id,status""",
-        (trigger,principal.username,title,body),
+        """INSERT INTO notice_sync_runs(trigger,requested_by,upload_title,upload_body,requested_source_id)
+           VALUES (%s,%s,%s,%s,%s) RETURNING run_id,status""",
+        (trigger,principal.username,title,body,source_id),
     ).fetchone()
     return result
 
 
+def notice_scope(db, data, source, *, department_id=None, taluka_id=None):
+    start, end = data.window()
+    departments, scope = set(data.department_ids), set(data.taluka_scope)
+    catalog = db.execute(
+        "SELECT responsible_department_id FROM category_master WHERE category_id=ANY(%s)", (data.category_ids,),
+    ).fetchall()
+    if (not source["enabled"] or not data.is_citizen_relevant or not data.notice_type or not data.summary_en
+            or not departments or not scope or not start or not end or end <= datetime.now(timezone.utc)
+            or ("ALL" in scope and len(scope) != 1) or not catalog
+            or len(catalog) != len(set(data.category_ids))
+            or any(row["responsible_department_id"] not in departments for row in catalog)
+            or (source["source_kind"] != "UPLOAD" and not departments <= set(source["allowed_departments"]))
+            or (source["allowed_talukas"] and not scope <= set(source["allowed_talukas"]))
+            or (department_id and departments != {department_id})
+            or (taluka_id and scope != {taluka_id})):
+        raise HTTPException(422, "Use a valid date window and match the publishing department, categories, and taluka scope.")
+    return start, end
+
+
 @router.get("")
 def list_notices(p: Principal):
-    access(p)
+    scoped = p.role == "OFFICER"
+    if scoped:
+        department(p)
+        if os.getenv("NIVARAN_OFFICIAL_NOTICES") != "1":
+            raise HTTPException(404, "Official notices are disabled")
+    else:
+        access(p)
     with _connect() as db:
         notices = db.execute("""SELECT notice_id,run_id,source_id,title,notice_type,summary_en,citizen_next_steps,
-                                    department_ids,category_ids,taluka_scope,effective_from,valid_until,status,source_url
-                             FROM official_dept_notices ORDER BY created_at DESC LIMIT 100""").fetchall()
-        runs = db.execute("""SELECT run_id,trigger,status,summary,created_at,finished_at,upload_body IS NOT NULL AS has_upload
-                            FROM notice_sync_runs ORDER BY created_at DESC LIMIT 20""").fetchall()
-    return {"notices":notices,"runs":runs}
+                                    department_ids,category_ids,taluka_scope,effective_from,valid_until,source_url,
+                                    match_terms, auto_resolve_eligible AND status='ACTIVE'
+                                        AND effective_from<=now() AND valid_until>now() AS auto_resolve_eligible,
+                                    CASE WHEN status='ACTIVE' AND valid_until<=now() THEN 'EXPIRED'
+                                         WHEN status='ACTIVE' AND effective_from>now() THEN 'SCHEDULED'
+                                         ELSE status END AS status
+                             FROM official_dept_notices
+                             WHERE (NOT %s OR department_ids @> ARRAY[%s]::text[])
+                               AND (%s::text IS NULL OR taluka_scope && ARRAY[%s,'ALL']::text[])
+                             ORDER BY created_at DESC LIMIT 100""",
+                             (scoped, p.department_id, p.taluka_scope if scoped else None, p.taluka_scope)).fetchall()
+        runs = [] if scoped else db.execute("""SELECT run_id,trigger,status,summary,created_at,finished_at,upload_body IS NOT NULL AS has_upload
+                             FROM notice_sync_runs ORDER BY created_at DESC LIMIT 20""").fetchall()
+        sources = [] if scoped else db.execute(
+            """SELECT source_id,issuer FROM department_notice_sources
+               WHERE enabled AND source_kind='OFFICIAL' AND index_url IS NOT NULL ORDER BY issuer"""
+        ).fetchall()
+    return {"notices":notices,"runs":runs,"sources":sources}
+
+
+class DepartmentNotice(Contract):
+    summary: NoticeSummary
+    source_url: Annotated[str, Field(max_length=2048)]
+    match_terms: list[ShortText] = Field(min_length=1, max_length=12)
+
+
+def require_department_publisher(principal):
+    department(principal)
+    require_officer_write(principal)
+    if os.getenv("NIVARAN_OFFICIAL_NOTICES") != "1":
+        raise HTTPException(404,"Official notices are disabled")
+
+
+async def circular_bytes(file):
+    body = await file.read(UPLOAD_LIMIT+1)
+    if not body or len(body) > UPLOAD_LIMIT:
+        raise HTTPException(413,"Select a non-empty circular up to 5 MB")
+    if not body.startswith(b"%PDF-"):
+        try:
+            text = body.decode("utf-8")
+            if "\0" in text or file.content_type not in {"text/plain","application/octet-stream"}:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(415,"Select a PDF or UTF-8 text circular") from exc
+    return body
+
+
+@router.post("/department", status_code=201)
+def submit_department_notice(request: DepartmentNotice, p: Principal):
+    require_department_publisher(p)
+    return publish_department_notice(request, p)
+
+
+@router.post("/department/upload", status_code=201)
+async def upload_department_notice(p: Principal, notice: str = Form(...), file: UploadFile = File(...)):
+    require_department_publisher(p)
+    try:
+        request = DepartmentNotice.model_validate_json(notice)
+    except ValidationError as exc:
+        raise HTTPException(422, "Check the department notice fields.") from exc
+    body = await circular_bytes(file)
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(publish_department_notice, request, p, body)
+
+
+def publish_department_notice(request, p, body=None):
+    url = request.source_url.strip()
+    if not official_url(url):
+        raise HTTPException(422, "Use a registered official HTTPS notice link.")
+    summary = request.summary
+    terms = list(dict.fromkeys(
+        re.sub(r"[^\w\u0900-\u097f]+", " ", term.lower()).strip() for term in request.match_terms
+    ))
+    if any(len(term.split()) < 2 or len(term) > 100 for term in terms):
+        raise HTTPException(422, "Enter specific phrases of two or more words that identify this notice.")
+    key = f"department:{p.department_id}:{url}"
+    digest = sha256(repr((summary.model_dump(mode="json"), terms)).encode() + (body or b"")).hexdigest()
+    host = urlsplit(url).hostname
+    with _connect() as db:
+        source = db.execute(
+            """SELECT *, department_ids AS allowed_departments,taluka_ids AS allowed_talukas
+               FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
+               AND department_ids @> ARRAY[%s]::text[] AND allowed_hosts @> ARRAY[%s]::text[]
+               AND (cardinality(taluka_ids)=0 OR taluka_ids @> %s::text[])
+               ORDER BY allow_auto_resolution DESC,source_id LIMIT 1 FOR UPDATE""",
+            (p.department_id,host,summary.taluka_scope),
+        ).fetchone()
+        if not source:
+            raise HTTPException(422, "The notice link must belong to an enabled source registered for your department and area.")
+        start, end = notice_scope(db, summary, source, department_id=p.department_id, taluka_id=p.taluka_scope)
+        latest = db.execute(
+            """SELECT notice_id,status,content_sha256,revision FROM official_dept_notices
+               WHERE source_id=%s AND item_key=%s ORDER BY revision DESC LIMIT 1""", (source["source_id"],key),
+        ).fetchone()
+        if latest and latest["content_sha256"] == digest and latest["status"] != "PENDING_REVIEW":
+            return {"notice_id":latest["notice_id"],"status":latest["status"]}
+        run = db.execute(
+            """INSERT INTO notice_sync_runs(trigger,requested_by,status,started_at,finished_at,upload_title,upload_body)
+               VALUES ('UPLOAD',%s,'COMPLETE',now(),now(),%s,%s) RETURNING run_id""",
+            (p.username,scrub_text(summary.title),body),
+        ).fetchone()
+        eligible = bool(source["allow_auto_resolution"] and summary.citizen_next_steps
+                        and summary.notice_type != "FRAUD_ALERT"
+                        and not ADVISORY_DEPARTMENTS.intersection(summary.department_ids)
+                        and not LOCKED_CATEGORIES.intersection(summary.category_ids))
+        db.execute(
+            """UPDATE official_dept_notices SET status='SUPERSEDED',auto_resolve_eligible=false
+               WHERE source_id=%s AND item_key=%s AND status IN ('ACTIVE','PENDING_REVIEW')""",
+            (source["source_id"],key),
+        )
+        published = db.execute(
+            """INSERT INTO official_dept_notices
+               (source_id,item_key,revision,run_id,content_sha256,source_url,title,notice_type,summary_en,
+                citizen_next_steps,department_ids,category_ids,taluka_scope,effective_from,valid_until,match_terms,
+                auto_resolve_eligible,status)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ACTIVE')
+               RETURNING notice_id,status,auto_resolve_eligible""",
+            (source["source_id"],key,latest["revision"]+1 if latest else 1,run["run_id"],digest,url,
+             scrub_text(summary.title),summary.notice_type,scrub_text(summary.summary_en),
+             [scrub_text(step) for step in summary.citizen_next_steps],summary.department_ids,
+             summary.category_ids,summary.taluka_scope,start,end,terms,eligible),
+        ).fetchone()
+        db.execute(
+            """INSERT INTO audit_logs(actor,actor_type,actor_id,action,metadata)
+               VALUES ('HUMAN_OFFICER','HUMAN_OFFICER',%s,'notice.department_publish',%s)""",
+            (p.username,Jsonb({"notice_id":str(published["notice_id"]),"department_id":p.department_id,
+                              "auto_resolve_eligible":eligible})),
+        )
+    invalidate_notice_cache()
+    return published
+
+
+class SourceSync(Contract):
+    source_id: ShortText
 
 
 @router.post("/sync",status_code=202)
-def request_sync(p: Principal):
+def request_sync(p: Principal, request: SourceSync | None = None):
     access(p,write=True)
     with _connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(481602)")
+        source_id = request.source_id if request else None
+        if source_id and not db.execute(
+            """SELECT 1 FROM department_notice_sources WHERE source_id=%s AND enabled
+               AND source_kind='OFFICIAL' AND index_url IS NOT NULL""",(source_id,),
+        ).fetchone():
+            raise HTTPException(422,"Select an enabled official notice feed")
         pending=db.execute("""SELECT run_id,status FROM notice_sync_runs WHERE trigger='MANUAL'
-                              AND status IN ('QUEUED','RUNNING') ORDER BY created_at LIMIT 1""").fetchone()
-        return pending or queue(db,"MANUAL",p)
+                              AND status IN ('QUEUED','RUNNING') AND requested_source_id IS NOT DISTINCT FROM %s
+                              ORDER BY created_at LIMIT 1""",(source_id,)).fetchone()
+        return pending or queue(db,"MANUAL",p,source_id=source_id)
 
 
 @router.get("/runs/{run_id}/upload")
@@ -72,16 +239,7 @@ def download_circular(run_id: UUID,p: Principal):
 @router.post("/uploads",status_code=202)
 async def upload_circular(p: Principal,file: UploadFile=File(...),title: str=Form(...)):
     access(p,write=True)
-    body=await file.read(UPLOAD_LIMIT+1)
-    if not body or len(body)>UPLOAD_LIMIT:
-        raise HTTPException(413,"Select a non-empty circular up to 5 MB")
-    if not body.startswith(b"%PDF-"):
-        try:
-            text=body.decode("utf-8")
-            if "\0" in text or file.content_type not in {"text/plain","application/octet-stream"}:
-                raise ValueError
-        except ValueError as exc:
-            raise HTTPException(415,"Select a PDF or UTF-8 text circular") from exc
+    body = await circular_bytes(file)
     title=scrub_text(title.strip())[:300]
     if not title:
         raise HTTPException(422,"Enter a circular title")
@@ -101,7 +259,7 @@ def review_notice(notice_id: UUID, request: NoticeReview, p: Principal):
     with _connect() as db:
         db.execute("""SELECT s.source_id FROM department_notice_sources s
                       JOIN official_dept_notices n USING(source_id) WHERE n.notice_id=%s FOR UPDATE OF s""",(notice_id,))
-        row=db.execute("""SELECT n.*,s.enabled,s.source_kind,s.department_ids AS allowed_departments,
+        row=db.execute("""SELECT n.*,s.enabled,s.source_kind,s.allow_auto_resolution,s.allowed_hosts,s.department_ids AS allowed_departments,
                                  s.taluka_ids AS allowed_talukas FROM official_dept_notices n
                           JOIN department_notice_sources s USING(source_id)
                           WHERE notice_id=%s FOR UPDATE OF n""",(notice_id,)).fetchone()
@@ -118,20 +276,12 @@ def review_notice(notice_id: UUID, request: NoticeReview, p: Principal):
         reason=scrub_text(request.reason)
         if request.decision=="APPROVE":
             data=request.summary
-            start,end=data.window() if data else (None,None)
-            if (not row["enabled"] or not data or not data.is_citizen_relevant or not data.notice_type
-                or not data.summary_en or not data.department_ids or not data.category_ids or not data.taluka_scope
-                or not start or not end or end<=datetime.now(timezone.utc)):
-                raise HTTPException(422,"Enter a complete summary, scope, and valid dates")
-            departments=set(data.department_ids)
-            scope=set(data.taluka_scope)
-            catalog=db.execute("SELECT responsible_department_id FROM category_master WHERE category_id=ANY(%s)",
-                               (data.category_ids,)).fetchall()
-            if (("ALL" in scope and len(scope)!=1) or len(catalog)!=len(set(data.category_ids))
-                or any(item["responsible_department_id"] not in departments for item in catalog)
-                or (row["source_kind"]!="UPLOAD" and not departments<=set(row["allowed_departments"]))
-                or (row["allowed_talukas"] and not scope<=set(row["allowed_talukas"]))):
-                raise HTTPException(422,"The review scope must match the catalog and source")
+            if not data:
+                raise HTTPException(422, "Enter a complete notice summary")
+            start, end = notice_scope(db, data, row)
+            if row["match_terms"] and (set(data.department_ids) != set(row["department_ids"])
+                    or set(data.taluka_scope) != set(row["taluka_scope"])):
+                raise HTTPException(422, "Ask the publishing department to submit a revision to change its scope.")
             db.execute("""UPDATE official_dept_notices SET status='SUPERSEDED',auto_resolve_eligible=false
                           WHERE source_id=%s AND item_key=%s AND status='ACTIVE'""",(row["source_id"],row["item_key"]))
             db.execute("""UPDATE official_dept_notices SET title=%s,notice_type=%s,summary_en=%s,
@@ -146,4 +296,5 @@ def review_notice(notice_id: UUID, request: NoticeReview, p: Principal):
         db.execute("""INSERT INTO audit_logs(actor,actor_type,actor_id,action,metadata)
                       VALUES ('HUMAN_OFFICER','HUMAN_OFFICER',%s,'notice.review',%s)""",
                    (p.username,Jsonb({"notice_id":str(notice_id),"decision":request.decision,"reason":reason})))
+    invalidate_notice_cache()
     return {"notice_id":notice_id,"status":state}

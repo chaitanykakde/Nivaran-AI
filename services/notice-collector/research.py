@@ -34,8 +34,8 @@ def research(source, catalog):
     today = datetime.now(IST).date().isoformat()
     prompt = (
         f"Research current civic notices as of {today}. Start with this official index: {index}. "
-        "Use your hosted web search tools to research the official notice pages or public PDFs "
-        "you discover. Search in English and Marathi. Cite the exact official document or notice page, "
+        "Use hosted tools to inspect notices published by this issuer through the registered feed. "
+        "Keep searches scoped to this department and feed. Search in English and Marathi. Cite the exact official document or notice page, "
         "and include a short verbatim excerpt from it. Use the original source URL as source_url. "
         "Exclude directory entries, tenders, expired items, recruitment and news unrelated to civic services. "
         "Include only relevant notices grounded in retrieved content from the allowed hosts. "

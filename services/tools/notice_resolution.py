@@ -3,6 +3,8 @@ import re
 
 from psycopg.types.json import Jsonb
 
+from services.tools.notice_read import NOTICE_TOPIC_MATCH
+
 from nivaran_contracts.notices import ADVISORY_DEPARTMENTS, LOCKED_CATEGORIES, VerifiedNotice, official_url
 
 _INFORMATION = re.compile(
@@ -63,7 +65,7 @@ def resolve_notice(db, incident, action, confidence, context):
     revisions = {item["notice_id"]: item["revision"] for item in context.get("official_notices",[])}
     ids = [str(notice_id) for notice_id in action.notice_ids]
     rows = db.execute(
-        """SELECT n.*,s.source_kind,s.allow_auto_resolution,s.allowed_hosts
+        f"""SELECT n.*,s.source_kind,s.allow_auto_resolution,s.allowed_hosts
            FROM official_dept_notices n JOIN department_notice_sources s USING(source_id)
            WHERE s.enabled AND n.status='ACTIVE' AND n.effective_from<=clock_timestamp()
              AND n.valid_until>clock_timestamp() AND n.department_ids @> ARRAY[%s]::text[]
@@ -71,8 +73,9 @@ def resolve_notice(db, incident, action, confidence, context):
              AND NOT EXISTS (SELECT 1 FROM official_dept_notices next
                              WHERE next.source_id=n.source_id AND next.item_key=n.item_key
                                AND next.revision>n.revision AND next.status IN ('PENDING_REVIEW','NEEDS_MANUAL_SUMMARY','REVOKED'))
+             AND {NOTICE_TOPIC_MATCH}
            ORDER BY n.notice_id FOR SHARE OF n,s""",
-        (case["responsible_department_id"],case["category_id"],case["taluka_id"]),
+        (case["responsible_department_id"],case["category_id"],case["taluka_id"],message),
     ).fetchall()
     selected = [row for row in rows if str(row["notice_id"]) in ids]
     from urllib.parse import urlsplit

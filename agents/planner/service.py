@@ -27,7 +27,7 @@ PROMPT = (
     "correction and an exact authorized catalog reference is supplied. Use the supplied reference ID. "
     "Set verification_brief to null for informational corrections and officer handoffs. "
     "Use resolve_with_official_notice only for an explicit informational question fully answered by "
-    "eligible supplied official_notices whose auto_resolve_eligible flag is true. An eligible official notice "
+    "eligible supplied official_notices whose auto_resolve_eligible flag is true. The question must match the published subject, area and effective dates. If the requested date or circumstances fall outside the notice, keep the case in the normal workflow. An eligible official notice "
     "is the authority for this action. A directory reference is only required for a directory correction. "
     "If the citizen asks for the published citywide hours and provides a landmark merely as an intake "
     "reference, answer the citywide question without making claims about the landmark. "

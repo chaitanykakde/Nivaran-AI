@@ -1,6 +1,7 @@
 """Offline collector and full workflow coverage. Database tests require a local fixture."""
 from datetime import datetime
 import importlib.util
+import json
 import os
 from pathlib import Path
 from random import Random
@@ -163,7 +164,7 @@ def test_unreachable_source_keeps_valid_records(db):
     original=active_notice(db)
     def unavailable(_source, _catalog):
         raise TimeoutError("synthetic timeout")
-    result=execute_run(db,run,discover=unavailable)
+    result=execute_run(db,{**run,"requested_source_id":"nwcmc"},discover=unavailable)
     assert result["status"]=="SYNC_DEGRADED"
     assert result["sources"]==[{"source_id":"nwcmc","status":"SYNC_DEGRADED","error":"TimeoutError"}]
     assert active_notice(db)["notice_id"]==original["notice_id"]
@@ -214,14 +215,14 @@ def test_lookup_warm_latency(db):
         assert len(notice_read.read_official_notices("D002","C004","T015"))==1
         readings.append((perf_counter()-start)*1000)
     warm_p95=sorted(readings)[949]
-    print(f"Component 2 cached lookup p95: {warm_p95:.4f} ms (1000 samples)")
+    print(f"Cached notice lookup p95: {warm_p95:.4f} ms (1000 samples)")
     assert warm_p95<5
     sql=[]
     for _ in range(100):
         start=perf_counter()
-        assert db.execute(_NOTICE_SQL,("D002","C004","T015","T015")).fetchone()
+        assert db.execute(_NOTICE_SQL,("D002","C004","T015","","T015")).fetchone()
         sql.append((perf_counter()-start)*1000)
-    print(f"Component 2 warm indexed SQL p95: {sorted(sql)[94]:.4f} ms (100 samples)")
+    print(f"Planner warm indexed SQL p95: {sorted(sql)[94]:.4f} ms (100 samples)")
 
 
 @pytest.mark.parametrize(("category","department","text"),[
@@ -300,10 +301,69 @@ def test_real_worker_citation_and_citizen_feedback(db,api,monkeypatch,decision):
 
     action,context = action_and_context(db)
     site=f"Synthetic kiosk {uuid4().hex[:8]} at Nanded market"
-    gid,receipt,incident=case(db,text=f"The citizen is asking for the published water distribution hours at {site}, Nanded taluka.")
-    db.execute("UPDATE grievances SET broad_location_taluka='Nanded',address=%s WHERE grievance_id=%s",(site,gid))
+    candidate=active_notice(db)
+    if decision=="CONFIRM":
+        db.execute("""INSERT INTO department_notice_sources
+                      (source_id,issuer,allowed_hosts,department_ids,taluka_ids,enabled,allow_auto_resolution,source_kind)
+                      VALUES ('department-portal-test','Synthetic Water Supply',ARRAY['nanded.gov.in'],
+                              ARRAY['D002'],ARRAY['T015'],true,true,'OFFICIAL') ON CONFLICT DO NOTHING""")
+        db.commit()
+        def login(username):
+            response=api.post("/api/officer/login",json={"username":username,"password":"nivaran_officer_dev_only"})
+            assert response.status_code==200,response.text
+            return {"Authorization":"Bearer "+response.json()["token"]}
+
+        department_header = login("officer.d002")
+        day=datetime.now(IST).date().isoformat()
+        payload={
+            "source_url":"https://nanded.gov.in/en/notice/synthetic-water-"+site.split()[2]+"/",
+            "match_terms":[site.rsplit(" at ",1)[0]],
+            "summary":{"is_citizen_relevant":True,"confidence":1,"notice_type":"SCHEDULE_ROUTINE",
+                       "title":"Synthetic water distribution hours",
+                       "department_ids":["D002"],"category_ids":["C004"],"taluka_scope":["T015"],
+                       "effective_from":day,"valid_until":day,"summary_en":candidate["summary_en"],
+                       "citizen_next_steps":candidate["citizen_next_steps"]},
+        }
+        base="/api/officer/official-notices"
+        def upload():
+            return api.post(base+"/department/upload",headers=department_header,data={"notice":json.dumps(payload)},
+                            files={"file":("synthetic-water-circular.txt","Synthetic water hours fixture","text/plain")})
+
+        created=upload()
+        assert created.status_code==201,created.text
+        new_id=created.json()["notice_id"]
+        assert created.json()["status"]=="ACTIVE" and created.json()["auto_resolve_eligible"]
+        assert upload().json()["notice_id"]==new_id
+        matching=lambda question: [row["notice_id"] for row in
+            notice_read.read_official_notices("D002","C004","T015",question,fresh=True)]
+        assert new_id in matching(site)
+        assert new_id not in matching("What are the water hours at a different standpipe?")
+        candidate=db.execute("SELECT * FROM official_dept_notices WHERE notice_id=%s",(new_id,)).fetchone()
+        action=action.model_copy(update={"notice_ids":[candidate["notice_id"]]})
+        context={"official_notices":[{"notice_id":new_id,"revision":candidate["revision"]}]}
+    question=f"The citizen is asking for the published water distribution hours at {site}, Nanded taluka."
+    if decision=="CONFIRM":
+        start=api.post("/api/intake/session/start",json={
+            "channel":"WEB","message_id":str(uuid4()),"text":question,
+        })
+        assert start.status_code==200,start.text
+        draft=start.json()
+        draft_path=f"/api/intake/session/{draft['draft_id']}"
+        headers={"Authorization":"Bearer "+draft["stream_token"]}
+        edited=api.patch(draft_path+"/edit",headers=headers,json={
+            "category_id":"C004","broad_location_taluka":"Nanded","address":site,"scrubbed_summary":question,
+        })
+        assert edited.status_code==200,edited.text
+        filed=api.post(draft_path+"/confirm",headers=headers)
+        assert filed.status_code==200,filed.text
+        gid,receipt=filed.json()["grievance_id"],filed.json()["receipt_token"]
+        draft_id=draft["draft_id"]
+    else:
+        gid,receipt,incident=case(db,text=question)
+        db.execute("UPDATE grievances SET broad_location_taluka='Nanded',address=%s WHERE grievance_id=%s",(site,gid))
+        draft_id=f"draft-{gid}"
     submitted=GrievanceSubmittedEvent(payload=GrievanceSubmittedPayload(
-        grievance_id=gid,draft_id=f"draft-{gid}",category_id="C004",department_id="D002",broad_location_taluka="Nanded",
+        grievance_id=gid,draft_id=draft_id,category_id="C004",department_id="D002",broad_location_taluka="Nanded",
     ))
     class IsolatedEmbedding:
         model = "notice-fixture-vector"
@@ -314,10 +374,9 @@ def test_real_worker_citation_and_citizen_feedback(db,api,monkeypatch,decision):
             return [rng.choice((-1.0,1.0)) for _ in range(1536)]
 
     EnrichmentPipeline(embedding_provider=IsolatedEmbedding()).process_event(db,submitted,message_id=f"notice-enrich:{gid}")
-    candidate=active_notice(db)
     incident=db.execute("""SELECT i.* FROM incidents i JOIN grievances g USING(incident_id)
                            WHERE g.grievance_id=%s FOR UPDATE OF i""",(gid,)).fetchone()
-    assert incident["enrichment_snapshot"]["official_notices"][0]["notice_id"] == str(candidate["notice_id"])
+    assert "official_notices" not in incident["enrichment_snapshot"]
     assert route(db,incident)
     db.commit()
     spec=importlib.util.spec_from_file_location("notice_test_planner",ROOT/"services/planner-worker/worker.py")
@@ -363,6 +422,7 @@ def test_real_worker_citation_and_citizen_feedback(db,api,monkeypatch,decision):
     assert response.status_code==200,response.text
     state=db.execute("SELECT status,routing_lane FROM grievances WHERE grievance_id=%s",(gid,)).fetchone()
     assert state["status"]==("CLOSED" if decision=="CONFIRM" else "DISPUTED")
+    print(f"{gid}: citizen {decision}, final status {state['status']}")
     if decision=="DISPUTE":
         assert state["routing_lane"]=="HUMAN_QUEUE"
         assert api.post(path+"/private-status",json={"receipt_token":receipt}).json()["official_notices"]==[]

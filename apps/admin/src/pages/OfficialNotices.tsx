@@ -6,18 +6,18 @@ type Notice = {
   notice_id: string; run_id: string; title: string; status: string; source_url?: string
   notice_type?: string; summary_en?: string; citizen_next_steps: string[]
   department_ids: string[]; category_ids: string[]; taluka_scope: string[]
-  effective_from?: string; valid_until?: string
+  effective_from?: string; valid_until?: string; match_terms?: string[]; auto_resolve_eligible?: boolean
 }
 type Run = { run_id: string; trigger: string; status: string; has_upload?: boolean; summary?: {
   counts?: Record<string, number>; sources?: {source_id: string; status: string; error?: string}[]
 } }
-type Workspace = { notices: Notice[]; runs: Run[] }
+type Workspace = { notices: Notice[]; runs: Run[]; sources: {source_id:string;issuer:string}[] }
 const label = (value: string) => value.toLowerCase().replace(/_/g, ' ')
 const split = (value: FormDataEntryValue | null) => String(value ?? '').split(',').map(part => part.trim()).filter(Boolean)
 const dateInIndia = (value: string) => new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value))
 const types = ['OUTAGE_NOTICE', 'SCHEDULE_ROUTINE', 'POLICY_CHANGE', 'FRAUD_ALERT']
 
-export default function OfficialNotices() {
+export default function OfficialNotices({ departmentDesk = false }: { departmentDesk?: boolean }) {
   const { session } = useAuth()
   const token = session?.token
   const [data,setData] = useState<Workspace>()
@@ -26,6 +26,7 @@ export default function OfficialNotices() {
   const [feedback,setFeedback] = useState('')
   const [error,setError] = useState('')
   const [working,setWorking] = useState(false)
+  const [feed,setFeed] = useState('')
   const queued = data?.runs.some(run => ['QUEUED','RUNNING'].includes(run.status))
 
   useEffect(() => {
@@ -80,6 +81,32 @@ export default function OfficialNotices() {
     void action('/'+notice.notice_id+'/review',{decision,reason:data.get('reason'),summary})
   }
 
+  function submitNotice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    if (!session?.department_id) return
+    const request = {
+      source_url:data.get('source'),
+      match_terms:split(data.get('terms')),
+      summary:{
+        is_citizen_relevant:true, confidence:1, title:data.get('title'), notice_type:data.get('type'),
+        department_ids:[session.department_id], category_ids:split(data.get('categories')),
+        taluka_scope:split(data.get('talukas')), summary_en:data.get('summary'),
+        citizen_next_steps:String(data.get('steps') || '').split('\n').map(line=>line.trim()).filter(Boolean),
+        effective_from:data.get('from'),valid_until:data.get('until'),
+      },
+    }
+    const file = data.get('file')
+    if (file instanceof File && file.size) {
+      const upload = new FormData()
+      upload.set('notice', JSON.stringify(request))
+      upload.set('file', file)
+      void action('/department/upload', upload)
+    } else {
+      void action('/department', request)
+    }
+  }
+
   async function download(runId: string) {
     try {
       const response = await fetch(API_BASE+'/api/officer/official-notices/runs/'+runId+'/upload',{
@@ -97,10 +124,32 @@ export default function OfficialNotices() {
     {error && <p className="desk-notice" role="alert">{error}</p>}
     {feedback && <p className="desk-notice" role="status">{feedback}</p>}
     <div className="desk-split">
-      <section className="desk-card">
+      {departmentDesk ? <section className="desk-card">
+        <h2>Publish a department notice</h2>
+        <form className="desk-dialog" onSubmit={submitNotice}>
+          <label className="desk-field">Title<input name="title" required maxLength={300}/></label>
+          <label className="desk-field">Official notice link<input name="source" type="url" required/></label>
+          <label className="desk-field">Circular (optional)<input name="file" type="file" accept=".pdf,.txt"/></label>
+          <label className="desk-field">Type<select name="type">
+            {types.map(type=><option key={type} value={type}>{label(type)}</option>)}
+          </select></label>
+          <label className="desk-field">Summary<textarea name="summary" required maxLength={1200}/></label>
+          <label className="desk-field">Citizen next steps, one per line<textarea name="steps" required/></label>
+          <label className="desk-field">Category IDs, separated by commas<input name="categories" required/></label>
+          <label className="desk-field">Taluka IDs or ALL<input name="talukas" defaultValue={session?.taluka_scope ?? undefined} readOnly={!!session?.taluka_scope} required/></label>
+          <label className="desk-field">Matching phrases, separated by commas<input name="terms" placeholder="water rationing schedule, पाणी वाटप वेळापत्रक" required/></label>
+          <label className="desk-field">Effective date<input name="from" type="date" required/></label>
+          <label className="desk-field">Last valid date<input name="until" type="date" required/></label>
+          <button className="desk-primary" disabled={working}>Publish notice</button>
+        </form>
+      </section> : <section className="desk-card">
         <h2>Collector</h2>
         <div className="desk-actions">
-          <button className="desk-primary" disabled={working} onClick={()=>void action('/sync')}>Request sync</button>
+          <label className="desk-field">Official feed<select value={feed} onChange={event=>setFeed(event.target.value)}>
+            <option value="">Select a department feed</option>
+            {data?.sources?.map(source=><option key={source.source_id} value={source.source_id}>{source.issuer}</option>)}
+          </select></label>
+          <button className="desk-primary" disabled={working || !feed} onClick={()=>void action('/sync',{source_id:feed})}>Sync selected feed</button>
           <button disabled={working} onClick={()=>setRevision(value=>value+1)}>Refresh</button>
         </div>
         <form className="desk-dialog" onSubmit={event=>{event.preventDefault();void action('/uploads',new FormData(event.currentTarget))}}>
@@ -116,21 +165,21 @@ export default function OfficialNotices() {
           {Object.entries(run.summary?.counts || {}).map(([name,count])=><p key={name}>{label(name)} · {count}</p>)}
           {run.summary?.sources?.map(source=><p key={source.source_id}>{source.source_id} · {label(source.status)}</p>)}
         </details>)}
-      </section>
+      </section>}
       <section className="desk-card">
         <h2>Notices</h2>
         {data?.notices.length===0 && <p>No notices collected.</p>}
         {data?.notices.map(item=><article className="desk-small-row" key={item.notice_id}>
-          <div><strong>{item.title}</strong><p>{label(item.status)}</p></div>
-          {['PENDING_REVIEW','NEEDS_MANUAL_SUMMARY','ACTIVE'].includes(item.status) &&
-            <button disabled={working} onClick={()=>setNotice(item)}>{item.status==='ACTIVE'?'Manage':'Review'}</button>}
+          <div><strong>{item.title}</strong><p>{label(item.status)}{item.auto_resolve_eligible ? ' · Informational resolution approved' : ''}</p></div>
+          {!departmentDesk && ['PENDING_REVIEW','NEEDS_MANUAL_SUMMARY','ACTIVE','SCHEDULED'].includes(item.status) &&
+            <button disabled={working} onClick={()=>setNotice(item)}>{['ACTIVE','SCHEDULED'].includes(item.status)?'Manage':'Review'}</button>}
         </article>)}
         {notice && <form key={notice.notice_id} className="desk-dialog" onSubmit={review}>
           <h3>{notice.title}</h3>
           {notice.source_url && <a href={notice.source_url} target="_blank" rel="noopener noreferrer">Open source</a>}
           {data?.runs.some(run=>run.run_id===notice.run_id && run.has_upload) &&
             <button type="button" onClick={()=>void download(notice.run_id)}>Download circular</button>}
-          {notice.status!=='ACTIVE' && <>
+          {!['ACTIVE','SCHEDULED'].includes(notice.status) && <>
             <label className="desk-field">Title<input name="title" defaultValue={notice.title} required maxLength={300}/></label>
             <div className="desk-field">
               <label htmlFor="official-notice-type">Type</label>
@@ -143,12 +192,15 @@ export default function OfficialNotices() {
             <label className="desk-field">Department IDs<input name="departments" required defaultValue={notice.department_ids.join(', ')}/></label>
             <label className="desk-field">Category IDs<input name="categories" required defaultValue={notice.category_ids.join(', ')}/></label>
             <label className="desk-field">Taluka IDs or ALL<input name="talukas" required defaultValue={notice.taluka_scope.join(', ')}/></label>
+            {!!notice.match_terms?.length && <>
+              <p>Matching phrases · {notice.match_terms.join(', ')}</p>
+            </>}
             <label className="desk-field">Effective date<input name="from" type="date" required defaultValue={notice.effective_from ? dateInIndia(notice.effective_from) : undefined}/></label>
             <label className="desk-field">Last valid date<input name="until" type="date" required defaultValue={notice.valid_until ? dateInIndia(new Date(Date.parse(notice.valid_until)-1000).toISOString()) : undefined}/></label>
           </>}
           <label className="desk-field">Decision reason<textarea name="reason" required maxLength={300}/></label>
           <div className="desk-actions">
-            {notice.status==='ACTIVE'
+            {['ACTIVE','SCHEDULED'].includes(notice.status)
               ? <button disabled={working} value="REVOKE">Revoke</button>
               : <><button disabled={working} value="APPROVE" className="desk-primary">Approve notice</button>
                   <button disabled={working} value="REJECT" formNoValidate>Reject notice</button></>}

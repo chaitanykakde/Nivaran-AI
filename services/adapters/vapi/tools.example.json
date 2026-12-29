@@ -138,6 +138,9 @@
           "nearby_landmark": {
             "type": "string"
           },
+          "confirm_suggested_location": {
+            "type": "boolean"
+          },
           "urgency": {
             "enum": [
               "LOW",

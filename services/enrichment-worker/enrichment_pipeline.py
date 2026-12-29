@@ -153,16 +153,12 @@ class EnrichmentPipeline:
                 )
                 raise
 
-        metrics = notice_lookup = None
+        metrics = None
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
             from incident_metrics import start_metrics
 
             metrics = start_metrics(decision.category_id, taluka_id, decision.department_id,
                                     to_pgvector_literal(vector) if vector else None, EMBEDDING_VERSION)
-            if os.getenv("NIVARAN_OFFICIAL_NOTICES") == "1":
-                from incident_metrics import start_notice_lookup
-
-                notice_lookup = start_notice_lookup(decision.department_id,decision.category_id,taluka_id)
         rag = retrieve_tiered(
             conn,
             vector,
@@ -275,13 +271,6 @@ class EnrichmentPipeline:
         if metrics:
             recurrence, workload = (future.result(timeout=2) for future in metrics)
             snapshot = {**recurrence, **workload, "sla_days": decision.sla_days}
-            if notice_lookup:
-                from concurrent.futures import TimeoutError
-
-                try:
-                    snapshot["official_notices"] = notice_lookup.result(timeout=.02)
-                except TimeoutError:
-                    snapshot["official_notices"] = []
             conn.execute(
                 """UPDATE incidents SET recurrence_count=%s,is_chronic_hotspot=%s,
                    enrichment_snapshot=%s::jsonb,enriched_at=now() WHERE incident_id=%s""",

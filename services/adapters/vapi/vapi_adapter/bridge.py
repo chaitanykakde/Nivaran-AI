@@ -133,6 +133,8 @@ def _project_backend_draft(raw):
     if not isinstance(raw, dict):
         return raw
     filtered = _filter_model_fields(raw, DraftSessionResponse)
+    filtered.pop("receipt", None)
+    filtered.pop("google_address_suggestion", None)
     card = filtered.get("draft_card")
     card_model = DraftSessionResponse.model_fields["draft_card"].annotation
     if isinstance(card, dict) and hasattr(card_model, "model_fields"):
@@ -348,6 +350,10 @@ class Bridge:
                 raise ToolError("start_draft_first")
             operation = "reply" if name == "nivaran_reply" else "edit"
             if operation == "reply":
+                # The shared intake API can file on a natural-language reply at review.
+                # Vapi filings must use its dedicated consent-checked confirm operation.
+                if session.draft.get("status") == "AWAITING_CONFIRM":
+                    raise ToolError("use_edit_or_review_and_confirm")
                 body = {"message_id": f"vapi:{tool_id}", "text": scrub_text(args.text)}
             else:
                 body = args.model_dump(mode="json", exclude_unset=True)
