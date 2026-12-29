@@ -126,6 +126,38 @@ def test_supported_explicit_phrases(h, phrase):
         assert "result" in result(h.tool(client, call, "nivaran_confirm"))
 
 
+@pytest.mark.parametrize("phrase", [
+    "haan ji haan meri request submit kar do",
+    "हाँ जी मेरी शिकायत दर्ज कर दीजिए",
+    "yes please go ahead and submit it",
+    "ok confirm it",
+    "ho kara",
+    "हो नोंदवा",
+])
+def test_natural_multilingual_affirmations_confirm(h, phrase):
+    with TestClient(h.app) as client:
+        call = h.call()
+        prepare(h, client, call)
+        h.transcript(client, call, phrase)
+        assert "result" in result(h.tool(client, call, "nivaran_confirm"))
+
+
+@pytest.mark.parametrize("phrase", [
+    "yes?",
+    "haan nahi ruk jao",
+    "no wait wrong address",
+    "हाँ गलत है बदल दो",
+    "हो पण पत्ता बदला",
+    "should I say yes?",
+])
+def test_negations_questions_and_corrections_never_confirm(h, phrase):
+    with TestClient(h.app) as client:
+        call = h.call()
+        prepare(h, client, call)
+        h.transcript(client, call, phrase)
+        assert "confirmation_required" in result(h.tool(client, call, "nivaran_confirm"))["error"]
+
+
 def test_early_consent_correction_negative_and_out_of_order_events(h):
     with TestClient(h.app) as client:
         call = h.call()

@@ -52,8 +52,9 @@ def normalize(text):
                             else " " for ch in text).split())
 
 
-# Exact-match normalized phrases (no substring matching). Short confirmations
-# allow natural voice UX alongside formal phrases; negatives never match.
+# Keep explicit confirmation phrases for review prompts; matcher also accepts
+# natural affirmative Hindi/Hinglish/Marathi/English utterances while strictly
+# rejecting questions, negations, hesitations, and correction requests.
 CONFIRMATION_PHRASES = (
     "yes", "yes please", "yes submit", "Yes submit my grievance", "Yes file my complaint",
     "haan", "han", "ha", "हाँ", "हां", "जी हाँ", "जी हां",
@@ -61,6 +62,36 @@ CONFIRMATION_PHRASES = (
     "ho", "hoy", "हो", "होय", "हो माझी तक्रार नोंदवा",
 )
 CONFIRMATIONS = frozenset(normalize(text) for text in CONFIRMATION_PHRASES)
+
+_NEGATION_OR_HOLD_TOKENS = frozenset(normalize(w) for w in (
+    "no", "not", "dont", "don't", "nope", "never", "cancel", "stop", "wait", "hold",
+    "later", "maybe", "wrong", "incorrect", "change", "edit", "update", "fix", "actually",
+    "nahi", "nahin", "nai", "na", "mat", "ruk", "ruko", "baad", "galat", "badal", "badlo",
+    "नहीं", "नही", "ना", "मत", "रुको", "रुक", "गलत", "बदल", "बदलो", "कैंसल",
+    "nako", "thamba", "chuk", "badla", "नाही", "नको", "थांबा", "चूक", "बदला",
+))
+_STRONG_AFFIRMATIVE_TOKENS = frozenset(normalize(w) for w in (
+    "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "confirm", "confirmed", "submit", "proceed",
+    "haan", "han", "ha", "haa", "हाँ", "हां", "हा", "दर्ज", "सबमिट", "कन्फर्म",
+    "ho", "hoy", "हो", "होय", "नोंदवा",
+))
+
+
+def is_confirmation(text: str) -> bool:
+    if "?" in text or "？" in text:
+        return False
+    norm = normalize(text)
+    if not norm:
+        return False
+    if norm in CONFIRMATIONS:
+        return True
+    tokens = norm.split()
+    if len(tokens) > 16:
+        return False
+    token_set = set(tokens)
+    if token_set & _NEGATION_OR_HOLD_TOKENS:
+        return False
+    return bool(token_set & _STRONG_AFFIRMATIVE_TOKENS)
 
 
 @dataclass(repr=False)
@@ -209,7 +240,7 @@ class Bridge:
         if (final and isinstance(text, str) and len(text) <= 200 and not message.get("isFiltered")
                 and session.review_at is not None and session.review_at < at <= now
                 and now - session.review_at <= self.settings.confirmation_ttl_seconds
-                and normalize(text) in CONFIRMATIONS):
+                and is_confirmation(text)):
             session.consent_at = at
 
     async def tool(self, call_id, session, tool):
