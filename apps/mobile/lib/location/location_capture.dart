@@ -38,13 +38,14 @@ class LocationCaptureResult {
 }
 
 abstract class LocationCapture {
-  Future<LocationCaptureResult> capture();
+  Future<LocationCaptureResult> capture({bool highAccuracy = false});
   Future<void> openSettings() async {}
+  Future<void> openLocationSettings() async {}
 }
 
 class GeolocatorLocationCapture implements LocationCapture {
   const GeolocatorLocationCapture({
-    this.timeout = const Duration(seconds: 20),
+    this.timeout = const Duration(seconds: 15),
   });
 
   final Duration timeout;
@@ -53,9 +54,14 @@ class GeolocatorLocationCapture implements LocationCapture {
   Future<void> openSettings() => Geolocator.openAppSettings();
 
   @override
-  Future<LocationCaptureResult> capture() async {
+  Future<void> openLocationSettings() => Geolocator.openLocationSettings();
+
+  @override
+  Future<LocationCaptureResult> capture({bool highAccuracy = false}) async {
+    // Match the website: ask for a normal fix first. High accuracy is only
+    // for a retry after a GPS pin is already on the draft.
     final settings = LocationSettings(
-      accuracy: LocationAccuracy.high,
+      accuracy: highAccuracy ? LocationAccuracy.high : LocationAccuracy.medium,
       timeLimit: timeout,
     );
 
@@ -69,16 +75,19 @@ class GeolocatorLocationCapture implements LocationCapture {
         return _result(pos);
       }
 
-      final enabled = await Geolocator.isLocationServiceEnabled();
-      if (!enabled) {
-        throw const LocationCaptureException(LocationCaptureError.serviceDisabled);
-      }
-
+      // Ask immediately. A later GPS wait should not delay the system prompt.
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.unableToDetermine) {
         permission = await Geolocator.requestPermission();
       }
+
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        await Geolocator.openLocationSettings();
+        throw const LocationCaptureException(LocationCaptureError.serviceDisabled);
+      }
+
       if (permission == LocationPermission.denied) {
         throw const LocationCaptureException(LocationCaptureError.permissionDenied);
       }
@@ -88,15 +97,14 @@ class GeolocatorLocationCapture implements LocationCapture {
       }
 
       try {
-        final pos = await Geolocator.getCurrentPosition(locationSettings: settings)
-            .timeout(timeout);
+        final pos =
+            await Geolocator.getCurrentPosition(locationSettings: settings)
+                .timeout(timeout);
         return _result(pos);
       } catch (error) {
         if (!_isMissingFix(error)) rethrow;
-        final streamed = await _streamFix(settings);
-        if (streamed != null) return streamed;
         final last = await Geolocator.getLastKnownPosition();
-        if (last != null) return _result(last);
+        if (last != null && _isRecent(last)) return _result(last);
         throw const LocationCaptureException(LocationCaptureError.timeout);
       }
     } on LocationCaptureException {
@@ -142,15 +150,9 @@ class GeolocatorLocationCapture implements LocationCapture {
         msg.contains('kclerrordomain');
   }
 
-  Future<LocationCaptureResult?> _streamFix(LocationSettings settings) async {
-    try {
-      final pos = await Geolocator.getPositionStream(locationSettings: settings)
-          .first
-          .timeout(timeout);
-      return _result(pos);
-    } catch (_) {
-      return null;
-    }
+  bool _isRecent(Position position) {
+    final age = DateTime.now().difference(position.timestamp);
+    return !age.isNegative && age <= const Duration(seconds: 45);
   }
 
   LocationCaptureResult _result(Position pos) => LocationCaptureResult(

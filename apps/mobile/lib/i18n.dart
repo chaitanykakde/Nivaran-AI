@@ -67,6 +67,7 @@ class Strings {
           'Tell me what happened. I can file the complaint and help you track it.',
       'serviceHeading': 'Suggested topics',
       'agentSpeaking': 'Nivaran is speaking…',
+      'voiceLoading': 'Getting the voice ready…',
       'voiceChecking': 'Okay, I am checking that.',
       'waterTitle': 'Water / Pipeline Issue',
       'waterBody': 'Leaks, low pressure, or no supply',
@@ -127,6 +128,9 @@ class Strings {
       'enterGrv': 'Enter #GRV ID...',
       'retry': 'Retry',
       'thinking': 'Nivaran-AI is checking the details…',
+      'stageReading': 'Reading your message…',
+      'stageChecking': 'Checking location and category…',
+      'stagePreparing': 'Preparing your next step…',
       'officer': 'Nivaran-AI Officer',
       'status': 'Status',
       'timeline': 'Progress',
@@ -142,6 +146,33 @@ class Strings {
       'shareLocation': 'Share Current Location',
       'locating': 'Getting location…',
       'enterManually': 'Enter Manually',
+      'incidentLocation': 'Incident location',
+      'unknownExactLocation': 'I don’t know the exact location',
+      'locationSuggestHint':
+          'A shared GPS pin can be used to suggest an address.',
+      'locationTerms': 'Location data and terms',
+      'locationTermsBody':
+          'The app asks for your location when you choose Share current location. You can enter the incident location yourself instead. For eligible reports, the service sends the shared coordinates and response language to Google Maps to show an address suggestion. The suggestion is for reference. The grievance stores the details you enter and the pin you shared. Google Maps suggestions follow the Google Maps terms and the Google Privacy Policy. Check that the reported location matches the incident before filing.',
+      'talukaLabel': 'Taluka',
+      'selectTaluka': 'Select taluka',
+      'exactAddress': 'Exact address / place',
+      'exactAddressHint': 'Street, area, building or shop',
+      'nearbyLandmark': 'Nearby landmark',
+      'nearbyLandmarkHint': 'e.g. opposite the district hospital gate',
+      'saveLocationDetails': 'Save location details',
+      'talukaRequired': 'Please select or enter the taluka.',
+      'spotRequired': 'Add an exact address or a named nearby landmark.',
+      'checkSuggestedAddress': 'Check this address. You can edit it above.',
+      'differentAddress': 'Enter a different address',
+      'talukaDirectoryUnavailable':
+          'Location directory is unavailable. You can type the taluka; the service will validate it.',
+      'gpsOnlyAtSpot': 'Use GPS only when you are at the problem location.',
+      'useSuggestedLocation': 'Use the suggested location.',
+      'mapSuggestedAddress':
+          'The map suggested this address from your GPS pin. Check it and use Edit details if needed.',
+      'mapNoStreetAddress':
+          'The map couldn’t find a street address here. Use Edit details to add the address or a nearby landmark.',
+      'suggestedAddress': 'Suggested address',
       'locationShared': 'Location shared',
       'locationDenied':
           'Location permission was denied. Allow location in browser/app settings, or type the area or landmark below.',
@@ -149,6 +180,8 @@ class Strings {
           'Location services are off. Enable GPS or type the area or landmark below.',
       'locationTimeout':
           'Could not get a GPS fix in time. Try again or type the area or landmark below.',
+      'locationUnavailable':
+          'Your phone couldn’t determine its location. Check that Location Services are on, then try again or type the area or landmark below.',
       'locationInsecure':
           'Location requires HTTPS or localhost. Open via http://localhost or type the area or landmark below.',
       'attachPhoto': 'Attach Photos',
@@ -311,6 +344,7 @@ class Strings {
           'बताइए क्या हुआ। मैं शिकायत दर्ज कर सकता हूँ और उसकी स्थिति भी बता सकता हूँ।',
       'serviceHeading': 'सुझाए गए विषय',
       'agentSpeaking': 'निवारण बोल रहा है…',
+      'voiceLoading': 'आवाज़ तैयार हो रही है…',
       'voiceChecking': 'ठीक है, मैं यह देख रहा हूँ।',
       'waterTitle': 'पानी / पाइपलाइन समस्या',
       'waterBody': 'रिसाव, कम दबाव या आपूर्ति बंद',
@@ -369,6 +403,9 @@ class Strings {
       'enterGrv': '#GRV संख्या लिखें...',
       'retry': 'फिर कोशिश करें',
       'thinking': 'Nivaran-AI विवरण जाँच रहा है…',
+      'stageReading': 'आपका संदेश पढ़ा जा रहा है…',
+      'stageChecking': 'स्थान और श्रेणी जाँची जा रही है…',
+      'stagePreparing': 'अगला चरण तैयार किया जा रहा है…',
       'officer': 'Nivaran-AI अधिकारी',
       'status': 'स्थिति',
       'timeline': 'प्रगति',
@@ -384,6 +421,32 @@ class Strings {
       'shareLocation': 'वर्तमान स्थान साझा करें',
       'locating': 'स्थान प्राप्त किया जा रहा है…',
       'enterManually': 'खुद लिखें',
+      'incidentLocation': 'घटना का स्थान',
+      'unknownExactLocation': 'मुझे सही स्थान नहीं पता',
+      'locationSuggestHint': 'साझा किए गए GPS स्थान से पता सुझाया जा सकता है।',
+      'locationTerms': 'स्थान डेटा और शर्तें',
+      'locationTermsBody':
+          'जब आप वर्तमान स्थान साझा करें चुनते हैं, ऐप आपका स्थान माँगता है। आप घटना का स्थान खुद भी लिख सकते हैं। योग्य शिकायतों के लिए सेवा साझा निर्देशांक और उत्तर की भाषा Google Maps को भेजती है ताकि पता सुझाया जा सके। सुझाव केवल संदर्भ के लिए है। शिकायत में वे विवरण और पिन रहते हैं जो आप देते हैं। Google Maps सुझाव Google Maps की शर्तों और Google गोपनीयता नीति के अधीन हैं। दर्ज करने से पहले जाँचें कि बताया गया स्थान घटना से मेल खाता है।',
+      'talukaLabel': 'तालुका',
+      'selectTaluka': 'तालुका चुनें',
+      'exactAddress': 'सटीक पता / स्थान',
+      'exactAddressHint': 'सड़क, इलाका, भवन या दुकान',
+      'nearbyLandmark': 'पास की पहचान',
+      'nearbyLandmarkHint': 'जैसे जिला अस्पताल के गेट के सामने',
+      'saveLocationDetails': 'स्थान सहेजें',
+      'talukaRequired': 'कृपया तालुका चुनें या लिखें।',
+      'spotRequired': 'सटीक पता या पास की नामित पहचान बताएँ।',
+      'checkSuggestedAddress': 'यह पता जाँचें। इसे ऊपर बदल सकते हैं।',
+      'differentAddress': 'दूसरा पता लिखें',
+      'talukaDirectoryUnavailable':
+          'स्थान सूची उपलब्ध नहीं है। तालुका लिख सकते हैं।',
+      'gpsOnlyAtSpot': 'GPS तभी दें जब आप समस्या वाले स्थान पर हों।',
+      'useSuggestedLocation': 'सुझाया गया स्थान इस्तेमाल करें।',
+      'mapSuggestedAddress':
+          'नक्शे ने आपके GPS स्थान से यह पता सुझाया है। इसे जाँचें और ज़रूरत हो तो विवरण बदलें।',
+      'mapNoStreetAddress':
+          'नक्शे को यहाँ का पता नहीं मिला। विवरण बदलें और पता या नज़दीकी पहचान जोड़ें।',
+      'suggestedAddress': 'सुझाया गया पता',
       'locationShared': 'स्थान साझा किया गया',
       'locationDenied':
           'स्थान की अनुमति नहीं मिली। ब्राउज़र/ऐप सेटिंग में अनुमति दें, या नीचे इलाका/लैंडमार्क लिखें।',
@@ -391,6 +454,8 @@ class Strings {
           'लोकेशन सेवा बंद है। GPS चालू करें या नीचे इलाका/लैंडमार्क लिखें।',
       'locationTimeout':
           'समय पर GPS स्थान नहीं मिला। फिर प्रयास करें या नीचे इलाका/लैंडमार्क लिखें।',
+      'locationUnavailable':
+          'फ़ोन स्थान नहीं बता सका। लोकेशन सेवा चालू है या नहीं, यह जाँचें। फिर कोशिश करें या नीचे इलाका/लैंडमार्क लिखें।',
       'locationInsecure':
           'लोकेशन के लिए HTTPS या localhost ज़रूरी है। कृपया नीचे इलाका/लैंडमार्क लिखें।',
       'attachPhoto': 'फोटो जोड़ें',
@@ -547,6 +612,7 @@ class Strings {
           'काय झाले ते सांगा. मी तक्रार नोंदवू शकतो आणि तिची स्थितीही सांगू शकतो.',
       'serviceHeading': 'सुचवलेले विषय',
       'agentSpeaking': 'निवारण बोलत आहे…',
+      'voiceLoading': 'आवाज तयार होत आहे…',
       'voiceChecking': 'ठीक आहे, मी हे तपासत आहे.',
       'waterTitle': 'पाणी / पाइपलाइन समस्या',
       'waterBody': 'गळती, कमी दाब किंवा पुरवठा बंद',
@@ -607,6 +673,9 @@ class Strings {
       'enterGrv': '#GRV क्रमांक लिहा...',
       'retry': 'पुन्हा प्रयत्न करा',
       'thinking': 'Nivaran-AI तपशील तपासत आहे…',
+      'stageReading': 'तुमचा संदेश वाचत आहे…',
+      'stageChecking': 'ठिकाण आणि श्रेणी तपासत आहे…',
+      'stagePreparing': 'पुढील पायरी तयार करत आहे…',
       'officer': 'Nivaran-AI अधिकारी',
       'status': 'स्थिती',
       'timeline': 'प्रगती',
@@ -622,6 +691,33 @@ class Strings {
       'shareLocation': 'सध्याचे स्थान शेअर करा',
       'locating': 'स्थान मिळवत आहे…',
       'enterManually': 'स्वतः लिहा',
+      'incidentLocation': 'घटनेचे ठिकाण',
+      'unknownExactLocation': 'मला नेमके ठिकाण माहीत नाही',
+      'locationSuggestHint':
+          'शेअर केलेल्या GPS ठिकाणावरून पत्ता सुचवला जाऊ शकतो.',
+      'locationTerms': 'स्थान डेटा आणि अटी',
+      'locationTermsBody':
+          'जेव्हा तुम्ही सध्याचे स्थान शेअर करा निवडता, तेव्हा अॅप तुमचे स्थान मागते. घटनेचे ठिकाण तुम्ही स्वतःही लिहू शकता. पात्र तक्रारींसाठी सेवा शेअर केलेले निर्देशांक आणि उत्तराची भाषा Google Maps कडे पाठवते, जेणेकरून पत्ता सुचवता येईल. सुचवलेला पत्ता फक्त संदर्भासाठी आहे. तक्रारीत तुम्ही दिलेले तपशील आणि पिन राहतात. Google Maps सूचना Google Maps अटी आणि Google गोपनीयता धोरणाच्या अधीन आहेत. नोंदवण्यापूर्वी सांगितलेले ठिकाण घटनेशी जुळते का ते तपासा.',
+      'talukaLabel': 'तालुका',
+      'selectTaluka': 'तालुका निवडा',
+      'exactAddress': 'अचूक पत्ता / ठिकाण',
+      'exactAddressHint': 'रस्ता, परिसर, इमारत किंवा दुकान',
+      'nearbyLandmark': 'जवळची खूण',
+      'nearbyLandmarkHint': 'उदा. जिल्हा रुग्णालयाच्या प्रवेशद्वारासमोर',
+      'saveLocationDetails': 'ठिकाणाचे तपशील जतन करा',
+      'talukaRequired': 'कृपया तालुका निवडा किंवा लिहा.',
+      'spotRequired': 'अचूक पत्ता किंवा जवळची नामांकित खूण द्या.',
+      'checkSuggestedAddress': 'हा पत्ता तपासा. वर तो बदलू शकता.',
+      'differentAddress': 'वेगळा पत्ता लिहा',
+      'talukaDirectoryUnavailable':
+          'ठिकाणांची सूची उपलब्ध नाही. तालुका लिहू शकता.',
+      'gpsOnlyAtSpot': 'समस्येच्या ठिकाणी असाल तरच GPS वापरा.',
+      'useSuggestedLocation': 'सुचवलेले ठिकाण वापरा.',
+      'mapSuggestedAddress':
+          'नकाशाने तुमच्या GPS ठिकाणावरून हा पत्ता सुचवला आहे. पत्ता तपासा आणि गरज असल्यास तपशील बदला.',
+      'mapNoStreetAddress':
+          'नकाशाला इथला पत्ता सापडला नाही. तपशील बदलून पत्ता किंवा जवळची खूण जोडा.',
+      'suggestedAddress': 'सुचवलेला पत्ता',
       'locationShared': 'स्थान शेअर केले',
       'locationDenied':
           'स्थानाची परवानगी मिळाली नाही. ब्राउझर/अॅप सेटिंगमध्ये परवानगी द्या किंवा खाली परिसर/खूण लिहा.',
@@ -629,6 +725,8 @@ class Strings {
           'लोकेशन सेवा बंद आहे. GPS सुरू करा किंवा खाली परिसर/खूण लिहा.',
       'locationTimeout':
           'वेळेत GPS स्थान मिळाले नाही. पुन्हा प्रयत्न करा किंवा खाली परिसर/खूण लिहा.',
+      'locationUnavailable':
+          'फोन ठिकाण सांगू शकला नाही. लोकेशन सेवा सुरू आहेत का ते तपासा. पुन्हा प्रयत्न करा किंवा खाली परिसर/खूण लिहा.',
       'locationInsecure':
           'लोकेशनसाठी HTTPS किंवा localhost आवश्यक आहे. कृपया खाली परिसर/खूण लिहा.',
       'attachPhoto': 'फोटो जोडा',

@@ -9,11 +9,23 @@ import '../i18n.dart';
 import '../location/location_capture.dart';
 import '../media/image_capture.dart';
 import '../speech/speech_capture.dart';
+import '../speech/tts_player.dart';
 import 'citizen_session_store.dart';
 import 'receipt_store.dart';
 
 const int _maxPhotoBytes = 5 * 1024 * 1024;
 const int _maxPhotos = 3;
+
+/// Languages that start on the phone's own woman voice, with no download wait.
+/// The other languages start on the Deepgram voice.
+const Set<String> _phoneVoiceFirst = {'hi'};
+
+/// How long a sentence waits for Deepgram before the phone voice takes over.
+const Duration _clipWait = Duration(seconds: 8);
+
+/// Sentences requested together, so the next is ready when one ends.
+const int _clipsAhead = 3;
+const int _maxSavedClips = 24;
 
 /// Session controller for citizen intake chat.
 ///
@@ -126,6 +138,7 @@ class IntakeController extends ChangeNotifier {
   String? micBanner;
   String? statusBanner;
   String? errorBanner;
+  String? replyStage;
   bool retryable = false;
   bool busy = false;
   bool locating = false;
@@ -133,9 +146,19 @@ class IntakeController extends ChangeNotifier {
   String? uploadProgressText;
   bool dictating = false;
   bool agentSpeaking = false;
+
+  /// The reply is on screen and its first sentence is still being made.
+  bool voiceLoading = false;
   bool voiceSession = false;
   bool _holdListenForPhoto = false;
   int _speakEpoch = 0;
+  int _speechTurn = 0;
+  final Map<String, Future<Uint8List?>> _clips = {};
+  String _liveReply = '';
+  String _spokenReply = '';
+  String _liveSpeechLanguage = 'hi';
+  Future<void>? _liveSpeech;
+  Future<void>? _voiceReady;
   bool get hearing => voiceSession && _heardSpeech;
   bool _heardSpeech = false;
   bool _finishingVoiceTurn = false;
@@ -181,6 +204,9 @@ class IntakeController extends ChangeNotifier {
 
   String t(String key) => Strings.of(languageCode, key);
 
+  String get speakingLabel =>
+      t(voiceLoading ? 'voiceLoading' : 'agentSpeaking');
+
   bool get canSend =>
       composerText.trim().isNotEmpty &&
       !busy &&
@@ -198,7 +224,14 @@ class IntakeController extends ChangeNotifier {
       session?.showConfirmCard == true && submitted == null;
   bool get showPrivacyShield => session?.showPrivacyShield == true;
 
+  bool showLocationDetails = false;
+  String? confirmedMapAddress;
+  List<String> talukas = [];
+  bool talukasUnavailable = false;
+  bool _talukasRequested = false;
+
   Future<void> bootstrap() async {
+    _warmWelcome();
     await restoreSession();
     recentReceipts = await _receipts.load();
     final fragment = Uri.splitQueryString(Uri.base.fragment);
@@ -229,10 +262,26 @@ class IntakeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setLanguage(String code) {
-    languageCode = code;
-    _speechLanguageHint = code;
+  Future<void> loadTalukas() async {
+    if (_talukasRequested) return;
+    _talukasRequested = true;
+    try {
+      final names = await _api.getTalukas();
+      talukas = names;
+      talukasUnavailable = names.isEmpty;
+    } catch (_) {
+      talukasUnavailable = true;
+    }
     notifyListeners();
+  }
+
+  void setLanguage(String code) {
+    languageCode = speechLanguage(code);
+    _speechLanguageHint = languageCode;
+    notifyListeners();
+    // Load the woman voice for the new language before the next reply.
+    unawaited(_tts?.prepare(languageCode) ?? Future<void>.value());
+    _warmWelcome();
   }
 
   void setComposer(String value) {
@@ -303,6 +352,8 @@ class IntakeController extends ChangeNotifier {
     // "Listening" is shown only once audio is being captured, so the first
     // words are not spoken into a microphone that is still opening.
     openingMic = true;
+    // The microphone takes the audio session, so speech must prepare again.
+    _voiceReady = null;
     dictationElapsed = Duration.zero;
     _dictationTimer?.cancel();
     notifyListeners();
@@ -528,6 +579,8 @@ class IntakeController extends ChangeNotifier {
   Future<void> sendText(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || busy) return;
+    if (agentSpeaking) unawaited(_interruptSpeech());
+    final turn = ++_speechTurn;
     busy = true;
     errorBanner = null;
     statusBanner = null;
@@ -536,50 +589,94 @@ class IntakeController extends ChangeNotifier {
     _pendingRetryText = trimmed;
     turns.add(ChatTurn(text: trimmed, fromUser: true));
     turns.add(ChatTurn(text: '', fromUser: false, pending: true));
+    replyStage = 'reading';
     notifyListeners();
-    // The live API returns the finished reply only. While that reply is being
-    // generated, a voice chat starts a short spoken acknowledgement.
-    final acknowledge = voiceSession;
-    if (acknowledge) {
-      unawaited(
-          _speakAgent(t('voiceChecking'), detectedSpeechLang ?? languageCode));
-    }
+    // Leave the microphone session and load the voice while the reply is generated.
+    _voiceReady = _tts?.prepare(languageCode);
+    if (_voiceReady != null) unawaited(_voiceReady!);
+    _liveReply = '';
+    _spokenReply = '';
+    _liveSpeechLanguage = languageCode;
+    _liveSpeech = null;
 
     try {
-      final DraftSessionResponse resp;
-      if (draftId == null || streamToken == null) {
-        final accountLinked = isSignedIn && !isAnonymousReport;
-        resp = await _api.startSession(
-          text: trimmed,
-          languageCode: detectedSpeechLang ?? languageCode,
-          privacyRequested: privacyRequested,
-        );
+      final replyLanguage = detectedSpeechLang ?? languageCode;
+      final accountLinked = isSignedIn && !isAnonymousReport;
+      var streamed = '';
+      final resp = await _api.streamChat(
+        text: trimmed,
+        languageCode: replyLanguage,
+        privacyRequested: privacyRequested,
+        draftId: draftId,
+        streamToken: streamToken,
+        onProgress: (stage) {
+          replyStage = stage;
+          notifyListeners();
+        },
+        onDelta: (chunk) {
+          streamed += chunk;
+          if (turns.isNotEmpty && turns.last.pending) {
+            turns[turns.length - 1] =
+                ChatTurn(text: streamed, fromUser: false, pending: true);
+          }
+          notifyListeners();
+          if (turn != _speechTurn) return;
+          // Start speaking as soon as the first finished sentence arrives, and
+          // request later sentences while that one is still playing.
+          _liveReply = finishedSpeech(streamed);
+          if (_liveReply.length <= _spokenReply.length) return;
+          _liveSpeech ??=
+              _speakLiveReply(turn).whenComplete(() => _liveSpeech = null);
+          _warmClips(
+            speechPieces(_liveReply.substring(_spokenReply.length)),
+            _liveSpeechLanguage,
+          );
+        },
+      );
+      if (draftId == null) {
         _draftIsAccountLinked = accountLinked;
         draftId = resp.draftId;
         streamToken = resp.streamToken ?? streamToken;
-      } else {
-        resp = await _api.reply(
-          draftId: draftId!,
-          streamToken: streamToken!,
-          text: trimmed,
-        );
       }
-      if (acknowledge) await _interruptSpeech();
+      replyStage = null;
       _showSession(resp);
       _pendingRetryText = null;
       detectedSpeechLang = null;
       busy = false;
       notifyListeners();
-      await _speakShownSession(resp);
+      if (turn != _speechTurn) return;
+      final language = resp.detectedLanguage ?? languageCode;
+      _warmClips(speechPieces(_unspoken(resp.agentText)), language);
+      await _liveSpeech;
+      if (turn != _speechTurn) return;
+      await _speakAgent(_unspoken(resp.agentText), language);
     } on ApiException catch (e) {
-      if (acknowledge) await _interruptSpeech();
+      await _interruptSpeech();
       _failTurn(e.isRateLimited ? t('rateLimited') : e.message, retry: true);
     } catch (_) {
-      if (acknowledge) await _interruptSpeech();
+      await _interruptSpeech();
       _failTurn(t('networkError'), retry: true);
     } finally {
       _releaseBusyIfIdle();
       notifyListeners();
+    }
+  }
+
+  /// Reply text that the live speech has not covered yet.
+  String _unspoken(String reply) {
+    final full = reply.trim();
+    final spoken = _spokenReply.trim();
+    return full.startsWith(spoken) ? full.substring(spoken.length).trim() : '';
+  }
+
+  Future<void> _speakLiveReply(int turn) async {
+    while (turn == _speechTurn) {
+      final pending = _liveReply;
+      if (pending.length <= _spokenReply.length) return;
+      final next = pending.substring(_spokenReply.length);
+      _spokenReply = pending;
+      if (next.trim().isEmpty) continue;
+      await _speakAgent(next, _liveSpeechLanguage);
     }
   }
 
@@ -618,7 +715,9 @@ class IntakeController extends ChangeNotifier {
     statusBanner = null;
     notifyListeners();
     try {
-      final position = await _location.capture();
+      final position = await _location.capture(
+        highAccuracy: session?.draftCard.locationSource == 'GPS',
+      );
       final resp = await _api.shareLocation(
         draftId: draftId!,
         streamToken: streamToken!,
@@ -626,12 +725,14 @@ class IntakeController extends ChangeNotifier {
         longitude: position.longitude,
         accuracyMeters: position.accuracyMeters,
       );
-      turns.add(ChatTurn(
-        text:
-            '${t('locationShared')} (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})',
-        fromUser: true,
-      ));
+      turns.add(ChatTurn(text: t('locationShared'), fromUser: true));
       _showSession(resp);
+      if (resp.shouldConfirmLocationDetails ||
+          ((resp.googleAddressSuggestion ?? '').trim().isNotEmpty &&
+              resp.missingExactPlace)) {
+        showLocationDetails = true;
+        unawaited(loadTalukas());
+      }
       locating = false;
       busy = false;
       notifyListeners();
@@ -640,6 +741,7 @@ class IntakeController extends ChangeNotifier {
       switch (e.code) {
         case LocationCaptureError.serviceDisabled:
           statusBanner = t('locationDisabled');
+          await _location.openLocationSettings();
           break;
         case LocationCaptureError.timeout:
           statusBanner = t('locationTimeout');
@@ -653,7 +755,7 @@ class IntakeController extends ChangeNotifier {
           await _location.openSettings();
           break;
         case LocationCaptureError.unknown:
-          statusBanner = t('locationTimeout');
+          statusBanner = t('locationUnavailable');
           break;
       }
     } on ApiException catch (e) {
@@ -669,7 +771,95 @@ class IntakeController extends ChangeNotifier {
   }
 
   void focusManualLocation() {
+    showLocationDetails = !showLocationDetails;
+    if (showLocationDetails) unawaited(loadTalukas());
     notifyListeners();
+  }
+
+  Future<void> saveLocationDetails({
+    required String taluka,
+    required String address,
+    required String landmark,
+    required bool confirmSuggestion,
+  }) async {
+    if (busy || draftId == null || streamToken == null) return;
+    if (voiceSession) await _pauseVoiceListen();
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final resp = await _api.editDraft(
+        draftId: draftId!,
+        streamToken: streamToken!,
+        changes: {
+          'broad_location_taluka': taluka.trim(),
+          if (confirmSuggestion)
+            'confirm_suggested_location': true
+          else
+            'address': address.trim(),
+          'nearby_landmark': landmark.trim(),
+        },
+      );
+      final suggestion = session?.googleAddressSuggestion;
+      turns.add(ChatTurn(
+        text: confirmSuggestion
+            ? t('useSuggestedLocation')
+            : _locationReply(taluka, address, landmark),
+        fromUser: true,
+      ));
+      _showSession(resp);
+      confirmedMapAddress = confirmSuggestion ? suggestion : null;
+      showLocationDetails = false;
+      busy = false;
+      notifyListeners();
+      await _speakShownSession(resp);
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      _releaseBusyIfIdle();
+      notifyListeners();
+    }
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
+  }
+
+  Future<void> requestLocationReview() async {
+    if (busy || draftId == null || streamToken == null) return;
+    if (voiceSession) await _pauseVoiceListen();
+    busy = true;
+    errorBanner = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final resp = await _api.requestLocationReview(
+        draftId: draftId!,
+        streamToken: streamToken!,
+      );
+      turns.add(ChatTurn(text: t('unknownExactLocation'), fromUser: true));
+      _showSession(resp);
+      showLocationDetails = false;
+      busy = false;
+      notifyListeners();
+      await _speakShownSession(resp);
+    } on ApiException catch (e) {
+      errorBanner = e.message;
+    } catch (_) {
+      errorBanner = t('networkError');
+    } finally {
+      _releaseBusyIfIdle();
+      notifyListeners();
+    }
+    if (voiceSession && submitted == null) await _resumeVoiceListen();
+  }
+
+  String _locationReply(String taluka, String address, String landmark) {
+    final spot = [
+      address.trim(),
+      if (landmark.trim().isNotEmpty) 'near ${landmark.trim()}',
+    ].where((part) => part.isNotEmpty).join(' ');
+    return '$spot, ${taluka.trim()} taluka';
   }
 
   Future<void> attachPhoto({bool camera = false}) =>
@@ -1015,6 +1205,8 @@ class IntakeController extends ChangeNotifier {
     _dictationTimer?.cancel();
     dictationReview = false;
     locating = false;
+    showLocationDetails = false;
+    confirmedMapAddress = null;
     uploadingPhotos = false;
     uploadProgressText = null;
     errorBanner = null;
@@ -1025,7 +1217,16 @@ class IntakeController extends ChangeNotifier {
   }
 
   void _showSession(DraftSessionResponse resp) {
+    final previous = session;
     session = resp;
+    if (previous?.draftId != resp.draftId ||
+        previous?.draftCard.latitude != resp.draftCard.latitude ||
+        previous?.draftCard.longitude != resp.draftCard.longitude ||
+        (resp.draftCard.address ?? '').isNotEmpty ||
+        resp.missingExactPlace) {
+      confirmedMapAddress = null;
+    }
+    if (!resp.wantsLocation) showLocationDetails = false;
     turns.removeWhere((t) => t.pending);
     final text = resp.agentText;
     if (text.isNotEmpty) {
@@ -1055,38 +1256,119 @@ class IntakeController extends ChangeNotifier {
 
   Future<void> _interruptSpeech() async {
     _speakEpoch++;
+    _speechTurn++;
     await _tts?.stop();
     agentSpeaking = false;
+    voiceLoading = false;
     notifyListeners();
   }
 
+  /// Hindi speaks at once on the phone voice, with Deepgram as the backup.
+  /// Other languages use Deepgram, one sentence after another, and the phone's
+  /// woman voice finishes the reply if a sentence fails or takes too long.
   Future<void> _speakAgent(String text, String language) async {
     final tts = _tts;
     if (tts == null || text.trim().isEmpty) return;
     final epoch = ++_speakEpoch;
+    final code = speechLanguage(language);
+    final pieces = speechPieces(text);
+    // The microphone stays closed while the first sentence is being made.
+    final phoneFirst = _phoneVoiceFirst.contains(code);
     agentSpeaking = true;
+    voiceLoading = !phoneFirst;
     notifyListeners();
+    _warmClips(pieces, code);
     try {
       try {
-        await tts.speakText(text, language);
+        await (_voiceReady ??= tts.prepare(code));
       } catch (_) {
+        // A clip can still play if the phone voice could not be loaded.
+      }
+      if (epoch != _speakEpoch) return;
+      if (phoneFirst) {
+        try {
+          await tts.speakText(text, code);
+          return;
+        } catch (_) {
+          if (epoch != _speakEpoch) return;
+        }
+      }
+      for (var i = 0; i < pieces.length; i++) {
         if (epoch != _speakEpoch) return;
-        final bytes = await _api.synthesize(text, language);
+        _warmClips(pieces.sublist(i), code, backup: true);
+        final bytes = await _clip(pieces[i], code)
+            .timeout(_clipWait, onTimeout: () => null);
         if (epoch != _speakEpoch) return;
-        if (bytes.isNotEmpty) await tts.speak(bytes);
+        if (voiceLoading) {
+          voiceLoading = false;
+          notifyListeners();
+        }
+        if (bytes != null) {
+          try {
+            await tts.speak(bytes);
+            continue;
+          } catch (_) {
+            if (epoch != _speakEpoch) return;
+          }
+        }
+        try {
+          // Finish on one voice instead of switching between sentences.
+          await tts.speakText(pieces.sublist(i).join(' '), code);
+          return;
+        } catch (_) {
+          if (epoch != _speakEpoch) return;
+          // This phone has no woman voice, so keep waiting for the clip.
+          final late = await _clip(pieces[i], code);
+          if (epoch != _speakEpoch) return;
+          if (late != null) await tts.speak(late);
+        }
       }
     } catch (_) {
       // The written reply is already in the chat if speech playback fails.
     } finally {
       if (epoch == _speakEpoch) {
         agentSpeaking = false;
+        voiceLoading = false;
         notifyListeners();
       }
     }
   }
 
+  /// The first tap on the mic plays this line, so have it ready beforehand.
+  void _warmWelcome() =>
+      _warmClips(speechPieces(t('voiceWelcome')), languageCode);
+
+  void _warmClips(List<String> pieces, String language, {bool backup = false}) {
+    if (_tts == null) return;
+    final code = speechLanguage(language);
+    if (!backup && _phoneVoiceFirst.contains(code)) return;
+    for (final piece in pieces.take(_clipsAhead)) {
+      unawaited(_clip(piece, code));
+    }
+  }
+
+  /// Deepgram audio for one sentence, or null when it could not be made.
+  Future<Uint8List?> _clip(String piece, String code) {
+    final key = '$code|$piece';
+    final clip = _clips.remove(key) ?? _fetchClip(key, piece, code);
+    _clips[key] = clip;
+    if (_clips.length > _maxSavedClips) _clips.remove(_clips.keys.first);
+    return clip;
+  }
+
+  Future<Uint8List?> _fetchClip(String key, String piece, String code) async {
+    try {
+      final bytes = await _api.synthesize(piece, code);
+      if (bytes.isNotEmpty) return bytes;
+    } catch (_) {}
+    // Forget a failed clip so the same line can be tried again later.
+    unawaited(Future<void>.microtask(() => _clips.remove(key)));
+    return null;
+  }
+
   void _failTurn(String message, {required bool retry}) {
     turns.removeWhere((t) => t.pending);
+    replyStage = null;
     errorBanner = message;
     retryable = retry;
     if (_pendingRetryText != null) {

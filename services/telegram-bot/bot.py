@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Nivaran Telegram bot.
 
-Citizens can type or send a voice note. Voice is converted to text with
-Deepgram, then the same intake flow runs: start -> reply -> confirm -> status.
+The talking turn matches the citizen app: speak the welcome, take the next
+voice note, convert it to text, send that text to intake, speak the reply,
+then wait for the citizen to talk again.
 
-The current API accepts WEB | APP | WHATSAPP, so this bot sends channel APP
-until TELEGRAM is added. Secrets stay in the environment, never in code.
-The live API is served through CloudFront; /api/* is proxied to the backend.
+Audio stays in memory only for transcription and is never stored. Secrets stay
+in the environment. The current API accepts WEB | APP | WHATSAPP, so this bot
+sends channel APP until TELEGRAM is added.
 """
 
 from __future__ import annotations
@@ -31,8 +32,9 @@ log = logging.getLogger("telegram-bot")
 
 ROOT = Path(__file__).resolve().parent
 SESSIONS = {}
+PREFS = {}
 PROCESSED = set()
-VOICE_MODE = set()
+DEFAULT_LANG = "hi"
 # Same Deepgram voices as the live website / backend speech proxy.
 TTS_MODELS = {
     "en": "flux-priya-en",
@@ -89,9 +91,79 @@ _STT_FIXES = (
 
 MSG = {
     "welcome": {
-        "en": "Namaskar. I am Nivaran. Type your complaint, or send a voice note, including what happened and where. You can also send a GRV number to check status.",
-        "hi": "नमस्कार। मैं निवारण हूँ। अपनी शिकायत लिखें या वॉइस नोट भेजें, क्या हुआ और कहाँ हुआ। स्थिति देखने के लिए GRV नंबर भी भेज सकते हैं।",
-        "mr": "नमस्कार. मी निवारण आहे. तुमची तक्रार लिहा किंवा व्हॉइस नोट पाठवा, काय झाले आणि कुठे झाले. स्थिती पाहण्यासाठी GRV क्रमांकही पाठवू शकता.",
+        "en": "Namaskar. I am Nivaran. Tell me what happened and where. I will draft the grievance for you to confirm.",
+        "hi": "नमस्कार। मैं निवारण हूँ। क्या हुआ और कहाँ, बताएं। मैं शिकायत का मसौदा बनाऊँगा, आप पुष्टि करेंगे।",
+        "mr": "नमस्कार. मी निवारण आहे. काय झाले आणि कुठे ते सांगा. मी तक्रारीचा मसुदा तयार करेन, तुम्ही पुष्टी कराल.",
+    },
+    "speak_now": {
+        "en": "Speak now: hold the mic button next to the message box, talk, then release. If you see a camera there, tap it once to get the mic. You can also type.",
+        "hi": "अब बोलें: मैसेज बॉक्स के पास माइक बटन दबाकर रखें, बोलें, फिर छोड़ें। वहाँ कैमरा दिखे तो उसे एक बार टैप करें, माइक आ जाएगा। आप लिख भी सकते हैं।",
+        "mr": "आता बोला: मेसेज बॉक्सजवळचे माइक बटण दाबून ठेवा, बोला, मग सोडा. तिथे कॅमेरा दिसला तर त्यावर एकदा टॅप करा, माइक येईल. तुम्ही लिहूही शकता.",
+    },
+    "video_note": {
+        "en": "That was a video message, and I can only listen to voice notes. Tap the camera button once to change it to a mic, then hold it and speak.",
+        "hi": "यह वीडियो संदेश था, मैं केवल वॉइस नोट सुन सकता हूँ। कैमरा बटन को एक बार टैप करें, माइक आ जाएगा, फिर उसे दबाकर बोलें।",
+        "mr": "हा व्हिडिओ संदेश होता, मी फक्त व्हॉइस नोट ऐकू शकतो. कॅमेरा बटणावर एकदा टॅप करा, माइक येईल, मग ते दाबून बोला.",
+    },
+    "language_set": {
+        "en": "I will speak in English.",
+        "hi": "मैं हिंदी में बात करूँगा।",
+        "mr": "मी मराठीत बोलेन.",
+    },
+    "share_location": {
+        "en": "Share current location",
+        "hi": "वर्तमान स्थान भेजें",
+        "mr": "सध्याचे स्थान पाठवा",
+    },
+    "location_received": {
+        "en": "Location received.",
+        "hi": "स्थान मिल गया।",
+        "mr": "स्थान मिळाले.",
+    },
+    "location_help": {
+        "en": "Share the location only if you are at the problem spot. You can also type the place.",
+        "hi": "स्थान तभी भेजें जब आप समस्या वाली जगह पर हों। जगह लिख भी सकते हैं।",
+        "mr": "समस्येच्या ठिकाणी असाल तरच स्थान पाठवा. ठिकाण लिहूनही सांगू शकता.",
+    },
+    "use_suggestion": {
+        "en": "Use this place",
+        "hi": "यही स्थान इस्तेमाल करें",
+        "mr": "हेच ठिकाण वापरा",
+    },
+    "maps_note": {
+        "en": "Suggested by Google Maps.",
+        "hi": "Google Maps का सुझाव।",
+        "mr": "Google Maps ची सूचना.",
+    },
+    "check_place": {
+        "en": "Is this the right place? If not, type or say the correct address or landmark.",
+        "hi": "क्या यह सही जगह है? नहीं तो सही पता या पास की पहचान लिखें या बोलें।",
+        "mr": "हे ठिकाण बरोबर आहे का? नसेल तर योग्य पत्ता किंवा जवळची खूण लिहा किंवा बोला.",
+    },
+    "unknown_location": {
+        "en": "I don't know the exact location",
+        "hi": "सटीक स्थान नहीं पता",
+        "mr": "नेमके ठिकाण माहीत नाही",
+    },
+    "send_photo": {
+        "en": "Send a photo of the problem, or skip if you do not have one.",
+        "hi": "समस्या की फोटो भेजें, या फोटो न हो तो छोड़ दें।",
+        "mr": "समस्येचा फोटो पाठवा, किंवा फोटो नसेल तर वगळा.",
+    },
+    "skip_photo": {
+        "en": "Skip photo",
+        "hi": "फोटो छोड़ें",
+        "mr": "फोटो वगळा",
+    },
+    "photo_done": {
+        "en": "Photos done",
+        "hi": "फोटो पूरे",
+        "mr": "फोटो पूर्ण",
+    },
+    "need_start": {
+        "en": "Send /start and tell me the complaint first.",
+        "hi": "पहले /start भेजें और शिकायत बताएं।",
+        "mr": "आधी /start पाठवा आणि तक्रार सांगा.",
     },
     "text_only": {
         "en": "Please type your complaint, or send a voice note.",
@@ -180,6 +252,25 @@ def detect_lang(text):
     if _DEVANAGARI.search(text or ""):
         return "mr" if _MARATHI_HINT.search(text) else "hi"
     return "en"
+
+
+def chat_prefs(chat_id):
+    prefs = PREFS.get(chat_id)
+    if prefs is None:
+        # Speak every reply, typed or spoken, the same way the app does.
+        prefs = {"language_code": DEFAULT_LANG, "language_locked": False, "voice_mode": True}
+        PREFS[chat_id] = prefs
+    return prefs
+
+
+def chat_lang(chat_id, fallback=None):
+    prefs = chat_prefs(chat_id)
+    lang = (prefs.get("language_code") or "").strip().lower()
+    if lang in _LANGS:
+        return lang
+    if fallback in _LANGS:
+        return fallback
+    return DEFAULT_LANG
 
 
 def session_lang(sess, resp=None, fallback="en"):
@@ -272,18 +363,43 @@ def telegram(method, payload=None, timeout=35):
     return data.get("result")
 
 
-def send_message(chat_id, text, confirm=False, speak=True):
+def language_keyboard():
+    return {
+        "inline_keyboard": [[
+            {"text": "हिंदी", "callback_data": "lang:hi"},
+            {"text": "मराठी", "callback_data": "lang:mr"},
+            {"text": "English", "callback_data": "lang:en"},
+        ]]
+    }
+
+
+def send_message(chat_id, text, confirm=False, speak=True, markup=None, keyboard=None, speak_lang=None, spoken=None):
+    """Show the text at once, then send its voice note. `spoken` replaces the text in the voice note."""
+    prefs = chat_prefs(chat_id)
+    lang = speak_lang or reply_speech_lang(chat_id, text)
     payload = {
         "chat_id": chat_id,
         "text": text[:4000],
     }
-    if confirm:
+    if markup is not None:
+        payload["reply_markup"] = markup
+    elif keyboard is not None:
+        payload["reply_markup"] = keyboard
+        prefs["keyboard_open"] = True
+    elif confirm:
         payload["reply_markup"] = {
             "inline_keyboard": [[{"text": "YES, submit", "callback_data": "confirm_yes"}]]
         }
+    elif prefs.get("keyboard_open"):
+        payload["reply_markup"] = {"remove_keyboard": True}
     telegram("sendMessage", payload)
-    if speak and chat_id in VOICE_MODE:
-        send_voice_reply(chat_id, text)
+    if (payload.get("reply_markup") or {}).get("remove_keyboard"):
+        prefs["keyboard_open"] = False
+    if speak and prefs.get("voice_mode"):
+        # A message holds either its own buttons or the removal of the old location
+        # button, so the voice note removes it when the text already has buttons.
+        extra = {"clear_keyboard": True} if prefs.get("keyboard_open") and keyboard is None else {}
+        send_voice_reply(chat_id, spoken or text, lang, **extra)
 
 
 def tts_model(lang):
@@ -361,19 +477,81 @@ def telegram_upload(method, fields, files):
     return payload.get("result")
 
 
-def send_voice_reply(chat_id, text):
-    lang = (SESSIONS.get(chat_id) or {}).get("language_code") or detect_lang(text)
+def reply_speech_lang(chat_id, text, resp=None):
+    prefs = chat_prefs(chat_id)
+    chosen = chat_lang(chat_id)
+    # A language the citizen picked stays in charge, the same way the app speaks
+    # the selected language even when a short reply is easy to misread.
+    if prefs.get("language_locked") and chosen in _LANGS:
+        return chosen
+    sess = SESSIONS.get(chat_id) or {}
+    api_lang = session_lang(sess, resp, chosen)
+    if api_lang in _LANGS:
+        return api_lang
+    spoken = detect_lang(text)
+    return spoken if spoken in _LANGS else chosen
+
+
+def send_voice_reply(chat_id, text, lang=None, clear_keyboard=False):
+    lang = lang or reply_speech_lang(chat_id, text)
+    fields = {"chat_id": chat_id}
+    if clear_keyboard:
+        fields["reply_markup"] = json.dumps({"remove_keyboard": True})
     try:
-        audio, content_type = synthesize_speech(text, lang)
+        try:
+            telegram("sendChatAction", {"chat_id": chat_id, "action": "record_voice"})
+        except Exception:
+            pass
+        audio, content_type = b"", ""
+        if DEEPGRAM_API_KEY:
+            try:
+                audio, content_type = synthesize_speech(text, lang)
+            except Exception:
+                log.exception("direct speech failed, trying the speech api")
+        if not audio:
+            audio, content_type = api_speech(text, lang)
         if not audio:
             return
-        telegram_upload(
-            "sendVoice",
-            {"chat_id": chat_id},
-            {"voice": ("reply.ogg", audio, "audio/ogg")},
-        )
+        if "ogg" in (content_type or "") or audio[:4] == b"OggS":
+            telegram_upload(
+                "sendVoice",
+                fields,
+                {"voice": ("reply.ogg", audio, "audio/ogg")},
+            )
+        else:
+            telegram_upload(
+                "sendAudio",
+                fields,
+                {"audio": ("reply.mp3", audio, content_type or "audio/mpeg")},
+            )
+        if clear_keyboard:
+            chat_prefs(chat_id)["keyboard_open"] = False
     except Exception:
         log.exception("voice reply failed chat_id=%s", chat_id)
+
+
+def api_speech(text, lang):
+    spoken = (text or "").strip()
+    if not spoken:
+        return b"", ""
+    last_error = None
+    for base in api_bases():
+        try:
+            status, audio, content_type = http_bytes(
+                "POST",
+                base + "/api/speech/tts",
+                payload={"text": spoken[:1500], "language": lang},
+                headers={"Accept": "audio/mpeg"},
+                timeout=40,
+            )
+        except Exception as exc:
+            last_error = exc
+            continue
+        if status < 400 and audio:
+            return audio, (content_type or "audio/mpeg").split(";")[0].strip()
+    if last_error:
+        raise last_error
+    return b"", ""
 
 
 def api_bases():
@@ -430,6 +608,115 @@ def nivaran_start(text, lang, message_id):
     if status >= 400:
         raise RuntimeError(api_error_text(data, lang))
     return data
+
+
+def _sse_event(frame):
+    name = None
+    data = []
+    for line in frame.splitlines():
+        if line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].strip())
+    if not name or not data:
+        return None
+    try:
+        parsed = json.loads("\n".join(data))
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return name, parsed
+
+
+def nivaran_chat(text, lang, message_id, sess=None):
+    """Use the same intake stream as the app, then fall back to the finished reply."""
+    if sess and sess.get("draft_id") and sess.get("stream_token"):
+        body = {
+            "draft_id": sess["draft_id"],
+            "message_id": message_id,
+            "text": text,
+        }
+        query = urllib.parse.urlencode({"stream_token": sess["stream_token"]})
+    else:
+        body = {
+            "channel": CHANNEL,
+            "message_id": message_id,
+            "text": text,
+            "language_code": lang,
+            "transcript_source": "client_stt",
+        }
+        query = ""
+    path = "/api/intake/chat/stream" + (("?" + query) if query else "")
+    last_error = None
+    for base in api_bases():
+        try:
+            return _read_chat_stream(base + path, body, lang)
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            last_error = exc
+            log.warning("intake stream failed base=%s err=%s", base, exc)
+    try:
+        status, data = nivaran_json(
+            "POST",
+            "/api/intake/chat" + (("?" + query) if query else ""),
+            payload=body,
+            timeout=INTAKE_TIMEOUT,
+        )
+    except Exception as exc:
+        raise RuntimeError(str(last_error or exc))
+    if status >= 400:
+        raise RuntimeError(api_error_text(data, lang))
+    return data
+
+
+def _read_chat_stream(url, body, lang):
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        response = urllib.request.urlopen(request, timeout=INTAKE_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")
+        try:
+            parsed = json.loads(detail) if detail else {}
+        except ValueError:
+            parsed = {"detail": ""}
+        if exc.code < 500:
+            raise RuntimeError(api_error_text(parsed, lang))
+        raise
+    with response:
+        content_type = response.headers.get("Content-Type") or ""
+        if response.status < 200 or response.status >= 300 or "text/event-stream" not in content_type:
+            raise RuntimeError("Intake streaming is unavailable")
+        buffer = ""
+        while True:
+            piece = response.read(512)
+            if not piece:
+                break
+            buffer += piece.decode("utf-8")
+            while True:
+                match = re.search(r"\r?\n\r?\n", buffer)
+                if not match:
+                    break
+                frame = buffer[:match.start()]
+                buffer = buffer[match.end():]
+                event = _sse_event(frame)
+                if not event:
+                    continue
+                name, data = event
+                if name == "error":
+                    raise RuntimeError(api_error_text(data, lang))
+                if name == "done":
+                    return data
+    raise RuntimeError("The intake stream ended early")
 
 
 def nivaran_reply(draft_id, token, text, message_id):
@@ -550,9 +837,50 @@ def transcript_score(text):
     return score
 
 
-def transcribe_audio(audio_bytes, content_type):
+def transcribe_via_api(audio_bytes, content_type, language_hint=None):
+    if not audio_bytes:
+        raise RuntimeError("empty audio")
+    query = ""
+    if language_hint in _LANGS:
+        query = "?" + urllib.parse.urlencode({"language_hint": language_hint})
+    last_error = None
+    for base in api_bases():
+        try:
+            status, raw, _ctype = http_bytes(
+                "POST",
+                base + "/api/speech/stt" + query,
+                data=audio_bytes,
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": content_type or "audio/ogg",
+                },
+                timeout=40,
+            )
+        except Exception as exc:
+            last_error = exc
+            continue
+        try:
+            payload = json.loads(raw.decode("utf-8") if raw else "{}")
+        except ValueError:
+            payload = {}
+        if status >= 400:
+            last_error = RuntimeError(api_error_text(payload, language_hint or DEFAULT_LANG))
+            continue
+        transcript = clean_transcript(payload.get("transcript") or "")
+        language = (payload.get("language") or "").strip().lower()
+        if language not in _LANGS:
+            language = speech_language(transcript, hint=language_hint)
+        return transcript, language
+    raise RuntimeError(str(last_error) if last_error else "speech api unavailable")
+
+
+def transcribe_audio(audio_bytes, content_type, language_hint=None):
+    try:
+        return transcribe_via_api(audio_bytes, content_type, language_hint)
+    except Exception:
+        log.exception("speech api transcription failed, trying the local speech key")
     if not DEEPGRAM_API_KEY:
-        raise RuntimeError("DEEPGRAM_API_KEY is missing")
+        raise RuntimeError("Speech service is not configured.")
     if not audio_bytes:
         raise RuntimeError("empty audio")
     # Website STT is nova-3 + language=multi. For Hindi/Marathi voice notes,
@@ -590,6 +918,113 @@ def nivaran_status(grv):
     return data
 
 
+def nivaran_authed(method, path, sess, payload=None, timeout=INTAKE_TIMEOUT):
+    token = sess.get("stream_token") or ""
+    joiner = "&" if "?" in path else "?"
+    status, data = nivaran_json(
+        method,
+        path + joiner + urllib.parse.urlencode({"stream_token": token}),
+        payload=payload,
+        headers={"Authorization": "Bearer {0}".format(token)},
+        timeout=timeout,
+    )
+    if status >= 400:
+        raise RuntimeError(api_error_text(data, sess.get("language_code") or DEFAULT_LANG))
+    return data
+
+
+def nivaran_location(sess, latitude, longitude, accuracy_meters=None):
+    payload = {"latitude": latitude, "longitude": longitude}
+    if accuracy_meters is not None:
+        payload["accuracy_meters"] = accuracy_meters
+    return nivaran_authed(
+        "POST",
+        "/api/intake/session/{0}/location".format(urllib.parse.quote(sess["draft_id"])),
+        sess,
+        payload=payload,
+    )
+
+
+def nivaran_location_review(sess):
+    return nivaran_authed(
+        "POST",
+        "/api/intake/session/{0}/location-review".format(urllib.parse.quote(sess["draft_id"])),
+        sess,
+        payload={},
+    )
+
+
+def nivaran_edit(sess, changes):
+    return nivaran_authed(
+        "PATCH",
+        "/api/intake/session/{0}/edit".format(urllib.parse.quote(sess["draft_id"])),
+        sess,
+        payload=changes,
+    )
+
+
+def nivaran_attachment_action(sess, action):
+    return nivaran_authed(
+        "POST",
+        "/api/intake/session/{0}/attachments/{1}".format(urllib.parse.quote(sess["draft_id"]), action),
+        sess,
+        payload={},
+    )
+
+
+def nivaran_upload_photo(sess, filename, content, mime_type):
+    token = sess.get("stream_token") or ""
+    path = "/api/intake/session/{0}/attachments?{1}".format(
+        urllib.parse.quote(sess["draft_id"]),
+        urllib.parse.urlencode({"stream_token": token}),
+    )
+    last_error = None
+    for base in api_bases():
+        boundary = uuid.uuid4().hex
+        body = bytearray()
+        body.extend("--{0}\r\n".format(boundary).encode("utf-8"))
+        body.extend(
+            'Content-Disposition: form-data; name="file"; filename="{0}"\r\n'.format(filename).encode("utf-8")
+        )
+        body.extend("Content-Type: {0}\r\n\r\n".format(mime_type or "image/jpeg").encode("utf-8"))
+        body.extend(content)
+        body.extend("\r\n--{0}--\r\n".format(boundary).encode("utf-8"))
+        request = urllib.request.Request(
+            base + path,
+            data=bytes(body),
+            headers={
+                "Accept": "application/json",
+                "Authorization": "Bearer {0}".format(token),
+                "Content-Type": "multipart/form-data; boundary={0}".format(boundary),
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=INTAKE_TIMEOUT) as response:
+                raw = response.read().decode("utf-8")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except ValueError:
+                parsed = {"detail": ""}
+            if exc.code < 500:
+                raise RuntimeError(api_error_text(parsed, sess.get("language_code") or DEFAULT_LANG))
+            last_error = RuntimeError(api_error_text(parsed, sess.get("language_code") or DEFAULT_LANG))
+        except Exception as exc:
+            last_error = exc
+    raise RuntimeError(str(last_error) if last_error else "photo upload failed")
+
+
+def action_types(resp):
+    return {
+        (action or {}).get("type")
+        for action in (resp or {}).get("ui_actions") or []
+        if isinstance(action, dict)
+    }
+
+
 def draft_summary(card, lang):
     card = card or {}
     lines = []
@@ -609,28 +1044,128 @@ def draft_summary(card, lang):
     return (body + "\n\n" + prompt) if body else prompt
 
 
-def advance(chat_id, sess, resp):
-    lang = session_lang(sess, resp)
+def remember_session(chat_id, resp, lang):
+    sess = SESSIONS.get(chat_id) or {}
+    if resp.get("draft_id") and resp.get("draft_id") != sess.get("draft_id"):
+        # A new complaint must not inherit the last one's shared pin.
+        sess = {}
+    sess["draft_id"] = resp.get("draft_id") or sess.get("draft_id")
+    if resp.get("stream_token"):
+        sess["stream_token"] = resp.get("stream_token")
     sess["language_code"] = lang
+    sess["status"] = sess.get("status") or "chatting"
+    SESSIONS[chat_id] = sess
+    return sess
+
+
+def prompt_next_turn(chat_id, lang):
+    # Explain the mic once per chat. Repeating it after every reply buries the question.
+    prefs = chat_prefs(chat_id)
+    if prefs.get("mic_hint_shown"):
+        return
+    prefs["mic_hint_shown"] = True
+    send_message(chat_id, t("speak_now", lang), speak=False)
+
+
+def advance(chat_id, sess, resp):
+    lang = reply_speech_lang(chat_id, citizen_reply(resp, chat_lang(chat_id)), resp)
+    sess["language_code"] = lang
+    chat_prefs(chat_id)["language_code"] = lang if not chat_prefs(chat_id).get("language_locked") else chat_lang(chat_id)
     status = resp.get("status")
     missing = resp.get("missing_required_fields") or []
     text = citizen_reply(resp, lang)
+    actions = action_types(resp)
+    suggestion = (resp.get("google_address_suggestion") or "").strip()
 
     if status == "AWAITING_CONFIRM" and not missing:
         sess["status"] = "awaiting_confirm"
-        send_message(chat_id, text, confirm=True)
+        sess.pop("map_suggestion", None)
+        send_message(chat_id, text, confirm=True, speak_lang=lang)
         return
 
     sess["status"] = "chatting"
-    send_message(chat_id, text)
+    card = resp.get("draft_card") or {}
+    taluka = (card.get("broad_location_taluka") or "").strip()
+    # Location review needs a known taluka, so offer it only then.
+    can_review = "REQUEST_LOCATION" in actions and bool(taluka)
+
+    if suggestion:
+        # The pin is already shared: ask only whether the place is right.
+        # The Google text is shown here and is never kept in the session.
+        sess["map_suggestion"] = True
+        sess["suggest_taluka"] = taluka
+        question = t("check_place", lang)
+        rows = [[{"text": t("use_suggestion", lang), "callback_data": "loc_confirm"}]]
+        if can_review:
+            rows.append([{"text": t("unknown_location", lang), "callback_data": "loc_unknown"}])
+        send_message(
+            chat_id,
+            suggestion + "\n" + t("maps_note", lang) + "\n\n" + question,
+            speak_lang=lang,
+            spoken=question,
+            markup={"inline_keyboard": rows},
+        )
+        return
+    sess.pop("map_suggestion", None)
+    sess.pop("suggest_taluka", None)
+
+    if "REQUEST_LOCATION" in actions:
+        pinned = bool(sess.get("pin_shared")) or (
+            card.get("latitude") is not None and card.get("longitude") is not None
+        )
+        # Once the pin is shared, only the address or landmark is still needed.
+        rows = [] if pinned else [[{"text": t("share_location", lang), "request_location": True}]]
+        if can_review:
+            rows.append([{"text": t("unknown_location", lang)}])
+        send_message(
+            chat_id,
+            text if pinned else text + "\n\n" + t("location_help", lang),
+            speak_lang=lang,
+            keyboard={"keyboard": rows, "resize_keyboard": True, "one_time_keyboard": True} if rows else None,
+        )
+        prompt_next_turn(chat_id, lang)
+        return
+
+    if "REQUEST_IMAGES" in actions:
+        # The reply already asks for photos, so only the matching button is added.
+        if resp.get("attachments"):
+            button = {"text": t("photo_done", lang), "callback_data": "photo_done"}
+        else:
+            button = {"text": t("skip_photo", lang), "callback_data": "photo_skip"}
+        send_message(chat_id, text, speak_lang=lang, markup={"inline_keyboard": [[button]]})
+        return
+
+    send_message(chat_id, text, speak_lang=lang)
+    prompt_next_turn(chat_id, lang)
+
+
+def begin_voice_chat(chat_id, lang=None):
+    prefs = chat_prefs(chat_id)
+    prefs["voice_mode"] = True
+    prefs["mic_hint_shown"] = False
+    if lang in _LANGS:
+        prefs["language_code"] = lang
+    lang = chat_lang(chat_id)
+    send_message(chat_id, t("welcome", lang), markup=language_keyboard())
+    # A location button can survive a bot restart, so the next message removes it.
+    prefs["keyboard_open"] = True
+    prompt_next_turn(chat_id, lang)
 
 
 def handle_text(chat_id, text, message_id):
     sess = SESSIONS.get(chat_id)
-    lang = (sess or {}).get("language_code") or detect_lang(text)
+    lang = chat_lang(chat_id, (sess or {}).get("language_code"))
 
     if text.startswith("/start") or text.startswith("/help"):
-        send_message(chat_id, t("welcome", lang if sess else "en"))
+        begin_voice_chat(chat_id, lang)
+        return
+
+    if text.startswith("/language"):
+        send_message(chat_id, t("welcome", lang), speak=False, markup=language_keyboard())
+        return
+
+    if sess and text.strip() in MSG["unknown_location"].values():
+        handle_callback(chat_id, "loc_unknown", message_id)
         return
 
     match = _GRV_RE.search(text)
@@ -655,36 +1190,116 @@ def handle_text(chat_id, text, message_id):
         return
 
     if sess is None or sess.get("status") in (None, "submitted"):
-        lang = detect_lang(text)
-        resp = nivaran_start(text, lang, message_id)
-        sess = {
-            "draft_id": resp["draft_id"],
-            "stream_token": resp.get("stream_token"),
-            "language_code": session_lang(None, resp, lang),
-            "status": "chatting",
-        }
-        SESSIONS[chat_id] = sess
+        if not chat_prefs(chat_id).get("language_locked"):
+            lang = detect_lang(text)
+            chat_prefs(chat_id)["language_code"] = lang
+        resp = nivaran_chat(text, lang, message_id)
+        sess = remember_session(chat_id, resp, session_lang(None, resp, lang))
         advance(chat_id, sess, resp)
         return
 
     try:
-        resp = nivaran_reply(sess["draft_id"], sess["stream_token"], text, message_id)
+        resp = nivaran_chat(text, lang, message_id, sess)
     except Exception:
         log.exception("reply failed, starting a new intake from this message chat_id=%s", chat_id)
         SESSIONS.pop(chat_id, None)
-        lang = detect_lang(text)
-        resp = nivaran_start(text, lang, message_id + "-restart")
-        sess = {
-            "draft_id": resp["draft_id"],
-            "stream_token": resp.get("stream_token"),
-            "language_code": session_lang(None, resp, lang),
-            "status": "chatting",
-        }
-        SESSIONS[chat_id] = sess
+        if not chat_prefs(chat_id).get("language_locked"):
+            lang = detect_lang(text)
+        resp = nivaran_chat(text, lang, message_id + "-restart")
+        sess = remember_session(chat_id, resp, session_lang(None, resp, lang))
         advance(chat_id, sess, resp)
         return
     if resp.get("stream_token"):
         sess["stream_token"] = resp["stream_token"]
+    advance(chat_id, sess, resp)
+
+
+def handle_callback(chat_id, data, update_id):
+    sess = SESSIONS.get(chat_id)
+    lang = chat_lang(chat_id)
+    if data.startswith("lang:"):
+        chosen = data.split(":", 1)[1]
+        if chosen in _LANGS:
+            prefs = chat_prefs(chat_id)
+            prefs["language_code"] = chosen
+            prefs["language_locked"] = True
+            prefs["voice_mode"] = True
+            if sess:
+                sess["language_code"] = chosen
+            send_message(chat_id, t("language_set", chosen), speak_lang=chosen)
+            prompt_next_turn(chat_id, chosen)
+        return
+    if data == "confirm_yes":
+        handle_text(chat_id, "yes", "telegram-{0}-cb-{1}".format(chat_id, update_id))
+        return
+    if not sess or not sess.get("draft_id") or not sess.get("stream_token"):
+        send_message(chat_id, t("need_start", lang), speak=False)
+        return
+    if data == "loc_confirm" and sess.get("map_suggestion"):
+        # Send only what the citizen confirmed. The server keeps any landmark they gave.
+        changes = {"confirm_suggested_location": True}
+        if sess.get("suggest_taluka"):
+            changes["broad_location_taluka"] = sess["suggest_taluka"]
+        resp = nivaran_edit(sess, changes)
+        sess.pop("map_suggestion", None)
+        sess.pop("suggest_taluka", None)
+        advance(chat_id, sess, resp)
+        return
+    if data == "loc_unknown":
+        advance(chat_id, sess, nivaran_location_review(sess))
+        return
+    if data == "photo_skip":
+        advance(chat_id, sess, nivaran_attachment_action(sess, "skip"))
+        return
+    if data == "photo_done":
+        advance(chat_id, sess, nivaran_attachment_action(sess, "done"))
+        return
+
+
+def handle_location(chat_id, location):
+    sess = SESSIONS.get(chat_id)
+    lang = chat_lang(chat_id)
+    if not sess or not sess.get("draft_id") or not sess.get("stream_token"):
+        send_message(chat_id, t("need_start", lang), speak=False)
+        return
+    accuracy = location.get("horizontal_accuracy")
+    resp = nivaran_location(
+        sess,
+        location.get("latitude"),
+        location.get("longitude"),
+        accuracy if isinstance(accuracy, (int, float)) else None,
+    )
+    sess["pin_shared"] = True
+    telegram("sendMessage", {
+        "chat_id": chat_id,
+        "text": t("location_received", lang),
+        "reply_markup": {"remove_keyboard": True},
+    })
+    chat_prefs(chat_id)["keyboard_open"] = False
+    advance(chat_id, sess, resp)
+
+
+def handle_photo(chat_id, message):
+    sess = SESSIONS.get(chat_id)
+    lang = chat_lang(chat_id)
+    if not sess or not sess.get("draft_id") or not sess.get("stream_token"):
+        send_message(chat_id, t("need_start", lang), speak=False)
+        return
+    photos = message.get("photo") or []
+    document = message.get("document") or {}
+    if photos:
+        file_id = photos[-1].get("file_id")
+        filename = "photo.jpg"
+        mime = "image/jpeg"
+    elif str(document.get("mime_type") or "").startswith("image/"):
+        file_id = document.get("file_id")
+        filename = document.get("file_name") or "photo.jpg"
+        mime = document.get("mime_type") or "image/jpeg"
+    else:
+        send_message(chat_id, t("send_photo", lang), speak=False)
+        return
+    content = download_telegram_file(file_id)
+    resp = nivaran_upload_photo(sess, filename, content, mime)
     advance(chat_id, sess, resp)
 
 
@@ -704,8 +1319,11 @@ def handle_update(update):
         telegram("answerCallbackQuery", {"callback_query_id": callback.get("id")})
         if chat_id is None:
             return
-        if callback.get("data") == "confirm_yes":
-            handle_text(chat_id, "yes", "telegram-{0}-cb-{1}".format(chat_id, update_id))
+        try:
+            handle_callback(chat_id, callback.get("data") or "", update_id)
+        except Exception:
+            log.exception("callback error chat_id=%s", chat_id)
+            send_message(chat_id, t("error", chat_lang(chat_id)), speak=False)
         return
 
     message = update.get("message") or update.get("edited_message")
@@ -714,25 +1332,40 @@ def handle_update(update):
     chat_id = (message.get("chat") or {}).get("id")
     if chat_id is None:
         return
-    lang = (SESSIONS.get(chat_id) or {}).get("language_code") or "en"
+    lang = chat_lang(chat_id)
     text = (message.get("text") or "").strip()
     voice = voice_payload(message)
     message_id = "telegram-{0}-{1}".format(chat_id, message.get("message_id") or update_id)
     try:
+        if message.get("location"):
+            handle_location(chat_id, message.get("location") or {})
+            return
+        if message.get("photo") or str((message.get("document") or {}).get("mime_type") or "").startswith("image/"):
+            handle_photo(chat_id, message)
+            return
+        if message.get("video_note"):
+            send_message(chat_id, t("video_note", lang), speak=False)
+            return
         if not text and voice and voice.get("file_id"):
-            VOICE_MODE.add(chat_id)
+            prefs = chat_prefs(chat_id)
+            prefs["voice_mode"] = True
             audio = download_telegram_file(voice["file_id"])
-            text, detected = transcribe_audio(audio, voice.get("mime_type"))
+            hint = lang if prefs.get("language_locked") else None
+            text, detected = transcribe_audio(audio, voice.get("mime_type"), hint)
             text = clean_transcript(text)
+            # Keep the transcript for the intake turn. The recording itself is discarded.
             log.info("voice transcript chat_id=%s lang=%s text=%s", chat_id, detected, text)
             if not text:
-                send_message(chat_id, t("voice_failed", lang), speak=False)
+                send_message(chat_id, t("voice_failed", lang), speak_lang=lang)
+                prompt_next_turn(chat_id, lang)
                 return
-            lang = detected
+            if detected in _LANGS and not prefs.get("language_locked"):
+                prefs["language_code"] = detected
+                lang = detected
             if chat_id in SESSIONS:
-                SESSIONS[chat_id]["language_code"] = detected
+                SESSIONS[chat_id]["language_code"] = lang
         if not text:
-            send_message(chat_id, t("text_only", lang))
+            send_message(chat_id, t("text_only", lang), speak_lang=lang)
             return
         handle_text(chat_id, text, message_id)
     except Exception as exc:

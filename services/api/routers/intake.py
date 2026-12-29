@@ -10,6 +10,7 @@ from concurrent.futures import Future
 from hashlib import sha256
 import json
 import logging
+import re
 from queue import Empty, SimpleQueue
 from threading import Lock, Thread
 from time import monotonic
@@ -150,6 +151,20 @@ def _event(name, body):
     return f"event: {name}\ndata: {json.dumps(body, ensure_ascii=False)}\n\n"
 
 
+def _reply_chunks(text: str) -> list[str]:
+    """Send the validated reply in sentence pieces so the client can show it as it arrives."""
+    if not text:
+        return []
+    chunks: list[str] = []
+    start = 0
+    for match in re.finditer(r"[।.!?]+(?:\s+|$)", text):
+        chunks.append(text[start:match.end()])
+        start = match.end()
+    if start < len(text):
+        chunks.append(text[start:])
+    return chunks
+
+
 @alias_router.post("/api/intake/chat/stream")
 def chat_stream(req: StartSessionRequest | ChatReply, request: Request):
     updates: SimpleQueue = SimpleQueue()
@@ -188,7 +203,8 @@ def chat_stream(req: StartSessionRequest | ChatReply, request: Request):
             return
         text = value.citizen_message or "\n".join(value.questions or [])
         if text and not text.lstrip().startswith(("{", "[", "```")):
-            yield _event("delta", {"text": text})
+            for chunk in _reply_chunks(text):
+                yield _event("delta", {"text": chunk})
         yield _event("done", {**value.model_dump(mode="json"), "reply_text": text, "reply_source": "validated_reply"})
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={

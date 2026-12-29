@@ -8,6 +8,7 @@ class SpeechCaptureResult {
   });
 
   final String transcript;
+
   /// Language actually heard, or null when it could not be told.
   final String? language;
   final Uint8List? audioWav;
@@ -37,6 +38,7 @@ abstract class SpeechCapture {
 }
 
 abstract class TtsPlayer {
+  Future<void> prepare(String language);
   Future<void> speak(Uint8List mpegBytes);
   Future<void> speakText(String text, String language);
   Future<void> stop();

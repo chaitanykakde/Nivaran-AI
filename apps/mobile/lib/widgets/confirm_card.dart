@@ -117,6 +117,48 @@ class ConfirmCard extends StatelessWidget {
                   label: controller.t('location'),
                   value: _location(card),
                 ),
+                if (card.addressFromGps && (card.address ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      controller.t('mapSuggestedAddress'),
+                      style: const TextStyle(
+                          color: AppColors.muted, fontSize: 12, height: 1.35),
+                    ),
+                  ),
+                if ((controller.confirmedMapAddress ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Container(
+                      key: const Key('google-map-address'),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.indigoSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(controller.confirmedMapAddress!),
+                          const SizedBox(height: 4),
+                          const Text('Google Maps',
+                              style: TextStyle(
+                                  color: AppColors.muted, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  )
+                else if ((controller.confirmedMapAddress ?? '').isEmpty &&
+                    card.locationSource == 'GPS' &&
+                    (card.address ?? '').isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      controller.t('mapNoStreetAddress'),
+                      style: const TextStyle(
+                          color: AppColors.muted, fontSize: 12, height: 1.35),
+                    ),
+                  ),
                 if (card.latitude != null && card.longitude != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),

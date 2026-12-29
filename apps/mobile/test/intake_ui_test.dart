@@ -77,15 +77,15 @@ void main() {
     await tester.tap(find.byKey(const Key('mic-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(tts.lastText, contains('Namaskar'));
+    expect(tts.spoken.first, contains('Namaskar'));
     await tester.pump(const Duration(milliseconds: 3200));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(api.startCalls, 1);
     expect(find.text('Which taluka is this in?'), findsOneWidget);
-    expect(tts.spoken, contains('Okay, I am checking that.'));
+    expect(tts.spoken, isNot(contains('Okay, I am checking that.')));
     expect(tts.lastText, 'Which taluka is this in?');
-    expect(tts.speakCalls, greaterThanOrEqualTo(3));
+    expect(tts.speakCalls, greaterThanOrEqualTo(2));
     expect(controller.voiceSession, isTrue);
     expect(controller.dictating, isTrue);
     await controller.endVoiceSession();
