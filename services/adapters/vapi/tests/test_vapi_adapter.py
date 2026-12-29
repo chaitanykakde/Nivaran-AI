@@ -401,3 +401,45 @@ def test_ignores_newer_optional_backend_fields_without_exposing_them(h):
         confirmed = result(h.tool(client, call, "nivaran_confirm"))
         assert json.loads(confirmed["result"])["grievance_id"] == "GRV-2027-000042"
         assert "future_confirm_field" not in confirmed["result"]
+
+
+def test_auto_skips_optional_photo_offer_on_voice_calls(h):
+    calls_seen = []
+
+    def backend_with_photo_offer(request):
+        calls_seen.append(request.url.path)
+        if request.url.path.endswith("/start"):
+            return httpx.Response(200, json=DraftSessionResponse(
+                draft_id=str(uuid4()),
+                status="NEEDS_INFO",
+                stream_token="synthetic-private-stream",
+                missing_required_fields=["supporting_images_offer"],
+                questions=["Would you like to attach optional photos?"],
+                draft_card={
+                    "category_id": "C007",
+                    "scrubbed_summary": "Garbage near airport",
+                    "broad_location_taluka": "Nanded",
+                    "broad_location_locality": "Nanded Airport",
+                },
+            ).model_dump(mode="json"))
+        draft_id = request.url.path.split("/")[-2]
+        return httpx.Response(200, json=DraftSessionResponse(
+            draft_id=draft_id,
+            status="AWAITING_CONFIRM",
+            draft_card={
+                "category_id": "C007",
+                "scrubbed_summary": "Garbage near airport",
+                "broad_location_taluka": "Nanded",
+                "broad_location_locality": "Nanded Airport",
+            },
+        ).model_dump(mode="json"))
+
+    h.app = create_app(h.config, transport=httpx.MockTransport(backend_with_photo_offer), clock=lambda: h.now)
+    with TestClient(h.app) as client:
+        call = {**h.call(), "type": "webCall"}
+        started = result(h.tool(client, call, args={"text": "Garbage near Nanded airport", "language_code": "hi"}))
+        assert json.loads(started["result"])["status"] == "AWAITING_CONFIRM"
+        assert len(calls_seen) == 2
+        assert calls_seen[0].endswith("/start")
+        assert calls_seen[1].endswith("/reply")
+        assert "result" in result(h.tool(client, call, "nivaran_review"))

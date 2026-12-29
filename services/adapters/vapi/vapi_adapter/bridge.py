@@ -366,6 +366,19 @@ class Bridge:
                 session.draft_id, session.stream_token = draft.draft_id, draft.stream_token
             elif draft.draft_id != session.draft_id:
                 raise ValueError
+            # Phone callers cannot upload photos; advance past the optional photo offer automatically.
+            if (draft.status.value == "NEEDS_INFO"
+                    and list(draft.missing_required_fields) == ["supporting_images_offer"]):
+                skip_raw = await self.backend.request(
+                    "reply",
+                    draft_id=session.draft_id,
+                    token=session.stream_token,
+                    body={"message_id": f"vapi:{tool_id}:skip-photos", "text": "Skip optional photos."},
+                )
+                skip_draft = DraftSessionResponse.model_validate(_project_backend_draft(skip_raw))
+                if skip_draft.draft_id != session.draft_id:
+                    raise ValueError
+                draft = skip_draft
             # Only the scrubbed voice projection is retained. No trace URLs/attachments/raw replies.
             session.draft = self.public_draft(draft.model_dump(mode="json"))
             session.phase = "DRAFT"
