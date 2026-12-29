@@ -12,8 +12,8 @@ excluded from this release at the user’s explicit request.
 | System | Existing manual and agent-assisted officer workflows over local HTTP | 5 manual + 6 agent workflow checks passed; 25 official-notice checks passed separately |
 | Acceptance | React citizen and officer browser flows, response-loss recovery | 34 browser acceptance tests passed |
 | Independent policy comparison | 8,000 supplied cases per V2/V3/V4 | 24,000 compared, zero mismatches, no invalid inputs |
-| Live models | Small synthetic intake, injection, resolver and reviewer behavior checks | 5 passed on configured provider; no grievance writes or plan execution |
-| Deployment | Exact commit, additive migrations, matching runtime flags and live health | Backend V4 deployed; migration replay correction and React publication in progress |
+| Live models | Small synthetic intake, injection, resolver and reviewer behavior checks | 5 passed again on the deployed configured provider; no grievance writes or plan execution |
+| Deployment | Exact commit, additive migrations, matching runtime flags and live health | Release c59aab1 deployed with V4; migration replay, live policy APIs and running planner/reviewer verified; React assets published |
 
 The 24,000 comparison is deterministic policy validation, not LLM accuracy.
 Live model behavior is reported separately. Five synthetic checks are a smoke
@@ -54,3 +54,24 @@ Production release must not run the old unconditional seed or overwrite an activ
 catalog. Apply additive migrations, test the built image, use one matched version
 across API/workers and verify actual live health and browser assets. Runtime
 secrets stay on the server; no secret values belong in this report.
+
+## Deployment record and practical readiness
+
+Backend release: `c59aab1e4ac4c73dcfbfeaeb7724dbaa318a25ad` on `phase5ui`.
+The subsequent documentation commit records results; it does not change runtime code.
+Citizen portal: https://dq8boqvd8dkmu.cloudfront.net/
+Officer console: https://d397u3xd8kh7nq.cloudfront.net/
+The production database remains on V4. Replay applied no extra policy transitions.
+Both published React entry files match their built asset names and render without page errors.
+Internal authenticated read checks passed for current policy, history, ownership, inbox and delivery status.
+Planner and reviewer containers are running. This is a smoke check, not sustained workload proof.
+
+| Question | Honest answer | Next verification |
+| --- | --- | --- |
+| Are the supported policies dynamic? | Yes: selected validated V2/V3/V4 snapshots drive rules and effective department routing. Activation is forward-only. | Observe representative officer cases in each supported policy in an isolated environment. |
+| Are agents perfect? | No. Deterministic rules, constrained tools and human review reduce errors; five live-model examples do not establish general answer accuracy. | Evaluate a larger labelled multilingual sample, including ambiguous and unsafe inputs. |
+| Is government production readiness established? | No. Deployment and automated tests establish narrower technical evidence. | Run an agency-reviewed pilot and record acceptance criteria before wider rollout. |
+| What operations still need proof? | Real staff ownership, end-to-end notification expectations and operational recovery have not all been established by this release. | Verify real account permissions, staff coverage, backup restoration, rollback procedure, monitoring and realistic concurrent load. |
+| What user experience needs field testing? | Responsive React acceptance checks passed; real citizen usability and language quality remain separate work. | Trial with officers and citizens, including accessibility and Marathi/Hindi interactions. |
+
+No numerical government-readiness percentage or perfect-agent claim is implied.
