@@ -9,8 +9,8 @@ DESCRIPTIONS = {
     "nivaran_start": "Open one anonymous civic grievance draft for this call. Never pass contact details or a draft ID.",
     "nivaran_reply": "Answer intake questions for the current call's draft. Does not submit a grievance.",
     "nivaran_edit": "Correct only caller-specified draft fields. Invalidates any previous confirmation.",
-    "nivaran_review": "Get the ready draft to read aloud, then ask the caller for the explicit submission phrase. Does not submit.",
-    "nivaran_confirm": "Submit only after a separate review and a fresh explicit caller phrase verified from the final transcript. No Boolean or tokens accepted.",
+    "nivaran_review": "Get the ready draft to read aloud warmly, then ask the caller to confirm with Yes, Haan (हाँ), or Ho (हो). Does not submit.",
+    "nivaran_confirm": "Submit only after a separate review and a fresh caller confirmation (Yes / हाँ / हो or full phrase) verified from the final transcript. No Boolean or tokens accepted.",
 }
 SERVER = {"url": "https://YOUR_ADAPTER_HOST/webhooks/vapi", "credentialId": "YOUR_CUSTOM_CREDENTIAL_ID",
           "timeoutSeconds": 45, "backoffPlan": {"type": "exponential", "maxRetries": 2,
@@ -50,7 +50,7 @@ def templates():
                       "server": SERVER})
     assistant = {
         "name": "Nivaran AI inbound intake",
-        "firstMessage": "Hello, I’m Nivaran’s AI assistant. You can report a civic issue in Nanded without giving your name. What happened?",
+        "firstMessage": "Namaste! I’m Nivaran’s AI helper for Nanded. How can I help you today? You can speak in English, Hindi, or Marathi.",
         "server": SERVER, "serverMessages": ["tool-calls", "transcript", "status-update"],
         "artifactPlan": {"recordingEnabled": False, "videoRecordingEnabled": False,
                          "loggingEnabled": False, "pcapEnabled": False, "transcriptPlan": {"enabled": False}},

@@ -182,7 +182,7 @@
     "async": false,
     "function": {
       "name": "nivaran_review",
-      "description": "Get the ready draft to read aloud, then ask the caller for the explicit submission phrase. Does not submit.",
+      "description": "Get the ready draft to read aloud warmly, then ask the caller to confirm with Yes, Haan (हाँ), or Ho (हो). Does not submit.",
       "parameters": {
         "additionalProperties": false,
         "properties": {},
@@ -214,7 +214,7 @@
     "async": false,
     "function": {
       "name": "nivaran_confirm",
-      "description": "Submit only after a separate review and a fresh explicit caller phrase verified from the final transcript. No Boolean or tokens accepted.",
+      "description": "Submit only after a separate review and a fresh caller confirmation (Yes / हाँ / हो or full phrase) verified from the final transcript. No Boolean or tokens accepted.",
       "parameters": {
         "additionalProperties": false,
         "properties": {},

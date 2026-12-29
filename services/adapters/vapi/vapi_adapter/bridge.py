@@ -52,10 +52,13 @@ def normalize(text):
                             else " " for ch in text).split())
 
 
-# Deliberately no bare 'yes', model Boolean, or substring matching.
+# Exact-match normalized phrases (no substring matching). Short confirmations
+# allow natural voice UX alongside formal phrases; negatives never match.
 CONFIRMATION_PHRASES = (
-    "Yes submit my grievance", "Yes file my complaint", "हाँ मेरी शिकायत दर्ज करें",
-    "हां मेरी शिकायत दर्ज करें", "हो माझी तक्रार नोंदवा",
+    "yes", "yes please", "yes submit", "Yes submit my grievance", "Yes file my complaint",
+    "haan", "han", "ha", "हाँ", "हां", "जी हाँ", "जी हां",
+    "हाँ मेरी शिकायत दर्ज करें", "हां मेरी शिकायत दर्ज करें",
+    "ho", "hoy", "हो", "होय", "हो माझी तक्रार नोंदवा",
 )
 CONFIRMATIONS = frozenset(normalize(text) for text in CONFIRMATION_PHRASES)
 
@@ -276,7 +279,7 @@ class Bridge:
             session.review_at = self.clock()
             session.consent_at = None
             return {**self.public_draft(session.draft), "confirmation_required": True,
-                    "confirmation_prompt": "After reviewing these details, say: Yes, submit my grievance.",
+                    "confirmation_prompt": "If everything looks right, just say Yes (English), Haan / हाँ (Hindi), or Ho / हो (Marathi) to submit.",
                     "accepted_confirmation_phrases": list(CONFIRMATION_PHRASES)}
         if name == "nivaran_confirm":
             now = self.clock()

@@ -103,7 +103,7 @@ def test_full_flow_strict_payloads_server_only_tokens_and_artifacts_off(h, caplo
 
 
 @pytest.mark.parametrize("text,changes", [
-    ("yes", {}), ("Do not submit my grievance", {}), ("Yes submit my grievance", {"role": "assistant"}),
+    ("no", {}), ("maybe later", {}), ("Do not submit my grievance", {}), ("Yes submit my grievance", {"role": "assistant"}),
     ("Yes submit my grievance", {"transcriptType": "partial"}),
     ("Yes submit my grievance", {"isFiltered": True}),
     ("Yes submit my grievance", {"timestamp": None}),
