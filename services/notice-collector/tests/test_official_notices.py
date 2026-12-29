@@ -350,7 +350,7 @@ def test_real_worker_citation_and_citizen_feedback(db,api,monkeypatch,decision):
         candidate=db.execute("SELECT * FROM official_dept_notices WHERE notice_id=%s",(new_id,)).fetchone()
         action=action.model_copy(update={"notice_ids":[candidate["notice_id"]]})
         context={"official_notices":[{"notice_id":new_id,"revision":candidate["revision"]}]}
-    question=f"The citizen is asking for the published water distribution hours at {site}, Nanded taluka."
+    question=f"The citizen is asking for the published water supply distribution hours at {site}, Nanded taluka."
     if decision=="CONFIRM":
         start=api.post("/api/intake/session/start",json={
             "channel":"WEB","message_id":str(uuid4()),"text":question,
@@ -360,9 +360,14 @@ def test_real_worker_citation_and_citizen_feedback(db,api,monkeypatch,decision):
         draft_path=f"/api/intake/session/{draft['draft_id']}"
         headers={"Authorization":"Bearer "+draft["stream_token"]}
         edited=api.patch(draft_path+"/edit",headers=headers,json={
-            "category_id":"C004","broad_location_taluka":"Nanded","address":site,"scrubbed_summary":question,
+            "category_id":"C004","broad_location_taluka":"Nanded","address":site,"nearby_landmark":site,"scrubbed_summary":question,
         })
         assert edited.status_code==200,edited.text
+        if edited.json()["status"] != "AWAITING_CONFIRM":
+            # Current intake explicitly offers optional photos before final review.
+            skipped=api.post(draft_path+"/attachments/skip",headers=headers)
+            assert skipped.status_code==200,skipped.text
+            assert skipped.json()["status"]=="AWAITING_CONFIRM", {k:skipped.json().get(k) for k in ("status","intent","missing_required_fields","questions")}
         filed=api.post(draft_path+"/confirm",headers=headers)
         assert filed.status_code==200,filed.text
         gid,receipt=filed.json()["grievance_id"],filed.json()["receipt_token"]

@@ -114,3 +114,16 @@ def test_intake_prompt_and_fresh_tools_use_the_active_version_and_local_override
         assert state['effective_policy']['department_id']=='D001'
         assert toolbox.catalog.get('C060')
         assert 'the 30 civic categories' not in prompt
+
+
+def test_full_migration_replay_preserves_reassigned_tasks(lab,monkeypatch):
+    monkeypatch.setenv('NIVARAN_WORKFLOW_REVIEW','1')
+    with lab() as db:
+        gid,parent,source,other=orders(db)
+        moved=task_ownership.move(db,parent,source,'D002','The water team needs to inspect this same task')['order']
+        root=Path(__file__).resolve().parents[3]
+        for path in sorted((root/'packages/seed-data/sql').glob('*.sql')):
+            if not path.name.startswith('99-'):db.execute(path.read_text())
+        from domain.incident_desk import work_orders
+        assert {row['id'] for row in work_orders(db,parent['incident_id'],1)}=={moved['id'],other['id']}
+        assert db.execute('SELECT superseded_by FROM incident_work_orders WHERE id=%s',(source['id'],)).fetchone()['superseded_by']==moved['id']

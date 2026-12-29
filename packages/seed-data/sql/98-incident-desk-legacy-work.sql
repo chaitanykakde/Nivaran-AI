@@ -1,3 +1,5 @@
+-- The current-slot conflict target also supports replay after task reassignment.
+ALTER TABLE incident_work_orders ADD COLUMN IF NOT EXISTS superseded_by uuid REFERENCES incident_work_orders(id);
 -- Carry active legacy department work into the current incident round.
 -- Existing task history remains available for audit and rollback.
 CREATE TEMP TABLE incident_desk_legacy_orders ON COMMIT DROP AS
@@ -48,7 +50,7 @@ SELECT o.incident_id,j.id,o.work_round,o.department_id,o.taluka_id,o.status,
        CASE WHEN o.status='WORK_COMPLETED' THEN o.updated_at END
 FROM incident_desk_legacy_orders o
 LEFT JOIN joint_work_orders j USING (incident_id)
-ON CONFLICT (incident_id,work_round,department_id) DO NOTHING;
+ON CONFLICT (incident_id,work_round,department_id) WHERE superseded_by IS NULL DO NOTHING;
 
 UPDATE incidents i
 SET routing_lane='HUMAN_QUEUE',status='WAITING_ON_DEPT',provisional=false,
