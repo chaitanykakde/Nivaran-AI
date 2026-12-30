@@ -55,3 +55,22 @@ def test_model_request_rejects_unknown_objects_before_network(monkeypatch):
     )
     with pytest.raises(PydanticSerializationError):
         provider.generate("planner", "Plan", {"unsupported": object()}, Verdict)
+
+
+def test_agent_timeout_default_and_lease_safe_cap(monkeypatch):
+    class Response:
+        def json(self):
+            return {"choices": [{"message": {"content": '{"ok":true}'}}]}
+
+    seen = []
+
+    def post(*args, **kwargs):
+        seen.append(kwargs["timeout"])
+        return Response()
+
+    monkeypatch.setattr(provider, "post_deepseek_chat", post)
+    monkeypatch.delenv("NIVARAN_PLANNER_TIMEOUT_S", raising=False)
+    provider.generate("planner", "Synthetic", {}, Verdict)
+    monkeypatch.setenv("NIVARAN_PLANNER_TIMEOUT_S", "1000")
+    provider.generate("planner", "Synthetic", {}, Verdict)
+    assert seen == [20, 40]

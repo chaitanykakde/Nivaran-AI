@@ -69,6 +69,7 @@ test("officer inbox shows delivered notifications and failed delivery without in
   );
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/sla-notifications")) return route.fulfill({json:{reminders:[{event_id:"sla-test",incident_code:"INC-2026-000001",tier:"BREACHED",due_at:event.level_due_at,recorded_at:event.occurred_at,audience_key:"ADDRESSAL"}]}});
     if (path.endsWith("/notifications"))
       return route.fulfill({
         json: {
@@ -85,6 +86,7 @@ test("officer inbox shows delivered notifications and failed delivery without in
           ],
         },
       });
+    if (path.endsWith("/sla-delivery-status")) return route.fulfill({json:{deliveries:[]}});
     if (path.endsWith("/delivery-status"))
       return route.fulfill({
         json: {
@@ -145,6 +147,8 @@ test("officer inbox shows delivered notifications and failed delivery without in
       exact: false,
     }),
   ).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Work deadline reminders"})).toBeVisible();
+  await expect(page.getByText("Work is overdue",{exact:true})).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -160,6 +164,7 @@ for (const level of ["DUTY", "SUPERVISOR", "SENIOR"]) {
       const path = new URL(route.request().url()).pathname;
       if(path.endsWith("/forward")) { forwarded=route.request().postDataJSON(); return route.fulfill({json:{forwarded:true}}); }
       if(path.includes("/reference/")) return route.fulfill({json:{categories:[],departments:[],talukas:[]}});
+      if(path.endsWith("/sla-notifications")) return route.fulfill({json:{reminders:[]}});
       if(path.endsWith("/notifications")) return route.fulfill({json:{notifications:[{
         notification_id:"notice",grievance_id:gid,department_id:"D002",level,
         kind:"ADVANCED",level_due_at:event.level_due_at,delivered_at:event.occurred_at,

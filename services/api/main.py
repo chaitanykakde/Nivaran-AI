@@ -48,6 +48,7 @@ app.add_middleware(
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok", "service": "api", "part": 1, **({"build":os.environ["NIVARAN_RELEASE_SHA"]} if os.getenv("NIVARAN_RELEASE_SHA") else {})}
 

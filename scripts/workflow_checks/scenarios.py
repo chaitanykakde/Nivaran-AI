@@ -314,6 +314,8 @@ def agent_workflow(lab):
         assert len(orders) == 1 and orders[0]["department_id"] == dept
         work_id = str(orders[0]["id"])
     work = "/api/officer/work-orders/" + work_id
+    from .sla_scenarios import verify_sla_delivery
+    verify_sla_delivery(lab, work_id, auth)
     lab.call("POST", work + "/accept", headers=auth, json={})
     lab.call(
         "POST",

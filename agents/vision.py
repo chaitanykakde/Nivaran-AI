@@ -1,8 +1,13 @@
 """Select a configured vision backend. Callers must exclude protected evidence."""
 import base64
 import os
+import time
 
-from nivaran_catalog.deepseek_client import deepseek_api_keys, deepseek_message_text, post_deepseek_chat
+from nivaran_catalog.deepseek_client import (
+    deepseek_api_keys,
+    deepseek_message_text,
+    post_deepseek_chat,
+)
 from nivaran_catalog.gemini_failover import gemini_api_keys, post_gemini
 from nivaran_catalog.llm_complete import gemini_interactions_text
 
@@ -16,6 +21,7 @@ def backend():
 
 
 def complete_vision(prompt, images, *, timeout):
+    deadline = time.monotonic() + timeout
     selected = backend()
     if not selected:
         raise RuntimeError("No approved vision model is configured")
@@ -34,12 +40,15 @@ def complete_vision(prompt, images, *, timeout):
             if not alternate or not gemini_api_keys():
                 raise
             model = alternate
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError("Vision request budget exhausted")
     parts = [{"text":prompt}, *[{"inlineData":{"mimeType":mime,"data":base64.b64encode(data).decode("ascii")}}
                                 for mime,data in images]]
     response = post_gemini(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         json_body={"contents":[{"parts":parts}],"generationConfig":{"responseMimeType":"application/json","maxOutputTokens":2048}},
-        timeout=timeout,
+        timeout=remaining,
     )
     payload = response.json()
     usage = payload.get("usageMetadata") or {}

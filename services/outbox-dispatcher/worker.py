@@ -217,6 +217,8 @@ def main() -> int:
         from services.tools.escalation_notifications import dispatch
         with connect() as db:
             n += dispatch(db)
+            from services.tools import sla_notifications
+            n += sla_notifications.dispatch(db)
             from services.tools import reminders
             n += reminders.dispatch(db)
         audit_count = relay_ai_audits()

@@ -5,7 +5,8 @@ import { API_BASE } from '../lib/config'
 import { useAuth } from '../lib/auth'
 
 type Notice = { notification_id:string;grievance_id:string;department_id:string;level:string;kind:string;level_due_at:string;delivered_at:string }
-type Delivery = {event_id:string;grievance_id:string;status:string;retry_count:number}
+type Delivery = {event_id:string;grievance_id?:string;incident_code?:string;status:string;retry_count:number}
+type SlaReminder = {event_id:string;incident_code:string;tier:string;due_at:string;recorded_at:string;audience_key:string}
 type Timeline = {grievance_id:string;display_name:string;level:string;service_due_at:string;level_due_at:string;policy_version:string;intervention_required:boolean;history:Array<{event_id:string;kind:string;to_level:string;occurred_at:string;level_due_at:string}>}
 const date=(value:string)=>new Date(value).toLocaleString()
 const owner=departmentRoleLabel
@@ -16,6 +17,7 @@ export default function Escalations() {
   const central=session?.role!=='OFFICER'
   const [notices,setNotices]=useState<Notice[]>([])
   const [deliveries,setDeliveries]=useState<Delivery[]>([])
+  const [slaReminders,setSlaReminders]=useState<SlaReminder[]>([])
   const [id,setId]=useState('')
   const [timeline,setTimeline]=useState<Timeline|null>(null)
   const [error,setError]=useState('')
@@ -24,7 +26,7 @@ export default function Escalations() {
     const response=await fetch(`${API_BASE}/api/officer/escalations${path}`,{headers:{Authorization:`Bearer ${session?.token}`}})
     const body=await response.json();if(!response.ok)throw new Error(body.detail||'We could not load these updates. Please try again.');return body
   }
-  async function refresh(){setBusy(true);setError('');try{setNotices((await request('/notifications')).notifications);if(central)setDeliveries((await request('/delivery-status')).deliveries)}catch(e){setError(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}}
+  async function refresh(){setBusy(true);setError('');try{const [updates,sla]=await Promise.all([request('/notifications'),request('/sla-notifications')]);setNotices(updates.notifications);setSlaReminders(sla.reminders);if(central){const [escalation,slaDelivery]=await Promise.all([request('/delivery-status'),request('/sla-delivery-status')]);setDeliveries([...escalation.deliveries,...slaDelivery.deliveries])}}catch(e){setError(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}}
   async function lookup(value:string){setBusy(true);setError('');setTimeline(null);try{setTimeline(await request('/'+encodeURIComponent(value.trim())))}catch(e){setError(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}}
   async function forward(){
     if(!timeline)return
@@ -48,6 +50,7 @@ export default function Escalations() {
       <h2>Follow-up history</h2>{!central&&!timeline.intervention_required&&timeline.level===(session?.department_level||'DUTY')&&<button type="button" disabled={busy} onClick={()=>void forward()}>{timeline.level==='SENIOR'?'Request Addressal Officer intervention':'Forward to '+(timeline.level==='DUTY'?'Supervisor':'Senior Officer')}</button>}<ol className="release-timeline">{timeline.history.map(event=><li key={event.event_id}><time>{date(event.occurred_at)}</time><strong>{update(event.kind)}</strong><p>{owner(event.to_level)} · Response due {date(event.level_due_at)}</p></li>)}</ol>
     </section>}
     <section className="release-card"><h2>Complaint inbox updates</h2><p>These updates have been saved in the relevant officer and citizen inboxes.</p>{!notices.length?<p className="release-empty">You have no updates to review.</p>:<div className="release-table-wrap"><table className="release-table"><thead><tr><th>Complaint</th><th>Responsible position</th><th>Update</th><th>Response due</th></tr></thead><tbody>{notices.map(item=><tr key={item.notification_id}><td><button onClick={()=>{setId(item.grievance_id);void lookup(item.grievance_id)}}>{item.grievance_id}</button></td><td>{owner(item.level)}</td><td>{update(item.kind)}</td><td>{date(item.level_due_at)}</td></tr>)}</tbody></table></div>}</section>
-    {central&&<section className="release-card"><h2>Updates waiting to reach an inbox</h2><p>Unsuccessful updates remain here for attention. Complaint ownership and deadlines stay recorded.</p>{!deliveries.some(item=>item.status!=='SENT')?<p className="release-success">All queued updates have reached their inboxes.</p>:deliveries.filter(item=>item.status!=='SENT').map(item=><p className="release-history-row" key={item.event_id}><strong>{item.grievance_id}</strong><span>{item.status==='FAILED'?'Needs attention':'Will try again shortly'}</span></p>)}</section>}
+    <section className="release-card"><h2>Work deadline reminders</h2><p>These reminders have reached the officer inbox. They do not mean an email or text message was sent.</p>{!slaReminders.length?<p className="release-empty">No active work reminders to review.</p>:<div className="release-table-wrap"><table className="release-table"><thead><tr><th>Incident</th><th>Reminder</th><th>Work due</th><th>Reached inbox</th></tr></thead><tbody>{slaReminders.map(item=><tr key={item.event_id}><td>{item.incident_code}</td><td>{{WATCH:'Check progress',HIGH_RISK:'Deadline approaching',CRITICAL:'Action needed now',BREACHED:'Work is overdue'}[item.tier]||'Review work progress'}</td><td>{date(item.due_at)}</td><td>{date(item.recorded_at)}</td></tr>)}</tbody></table></div>}</section>
+    {central&&<section className="release-card"><h2>Updates waiting to reach an inbox</h2><p>Unsuccessful updates remain here for attention. Complaint ownership and deadlines stay recorded.</p>{!deliveries.some(item=>item.status!=='SENT')?<p className="release-success">All queued updates have reached their inboxes.</p>:deliveries.filter(item=>item.status!=='SENT').map(item=><p className="release-history-row" key={item.event_id}><strong>{item.grievance_id||item.incident_code}</strong><span>{item.status==='FAILED'?'Needs attention':'Will try again shortly'}</span></p>)}</section>}
   </main>
 }

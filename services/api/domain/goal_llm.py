@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
 
 from nivaran_catalog.deepseek_client import (
@@ -40,7 +41,8 @@ class LiveGoalLLM(GoalLLM):
         self.timeout = timeout
         self.model = os.environ.get("DEEPSEEK_MODEL") or "deepseek"
 
-    def complete(self, prompt: str, *, trace_ref: str | None = None) -> dict[str, Any]:
+    def complete(self, prompt: str, *, trace_ref: str | None = None,
+                 request_timeout: float | None = None) -> dict[str, Any]:
         from nivaran_catalog.tracing import record_span
 
         def observed(body, parsed, model):
@@ -63,21 +65,26 @@ class LiveGoalLLM(GoalLLM):
             )
             return parsed
         last: Exception | None = None
+        budget = min(self.timeout, request_timeout) if request_timeout is not None else self.timeout
+        if budget <= 0:
+            raise AgentLLMError("intake turn budget exhausted")
+        deadline = time.monotonic() + budget
         if deepseek_api_keys():
             try:
-                resp = post_deepseek_chat(prompt, timeout=self.timeout, json_mode=True, max_tokens=1800)
+                resp = post_deepseek_chat(prompt, timeout=budget, json_mode=True, max_tokens=1800)
                 body = resp.json()
                 return observed(body, _loads(deepseek_message_text(body)), self.model)
             except Exception as exc:  # noqa: BLE001
                 last = exc
-        if gemini_api_keys():
+        remaining = deadline - time.monotonic()
+        if gemini_api_keys() and remaining > 0:
             try:
                 from nivaran_catalog.gemini_failover import post_gemini
                 from nivaran_catalog.llm_complete import gemini_interactions_text
 
                 model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
                 endpoint = "https://generativelanguage.googleapis.com/v1beta/interactions"
-                resp = post_gemini(endpoint, json_body={"model": model, "input": prompt}, timeout=self.timeout)
+                resp = post_gemini(endpoint, json_body={"model": model, "input": prompt}, timeout=remaining)
                 resp.raise_for_status()
                 self.model = model
                 body = resp.json()

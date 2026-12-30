@@ -70,6 +70,52 @@ def delivery_status(p: P):
                            ORDER BY o.created_at DESC LIMIT 100""",(p.can_view_sensitive,)).fetchall()}
 
 
+@router.get('/sla-notifications')
+def sla_notifications(p: P, limit: int = Query(50, ge=1, le=100)):
+    access(p)
+    with _connect(readonly=True) as db:
+        rows = db.execute(
+            """SELECT n.event_id,n.work_order_id,n.tier,n.due_at,n.recorded_at,
+                      i.incident_code,n.department_id,n.audience_key
+               FROM sla_notifications n JOIN incident_work_orders w ON w.id=n.work_order_id
+               JOIN incidents i ON i.incident_id=n.incident_id
+               WHERE n.disposition='DELIVERED' AND n.due_at=w.due_at
+                 AND w.work_round=i.work_round AND w.status IN
+                     ('ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED')
+                 AND i.status NOT IN ('RESOLVED_PENDING_ACK','RESOLVED','CLOSED')
+                 AND (%s OR (n.audience_key=%s AND w.department_id=%s
+                      AND (%s::text IS NULL OR w.taluka_id=%s)))
+                 AND (%s OR (NOT i.is_private_isolated AND NOT EXISTS
+                     (SELECT 1 FROM grievances g JOIN category_master c USING(category_id)
+                      WHERE g.incident_id=i.incident_id AND
+                      (g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding))))
+               ORDER BY n.recorded_at DESC,n.event_id LIMIT %s""",
+            (p.role != 'OFFICER',p.department_id,p.department_id,p.taluka_scope,
+             p.taluka_scope,p.can_view_sensitive,limit),
+        ).fetchall()
+        return {'reminders':rows}
+
+
+@router.get('/sla-delivery-status')
+def sla_delivery_status(p: P):
+    access(p)
+    central(p)
+    with _connect(readonly=True) as db:
+        return {'deliveries':db.execute(
+            """SELECT o.event_id,o.status,o.retry_count,n.disposition,i.incident_code
+               FROM outbox_events o LEFT JOIN sla_notifications n USING(event_id)
+               JOIN incident_work_orders w ON w.id::text=o.payload->>'work_order_id'
+               JOIN incidents i ON i.incident_id=w.incident_id
+               WHERE o.event_type IN ('SLA_DEPT_REMINDER','SLA_CENTRAL_ESCALATION')
+                 AND (%s OR (NOT i.is_private_isolated AND NOT EXISTS
+                     (SELECT 1 FROM grievances g JOIN category_master c USING(category_id)
+                      WHERE g.incident_id=i.incident_id AND
+                      (g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding))))
+               ORDER BY (o.status<>'SENT') DESC,o.created_at DESC LIMIT 100""",
+            (p.can_view_sensitive,),
+        ).fetchall()}
+
+
 @router.get('/{grievance_id}')
 def timeline(grievance_id: str, p: P):
     access(p)
