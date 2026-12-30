@@ -95,9 +95,11 @@ separate measurements.
 
 The graph's architecture guide describes available paths. A highlighted step
 requires recorded events; it does not claim that every depicted path occurred.
-The synthetic test deployment publishes every filed case. Protected cases appear
-only under an anonymous `ANON-` reference; searching their grievance number returns
-nothing. Without `NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES=1`, only explicitly
+The synthetic test deployment publishes every filed case, including protected
+ones, under its grievance number (`NIVARAN_TELEMETRY_UNMASK_TEST_CASES=1`). Set that
+to 0 before real citizens file: protected cases then appear only under an anonymous
+`ANON-` reference and searching their grievance number returns nothing. Names,
+contacts and complaint text are never published in either mode. Without `NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES=1`, only explicitly
 published cases are searchable. Receipt and officer access controls are unchanged.
 
 ## Remaining operational acceptance

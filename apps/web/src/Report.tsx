@@ -1273,48 +1273,45 @@ export default function Report({
           )}
           {receipt && (
             <section className="receipt-card" role="status">
-              <Check size={30} />
-              <p className="eyebrow">GRIEVANCE SUBMITTED</p>
-              <h2>{receipt.grievance_id}</h2>
-              <p>
-                {readable(receipt.status)}. Save this receipt to track and
-                respond to the outcome.
+              <div className="receipt-header">
+                <div className="receipt-badge" aria-hidden="true">
+                  <Check size={20} strokeWidth={2.5} />
+                </div>
+                <div className="receipt-heading">
+                  <p className="eyebrow">GRIEVANCE SUBMITTED</p>
+                  <h2>{receipt.grievance_id}</h2>
+                </div>
+                <span className="receipt-status">{readable(receipt.status)}</span>
+              </div>
+              <p className="receipt-summary">
+                Your grievance has been registered. Use this reference number to
+                track progress and respond to updates.
               </p>
-              <label>
-                {t("receipt")}
-                <input
-                  readOnly
-                  value={receipt.receipt_token || ""}
-                  aria-label="Your receipt token"
-                />
-              </label>
-              <div className="actions">
-                <button className="button secondary" onClick={saveReceipt}>
-                  <Download size={17} />
-                  {t("save")}
-                </button>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    void task.run(async () => {
-                      await navigator.clipboard.writeText(
-                        JSON.stringify(receipt, null, 2),
-                      );
-                      setMessage("Receipt copied.");
-                    })
-                  }
-                >
-                  <Copy size={17} />
-                  Copy
-                </button>
+              <div className="receipt-actions">
                 <Link
                   className="button primary"
                   to={`/track?id=${encodeURIComponent(receipt.grievance_id)}`}
                 >
                   {t("track")}
                 </Link>
+                <button
+                  className="button secondary"
+                  onClick={() =>
+                    void task.run(async () => {
+                      await navigator.clipboard.writeText(receipt.grievance_id);
+                      setMessage("Reference number copied.");
+                    })
+                  }
+                >
+                  <Copy size={16} />
+                  Copy ID
+                </button>
+                <button className="button secondary" onClick={saveReceipt}>
+                  <Download size={16} />
+                  {t("save")}
+                </button>
                 <button className="text-button" onClick={newReport}>
-                  <Plus size={17} />
+                  <Plus size={16} />
                   {t("newReport")}
                 </button>
               </div>

@@ -43,7 +43,7 @@ export function useRecentCases(following: boolean) {
       pending = true
       let delay = following ? 5000 : 10000
       try {
-        const data = await read<Recent>('/recent?limit=500', controller.signal)
+        const data = await read<Recent>('/recent?limit=20', controller.signal)
         if (!controller.signal.aborted) { setRecent(data); setError('') }
       } catch (failure) {
         if (!controller.signal.aborted) setError('Could not refresh published cases. Retrying…')
