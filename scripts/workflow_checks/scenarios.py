@@ -782,3 +782,108 @@ def addressal_escalation(lab):
         "Addressal→Duty→missed deadlines→Supervisor→Senior→Addressal intervention→judge→Addressal approval→citizen closure",
         grievance_id=gid,
     )
+
+
+def visual_confirmation_workflow(lab):
+    """Even a model's visual PASS cannot silently bypass Addressal verification."""
+    from services.tools.department_staffing import provision
+    from services.tools.incident_actions import handoff
+
+    draft = start(
+        lab,
+        "A large pothole on the public road at Municipal School main entrance in Loha taluka is damaging vehicles.",
+    )
+    path = "/api/intake/session/" + draft["draft_id"]
+    auth = {"Authorization": "Bearer " + draft["stream_token"]}
+    before = (ROOT / "apps/web/public/images/impact-road.jpg").read_bytes()
+    lab.call(
+        "POST",
+        path + "/attachments",
+        headers=auth,
+        files={"file": ("before.jpg", before, "image/jpeg")},
+    )
+    receipt = confirm(
+        lab,
+        draft,
+        {
+            "landmark": "Municipal School main entrance",
+            "access_blocked": False,
+            "days_seen": 3,
+        },
+    )
+    gid = receipt["grievance_id"]
+    lab.enrich(gid)
+    with lab.connect() as db:
+        case = db.execute(
+            "SELECT * FROM grievances WHERE grievance_id=%s", (gid,)
+        ).fetchone()
+        iid = case["incident_id"]
+        dept = case["responsible_department_id"]
+        parent = db.execute(
+            "SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE", (iid,)
+        ).fetchone()
+        handoff(db, iid, "ACCEPTANCE_PHOTO_REVIEW")
+        issued = provision(db, dept)
+    passwords = {r["username"]: r["password"] for r in issued}
+    officer = "officer." + dept.lower()
+    staff = lab.login(officer, passwords.get(officer, lab.password))
+    order = lab.call(
+        "POST",
+        "/api/officer/incidents/" + parent["incident_code"] + "/dispatch",
+        headers=lab.central,
+        json={
+            "department_id": dept,
+            "instructions": "Repair road and provide paired visual evidence.",
+        },
+    )["orders"][0]
+    work = "/api/officer/work-orders/" + str(order["id"])
+    lab.call("POST", work + "/accept", headers=staff, json={})
+    after = (ROOT / "apps/web/public/images/impact-water.jpg").read_bytes()
+    lab.call(
+        "POST",
+        work + "/atr-proof",
+        headers=staff,
+        files={"file": ("different-scene.jpg", after, "image/jpeg")},
+    )
+    lab.call(
+        "POST",
+        work + "/complete",
+        headers=staff,
+        json={
+            "completion_note": "Synthetic claim of completed repair; Addressal must check the evidence."
+        },
+    )
+    judge = lab.worker("judge-worker")
+    claim = judge.claim
+    judge.claim = lambda db, event: claim(db, event, aggregate_id=str(iid))
+    assert judge.run_once(
+        fixture={
+            "verdict": "PASS",
+            "confidence": 0.99,
+            "matched_items": ["assigned-work"],
+            "mismatch_reason": None,
+            "location_match": "SUPPORTED",
+        }
+    )
+    with lab.connect() as db:
+        result = db.execute(
+            "SELECT status FROM incident_work_orders WHERE id=%s", (order["id"],)
+        ).fetchone()
+        assert result["status"] == "WORK_COMPLETED"
+        incident = db.execute(
+            "SELECT status,routing_lane FROM incidents WHERE incident_id=%s", (iid,)
+        ).fetchone()
+        assert (
+            incident["status"] == "READY_FOR_CENTRAL_APPROVAL"
+            and incident["routing_lane"] == "HUMAN_QUEUE"
+        )
+    private = lab.call(
+        "POST",
+        f"/api/grievances/{gid}/private-status",
+        json={"receipt_token": receipt["receipt_token"]},
+    )
+    assert private["status"] not in ("RESOLVED_PENDING_ACK", "RESOLVED", "CLOSED")
+    lab.check(
+        "Visual model PASS stays advisory: actual work submission waits for Addressal confirmation and cannot auto-close",
+        grievance_id=gid,
+    )

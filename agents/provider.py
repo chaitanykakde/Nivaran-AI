@@ -4,9 +4,12 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from nivaran_catalog.deepseek_client import deepseek_message_text, deepseek_model, post_deepseek_chat
+
+
+_CONTEXT_JSON = TypeAdapter(dict[str, Any])
 
 
 @dataclass(frozen=True)
@@ -26,7 +29,7 @@ def generate(stage: str, prompt: str, context: dict, schema: type[BaseModel],
     request = (
         f"{prompt}\nReturn a JSON object matching this schema:\n"
         f"{json.dumps(schema.model_json_schema(),separators=(',',':'))}\n"
-        f"Case data:\n{json.dumps(context,ensure_ascii=False,separators=(',',':'))}"
+        f"Case data:\n{_CONTEXT_JSON.dump_json(context).decode('utf-8')}"
     )
     timeout = float(os.getenv(f"NIVARAN_{stage.upper()}_TIMEOUT_S","8"))
     if images:

@@ -10,6 +10,7 @@ from workflow_checks.scenarios import (
     agent_workflow,
     informational_resolution,
     policy_transitions,
+    visual_confirmation_workflow,
 )
 
 
@@ -43,6 +44,7 @@ def main():
         agent_workflow(lab)
         informational_resolution(lab)
         addressal_escalation(lab)
+        visual_confirmation_workflow(lab)
         lab.report()
     print("All isolated policy/workflow checks passed; fixture schema removed.")
 

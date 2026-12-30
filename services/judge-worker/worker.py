@@ -72,6 +72,12 @@ def _assess(row, before, after, fixture):
         verdict=verdict.model_copy(update={"verdict":"REVISION_REQUESTED","requires_human_review":True,
                   "evidence_findings":["LOCATION_UNCERTAIN" if verdict.location_match != "MISMATCH" else "LOCATION_MISMATCH"],
                   "mismatch_reason":"An officer needs to confirm that the evidence shows this location."})
+    if strengthened() and visual and verdict.verdict == "PASS":
+        # A model's scene assessment is advisory, not independent field verification.
+        # Live negative controls showed that composite images can elicit false passes.
+        verdict=verdict.model_copy(update={"requires_human_review":True,
+            "evidence_findings":[*verdict.evidence_findings,"VISUAL_CONFIRMATION_REQUIRED"],
+            "public_explanation":["An officer must confirm the visual evidence before this complaint can be resolved."]})
     return verdict,usage
 
 

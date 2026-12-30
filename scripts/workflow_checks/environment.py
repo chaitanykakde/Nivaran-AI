@@ -21,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class LocalWorkflowLab:
-    def __init__(self, dsn, output, *, remote_schema=False, browser=True):
+    def __init__(
+        self, dsn, output, *, remote_schema=False, browser=True, live_models=False
+    ):
         dsn = dsn.replace("postgresql+psycopg://", "postgresql://")
         try:
             info = conninfo_to_dict(dsn)
@@ -36,9 +38,12 @@ class LocalWorkflowLab:
             raise ValueError(
                 "Use only the loopback nivaran_policy_test fixture database"
             )
+        if live_models and os.getenv("NIVARAN_LIVE_MODEL_TEST") != "1":
+            raise ValueError("Explicit live-model test flag required")
+        self.live_models = live_models
         self.browser = browser
         self.base = dsn
-        self.output = Path(output)
+        self.output = Path(output).resolve()
         self.output.mkdir(parents=True, exist_ok=True)
         self.schema = "workflow_acceptance_" + uuid4().hex
         self.dsn = make_conninfo(dsn, options=f"-c search_path={self.schema},public")
@@ -58,6 +63,7 @@ class LocalWorkflowLab:
             "packages/db",
             "packages/resolution",
             "packages/seed-data",
+            "scripts",
         ]
         self.env = {
             k: os.environ[k]
@@ -97,6 +103,36 @@ class LocalWorkflowLab:
             PYTHONPATH=os.pathsep.join(str(ROOT / p) for p in paths),
         )
 
+        if live_models:
+            allowed = {
+                "DEEPSEEK_API_KEY",
+                "DEEPSEEK_API_KEYS",
+                "DEEPSEEK_API_KEY_BACKUP",
+                "DEEPSEEK_BASE_URL",
+                "DEEPSEEK_MODEL",
+                "DEEPSEEK_THINKING",
+                "DEEPSEEK_VISION_MODEL",
+                "GEMINI_API_KEY",
+                "GEMINI_API_KEYS",
+                "GEMINI_API_KEY_BACKUP",
+                "GEMINI_API_KEY_2",
+                "GOOGLE_API_KEY",
+                "GEMINI_MODEL",
+                "GEMINI_VISION_MODEL",
+                "NIVARAN_PLANNER_MODEL",
+                "NIVARAN_JUDGE_MODEL",
+                "NIVARAN_PLANNER_TIMEOUT_S",
+                "NIVARAN_JUDGE_TIMEOUT_S",
+            }
+            self.env.update(
+                {key: os.environ[key] for key in allowed if key in os.environ}
+            )
+            self.env.update(
+                LLM_PROVIDER=os.getenv("LLM_PROVIDER", "deepseek"),
+                NIVARAN_MODEL_METRICS_FILE=str(self.output / "model-metrics.jsonl"),
+            )
+            (self.output / "model-metrics.jsonl").unlink(missing_ok=True)
+
     def connect(self):
         return psycopg.connect(self.dsn, row_factory=dict_row)
 
@@ -133,7 +169,7 @@ class LocalWorkflowLab:
                     sys.executable,
                     "-m",
                     "uvicorn",
-                    "main:app",
+                    "workflow_checks.live_api:app" if self.live_models else "main:app",
                     "--host",
                     "127.0.0.1",
                     "--port",
@@ -164,6 +200,8 @@ class LocalWorkflowLab:
             raise
 
     def __exit__(self, *args):
+        if args and args[0] is not None:
+            self.report(passed=False)
         import signal
 
         for process in self.frontends:
@@ -334,11 +372,22 @@ class LocalWorkflowLab:
             + "; department role portals checked at V4"
         )
 
+    def model_metrics(self):
+        path = self.output / "model-metrics.jsonl"
+        return (
+            [json.loads(line) for line in path.read_text().splitlines()]
+            if path.exists()
+            else []
+        )
+
     def report(self, *, passed=True):
         (self.output / "report.json").write_text(
             json.dumps(
                 {
-                    "scope": "Isolated real HTTP/database/workers; deterministic model fixtures; zero live LLM calls",
+                    "scope": "Isolated real HTTP/database/workers with real model calls"
+                    if self.live_models
+                    else "Isolated real HTTP/database/workers; deterministic model fixtures; zero live LLM calls",
+                    "models": self.model_metrics() if self.live_models else [],
                     "checks": self.results,
                     "requests": self.timings,
                     "passed": passed,
