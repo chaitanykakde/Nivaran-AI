@@ -1,5 +1,6 @@
 :root {
   font-family:
+    "Plus Jakarta Sans",
     system-ui,
     -apple-system,
     "Segoe UI",
@@ -277,6 +278,23 @@ small,
 .hero-photo > .image-box {
   position: absolute;
   inset: 0;
+}
+.hero-city-images {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 1.5fr 1fr;
+  gap: 3px;
+}
+.hero-city-images .image-box {
+  position: relative;
+  height: 100%;
+}
+.hero-city-images .image-box:first-child img {
+  object-position: 50% 40%;
+}
+.hero-city-images .image-box:last-child img {
+  object-position: 50% 60%;
 }
 .hero-photo img {
   object-position: 54% 50%;

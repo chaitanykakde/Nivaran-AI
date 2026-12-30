@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Mail,
   Send,
+  Phone,
   CheckCircle2,
   Users,
   Landmark,
@@ -147,8 +148,9 @@ export default function Landing({
     <main className="landing wrap">
       <section className="hero">
         <div className="hero-copy">
+          <div className="hero-copy-main">
           <p className="eyebrow">
-            <MapPin size={15} />
+            <MapPin size={14} />
             {c(
               "NANDED · CITIZEN GRIEVANCE PORTAL",
               "नांदेड़ · नागरिक शिकायत पोर्टल",
@@ -184,58 +186,41 @@ export default function Landing({
               "निनावी तक्रारीसाठी खाते आवश्यक नाही. पावती जतन करा.",
             )}
           </small>
-          <Link className="tracking-cta" to="/track">
-            <Search />
-            <span>
-              <strong>{t("track")}</strong>
-              <small>
-                {c(
-                  "Have a grievance ID? Check its latest status.",
-                  "शिकायत ID से ताज़ा स्थिति देखें।",
-                  "तक्रार क्रमांकाने ताजी स्थिती पाहा.",
-                )}
-              </small>
-            </span>
-            <ArrowRight size={19} />
-          </Link>
-        </div>
-        <div className="hero-photo">
-          <div className="hero-city-images">
-            <Image
-              priority
-              src="/images/nanded-official-landmarks.jpg"
-              alt={c(
-                "Nanded landmarks published by the municipal corporation",
-                "नगर निगम द्वारा प्रकाशित नांदेड़ के प्रमुख स्थल",
-                "महानगरपालिकेने प्रकाशित केलेली नांदेडची प्रमुख स्थळे",
-              )}
-            />
-            <Image
-              priority
-              src="/images/nwcmc-official-building.jpg"
-              alt={c(
-                "Nanded municipal office and cleanliness campaign",
-                "नांदेड़ महानगरपालिका कार्यालय और स्वच्छता अभियान",
-                "नांदेड महानगरपालिका कार्यालय व स्वच्छता अभियान",
-              )}
-            />
           </div>
-          <div className="photo-caption">
-            <Landmark />
-            <h2>{w("nandedTitle")}</h2>
-            <small className="illustration-credit">
+          <div className="hero-copy-side">
+            <Link className="tracking-cta" to="/track">
+              <Search size={18} />
+              <span>
+                <strong>{t("track")}</strong>
+                <small>
+                  {c(
+                    "Have a grievance ID? Check its latest status.",
+                    "शिकायत ID से ताज़ा स्थिति देखें।",
+                    "तक्रार क्रमांकाने ताजी स्थिती पाहा.",
+                  )}
+                </small>
+              </span>
+              <ArrowRight size={16} />
+            </Link>
+          </div>
+        </div>
+        <div className="hero-banner">
+          <Image
+            priority
+            src="/images/nwcmc-official-building.jpg"
+            alt={c(
+              "Nanded City Municipal Corporation building",
+              "नांदेड़ महानगरपालिका कार्यालय",
+              "नांदेड महानगरपालिका कार्यालय",
+            )}
+          />
+          <div className="hero-banner-credit">
+            <small>
               {w("source")}{" "}
               <a href="https://nwcmc.gov.in/" target="_blank" rel="noreferrer">
                 nwcmc.gov.in
               </a>
             </small>
-            <p>
-              {c(
-                "Working together for our city.",
-                "अपने शहर के लिए, साथ मिलकर।",
-                "आपल्या शहरासाठी, एकत्र.",
-              )}
-            </p>
           </div>
         </div>
       </section>
@@ -327,6 +312,15 @@ export default function Landing({
               "Sign in and verify your email for updates on account-linked cases. Anonymous reports use receipt tracking.",
               "खाते से जुड़ी शिकायतों के अपडेट के लिए ईमेल सत्यापित करें।",
               "खात्याशी जोडलेल्या तक्रारींच्या अपडेटसाठी ईमेल पडताळा.",
+            ),
+          ],
+          [
+            Phone,
+            c("Voice call", "वॉयस कॉल", "व्हॉइस कॉल"),
+            c(
+              "Call our AI agent and speak your complaint — it listens and notes down every detail for you.",
+              "हमारे AI एजेंट को कॉल करें और अपनी शिकायत बोलें — वह सुनकर सब कुछ दर्ज कर लेगा।",
+              "आमच्या AI एजंटला कॉल करा आणि तक्रार सांगा — तो ऐकून सर्व तपशील नोंदवेल.",
             ),
           ],
         ].map(([Icon, title, body], i) => {
