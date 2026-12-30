@@ -129,3 +129,13 @@ def test_account_draft_is_listed_and_reopened_only_by_its_owner(runtime, monkeyp
     assert reopened.is_success, reopened.text
     assert reopened.json()["draft_id"] == draft.draft_id
     assert repo.get_draft(draft.draft_id).stream_token_hash != hash_token(original)
+    assert not listing.json()["drafts"][0]["reply_requested"]
+    with runtime() as db:
+        db.execute("UPDATE intake_drafts SET citizen_activity_at=now()-interval '2 hours' WHERE draft_id=%s",
+                   (draft.draft_id,))
+        assert reminders.scan(db) == 1
+        assert reminders.dispatch(db) == 1
+    assert client.get("/api/citizen/drafts", headers=headers(owner)).json()["drafts"][0]["reply_requested"]
+    with runtime() as db:
+        db.execute("UPDATE intake_drafts SET citizen_activity_at=now() WHERE draft_id=%s", (draft.draft_id,))
+    assert not client.get("/api/citizen/drafts", headers=headers(owner)).json()["drafts"][0]["reply_requested"]

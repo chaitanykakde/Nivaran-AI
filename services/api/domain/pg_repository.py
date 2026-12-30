@@ -135,7 +135,10 @@ class PostgresRepository(Repository):
     def account_drafts(self, citizen_id: str) -> list[dict]:
         with self._conn() as db:
             return db.execute(
-                """SELECT d.draft_id,d.status,d.updated_at,c.category AS category_label
+                """SELECT d.draft_id,d.status,d.updated_at,c.category AS category_label,
+                          EXISTS(SELECT 1 FROM draft_reminders r WHERE r.draft_id=d.draft_id
+                                 AND r.stage=d.status AND r.activity_at=d.citizen_activity_at
+                                 AND r.delivered_at IS NOT NULL) AS reply_requested
                    FROM intake_drafts d LEFT JOIN category_master c USING(category_id)
                    WHERE d.ext_metadata->>'citizen_id'=%s AND d.channel='WEB' AND d.expires_at>now()
                      AND d.status NOT IN ('SUBMITTED','EXPIRED','EXPIRED_TEST')
@@ -341,8 +344,10 @@ class PostgresRepository(Repository):
         if not enabled():
             return []
         with self._conn() as db:
-            rows=db.execute("""SELECT stage FROM draft_reminders WHERE draft_id=%s AND delivered_at IS NOT NULL
-                              ORDER BY created_at DESC LIMIT 1""",(draft_id,)).fetchall()
+            rows=db.execute("""SELECT r.stage FROM draft_reminders r JOIN intake_drafts d USING (draft_id)
+                              WHERE r.draft_id=%s AND r.delivered_at IS NOT NULL
+                                AND r.stage=d.status AND r.activity_at=d.citizen_activity_at
+                              ORDER BY r.created_at DESC LIMIT 1""",(draft_id,)).fetchall()
         return ["Your report is still saved. Please review it and confirm when you are ready." if row["stage"]=="AWAITING_CONFIRM"
                 else "Your report is still saved. Please add the remaining details when you can." for row in rows]
 

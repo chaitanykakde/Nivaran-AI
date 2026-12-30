@@ -220,10 +220,7 @@ export class CitizenApi {
   }
   async login(email: string, password: string, contact?: { full_name: string; mobile_number: string }) {
     if (contact) await this.request("/api/citizen/signup/web", { email, password, ...contact }, { auth: false });
-    const account = await this.request<Account>("/api/citizen/login", {
-      email,
-      password,
-    });
+    const account = await this.request<Account>("/api/citizen/login", { email, password }, { auth: false });
     this.token = account.token;
     return account;
   }
@@ -362,7 +359,7 @@ export class CitizenApi {
     });
   }
   accountDrafts() {
-    return this.request<{ drafts: { draft_id: string; category_label: string | null; status: string; updated_at: string }[] }>(
+    return this.request<{ drafts: { draft_id: string; category_label: string | null; status: string; updated_at: string; reply_requested: boolean }[] }>(
       "/api/citizen/drafts", undefined, { auth: true },
     );
   }
