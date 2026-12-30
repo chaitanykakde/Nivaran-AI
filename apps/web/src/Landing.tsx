@@ -207,14 +207,14 @@ export default function Landing({
             )}
           </p>
           <div className="hero-actions">
-          <Link className="button gold" to="/signin">
-            <ArrowRight size={19} />
-            {t("signIn")} · {t("file")}
-          </Link>
-          <button className="button outline-light" onClick={anonymous}>
-            <ShieldCheck size={19} />
-            {t("anonymous")}
-          </button>
+            <Link className="button primary" to="/signin">
+              <ArrowRight size={19} />
+              {t("signIn")} · {t("file")}
+            </Link>
+            <button className="button secondary" onClick={anonymous}>
+              <ShieldCheck size={19} />
+              {t("anonymous")}
+            </button>
           </div>
           <small>
             {c(
@@ -248,7 +248,7 @@ export default function Landing({
             <Landmark />
             <h2>
               {c("Nanded", "नांदेड़", "नांदेड")}
-              <br />
+              {" "}
               {c(
                 "City Municipal Corporation",
                 "शहर महानगरपालिका",
@@ -368,7 +368,8 @@ export default function Landing({
           );
         })}
       </section>
-      <section className="section">
+      <details className="landing-detail section">
+        <summary>{w("title")}</summary>
         <p className="eyebrow">{w("eyebrow")}</p>
         <h2 className="large-title">{w("title")}</h2>
         <p>{w("intro")}</p>
@@ -382,8 +383,9 @@ export default function Landing({
             </article>
           ))}
         </div>
-      </section>
-      <section className="section">
+      </details>
+      <details className="landing-detail section">
+        <summary>{w("examples")}</summary>
         <h2>{w("examples")}</h2>
         <p className="caption">{w("illustration")}</p>
         <div className="impact-grid">
@@ -391,53 +393,56 @@ export default function Landing({
             <Comparison key={s.id} id={s.id} lang={lang} />
           ))}
         </div>
-      </section>
-      <section className="municipal section">
-        <Image
-          src="/images/nwcmc-official-building.jpg"
-          alt="Municipal office and cleanliness campaign"
-        />
-        <div className="municipal-copy">
-          <h2>{w("roleTitle")}</h2>
-          <p>{w("roleBody")}</p>
+      </details>
+      <details className="landing-detail section">
+        <summary>{w("roleTitle")}</summary>
+        <section className="municipal">
           <Image
-            src="/images/nanded-official-landmarks.jpg"
-            alt="Nanded landmarks published by the municipal corporation"
+            src="/images/nwcmc-official-building.jpg"
+            alt="Municipal office and cleanliness campaign"
           />
-          <h2>{w("nandedTitle")}</h2>
-          <p>{w("nandedBody")}</p>
-          {["river", "heritage", "local"].map((key) => (
-            <div className="city-detail" key={key}>
-              <h3>{w((key + "Title") as keyof typeof content.words)}</h3>
-              <p>{w((key + "Body") as keyof typeof content.words)}</p>
-            </div>
-          ))}
-          <p className="caption">
-            {w("source")}{" "}
-            <a href="https://nwcmc.gov.in/" target="_blank" rel="noreferrer">
-              nwcmc.gov.in
-            </a>
-            <br />
-            {w("citySource")}{" "}
-            <a
-              href="https://maharashtratourism.gov.in/districts/nanded/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Maharashtra Tourism
-            </a>
-          </p>
-        </div>
-      </section>
+          <div className="municipal-copy">
+            <h2>{w("roleTitle")}</h2>
+            <p>{w("roleBody")}</p>
+            <Image
+              src="/images/nanded-official-landmarks.jpg"
+              alt="Nanded landmarks published by the municipal corporation"
+            />
+            <h2>{w("nandedTitle")}</h2>
+            <p>{w("nandedBody")}</p>
+            {["river", "heritage", "local"].map((key) => (
+              <div className="city-detail" key={key}>
+                <h3>{w((key + "Title") as keyof typeof content.words)}</h3>
+                <p>{w((key + "Body") as keyof typeof content.words)}</p>
+              </div>
+            ))}
+            <p className="caption">
+              {w("source")}{" "}
+              <a href="https://nwcmc.gov.in/" target="_blank" rel="noreferrer">
+                nwcmc.gov.in
+              </a>
+              <br />
+              {w("citySource")}{" "}
+              <a
+                href="https://maharashtratourism.gov.in/districts/nanded/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Maharashtra Tourism
+              </a>
+            </p>
+          </div>
+        </section>
+      </details>
       <section className="closing">
         <Users />
         <h2>{w("residents")}</h2>
         <p>{w("residentsBody")}</p>
         <div className="actions">
-          <Link className="button gold" to="/signin">
+          <Link className="button primary" to="/signin">
             {t("signIn")} <ArrowRight size={18} />
           </Link>
-          <button className="button outline-light" onClick={anonymous}>
+          <button className="button secondary" onClick={anonymous}>
             {t("anonymous")}
           </button>
         </div>

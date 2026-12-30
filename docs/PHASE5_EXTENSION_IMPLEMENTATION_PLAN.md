@@ -1,5 +1,7 @@
 # Phase 5: project review and next implementation plan
 
+**Current status:** this document preserves the original review and phase records. Later implementation, deployed behavior and remaining acceptance work are tracked in [remaining tasks](REMAINING_TASKS.md), [seven-extension acceptance](EXTENSION_COMPLETION_STATUS.md), [current workflow](CURRENT_SYSTEM_WORKFLOW.md), [admin UI review](ADMIN_UI_AUDIT.md) and [citizen UI review](CITIZEN_UI_AUDIT.md). The historical estimates below are not current completion percentages. Native Flutter testing is excluded by the user.
+
 This is the working plan for improving Nivaran against the HackFusion extension. Keep the current features and build on them. Start with the shared policy engine, then connect the existing screens and workers to it. A UI change alone will not meet these requirements.
 
 | Review detail | Value |

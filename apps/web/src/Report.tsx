@@ -728,12 +728,7 @@ export default function Report({
           <div>
             <p className="eyebrow">
               {anonymous || !account
-                ? local(
-                    lang,
-                    "Guest mode · no sign-in required",
-                    "अतिथि मोड · साइन-इन आवश्यक नहीं",
-                    "अतिथी मोड · साइन-इन आवश्यक नाही",
-                  )
+                ? local(lang, "Guest report", "अतिथि शिकायत", "अतिथी तक्रार")
                 : local(lang, "Citizen account", "नागरिक खाता", "नागरिक खाते")}
             </p>
             <h1>{t("chat")}</h1>
@@ -766,63 +761,60 @@ export default function Report({
                   "आपल्या शब्दांत समस्या, ठिकाण आणि काय घडले ते सांगा.",
                 )}
               </p>
-              <div className="suggestions">
-                {[
-                  local(
-                    lang,
-                    "Water pipe leaking near Shivaji Chowk, Nanded",
-                    "शिवाजी चौक, नांदेड़ के पास पाइप लीक है",
-                    "नांदेडच्या शिवाजी चौकाजवळ पाण्याची गळती",
-                  ),
-                  local(
-                    lang,
-                    "Streetlights out near Hadgaon bus stand",
-                    "हदगांव बस स्टैंड के पास स्ट्रीट लाइट बंद हैं",
-                    "हदगाव बसस्थानकाजवळ पथदिवे बंद आहेत",
-                  ),
-                  local(
-                    lang,
-                    "Garbage piling up outside the market",
-                    "बाज़ार के बाहर कचरा जमा है",
-                    "बाजाराबाहेर कचरा साचला आहे",
-                  ),
-                  local(
-                    lang,
-                    "Report a confidential safety issue",
-                    "सुरक्षा की गोपनीय शिकायत",
-                    "सुरक्षेबद्दल गोपनीय तक्रार",
-                  ),
-                ].map((item) => (
-                  <button
-                    key={item}
-                    onClick={() => {
-                      setText(item);
-                      if (
-                        item.startsWith(
-                          local(
-                            lang,
-                            "Report a confidential",
-                            "सुरक्षा की गोपनीय",
-                            "सुरक्षेबद्दल गोपनीय",
-                          ),
+              <details className="intake-examples">
+                <summary>
+                  {local(lang, "Need an example?", "उदाहरण देखें", "उदाहरण पाहा")}
+                </summary>
+                <div className="suggestions">
+                  {[
+                    local(
+                      lang,
+                      "Water pipe leaking near Shivaji Chowk, Nanded",
+                      "शिवाजी चौक, नांदेड़ के पास पाइप लीक है",
+                      "नांदेडच्या शिवाजी चौकाजवळ पाण्याची गळती",
+                    ),
+                    local(
+                      lang,
+                      "Streetlights out near Hadgaon bus stand",
+                      "हदगांव बस स्टैंड के पास स्ट्रीट लाइट बंद हैं",
+                      "हदगाव बसस्थानकाजवळ पथदिवे बंद आहेत",
+                    ),
+                    local(
+                      lang,
+                      "Garbage piling up outside the market",
+                      "बाज़ार के बाहर कचरा जमा है",
+                      "बाजाराबाहेर कचरा साचला आहे",
+                    ),
+                    local(
+                      lang,
+                      "Report a confidential safety issue",
+                      "सुरक्षा की गोपनीय शिकायत",
+                      "सुरक्षेबद्दल गोपनीय तक्रार",
+                    ),
+                  ].map((item) => (
+                    <button
+                      key={item}
+                      onClick={() => {
+                        setText(item);
+                        if (
+                          item.startsWith(
+                            local(
+                              lang,
+                              "Report a confidential",
+                              "सुरक्षा की गोपनीय",
+                              "सुरक्षेबद्दल गोपनीय",
+                            ),
+                          )
                         )
-                      )
-                        setPrivacy(true);
-                      composer.current?.focus();
-                    }}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-              <p className="caption">
-                {local(
-                  lang,
-                  "Choose a topic, or describe the issue below.",
-                  "विषय चुनें या नीचे अपनी समस्या लिखें।",
-                  "विषय निवडा किंवा खाली आपली समस्या लिहा.",
-                )}
-              </p>
+                          setPrivacy(true);
+                        composer.current?.focus();
+                      }}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              </details>
             </div>
           )}
           <div
@@ -1386,9 +1378,9 @@ export default function Report({
                   <span>
                     {local(
                       lang,
-                      "Hide my identity from the department (masked relay)",
-                      "विभाग से मेरी पहचान छिपाएँ (मास्क्ड रिले)",
-                      "विभागापासून माझी ओळख लपवा (मास्क्ड रिले)",
+                      "Hide my identity from the department",
+                      "विभाग से मेरी पहचान छिपाएँ",
+                      "विभागापासून माझी ओळख लपवा",
                     )}
                   </span>
                 </label>
