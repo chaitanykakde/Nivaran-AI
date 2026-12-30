@@ -22,6 +22,7 @@ export default function EvaluatorTelemetry() {
   const newest = recent?.cases[0]?.id
   const selected = (following ? newest ?? id : id).replace(/^#/, '').toUpperCase()
   const { entry, status, error, retry } = useTelemetryStream(selected)
+  useEffect(() => { if (following && selected) setQuery(selected) }, [following, selected])
   const [filter, setFilter] = useState<{ id: string; stage: Stage | '' }>()
   const filterStage = filter?.id === selected ? filter.stage : ''
   const filterByStage = (stage: Stage | '') => setFilter({ id: selected, stage })
@@ -45,7 +46,9 @@ export default function EvaluatorTelemetry() {
   function select(value: string) {
     setFollowing(false)
     setReplay(undefined)
-    navigate(path + '/' + encodeURIComponent(value.replace(/^#/, '').toUpperCase()))
+    const normalized = value.replace(/^#/, '').toUpperCase()
+    if (normalized === selected) retry()
+    navigate(path + '/' + encodeURIComponent(normalized))
   }
   function follow(enabled: boolean) {
     setFollowing(enabled)
@@ -67,7 +70,7 @@ export default function EvaluatorTelemetry() {
     <form className="telemetry-search" aria-label="Find a workflow" onSubmit={event => {
       event.preventDefault()
       const value = query.trim().replace(/^#/, '').toUpperCase()
-      if (!/^(GRV|INC)-\d{4}-\d{1,10}$/.test(value)) {
+      if (!/^(?:(?:GRV|INC)-\d{4}-\d{1,10}|ANON-[A-F0-9]{32})$/.test(value)) {
         setSearchError('Enter a complaint or incident number, such as GRV-2026-000076.')
         return
       }
@@ -75,7 +78,7 @@ export default function EvaluatorTelemetry() {
       select(value)
     }}>
       <label htmlFor="telemetry-search">Grievance or incident number</label>
-      <div><input list="telemetry-published-cases" id="telemetry-search" value={query} maxLength={32} placeholder="GRV-2026-000076"
+      <div><input list="telemetry-published-cases" id="telemetry-search" value={query} maxLength={65} placeholder="GRV-2026-000076"
         aria-describedby="telemetry-search-help" aria-invalid={!!searchError}
         onChange={event => { setQuery(event.target.value); setSearchError('') }} />
         <button type="submit"><Search size={16} /> Open workflow</button></div>

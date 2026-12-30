@@ -152,7 +152,7 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
   ]
 
   return <section className="telemetry-panel telemetry-graph" aria-label="Grievance workflow">
-    <header><div><h2>System workflow</h2><p>{confirmed ? 'Resolution confirmed by the citizen' : addressalReview ? 'Waiting for Addressal review' : activeStage === 'CITIZEN' ? 'Waiting for citizen confirmation' : 'Intake to closure'}</p></div>
+    <header><div><h2>System workflow</h2><p>{confirmed ? 'Resolution confirmed by the citizen' : addressalReview ? 'Waiting for Addressal review' : activeStage === 'CITIZEN' ? 'Waiting for citizen confirmation' : activeStage === 'OPERATIONS' ? (revision ? 'Waiting for revised work' : 'Waiting for department action') : 'Intake to closure'}</p></div>
       {flag && <span className="telemetry-pill warning"><RotateCcw size={13} />{flags[flag] ?? flag}</span>}</header>
     <div className="telemetry-graph-canvas" ref={canvas} style={{ height }}>
       {width > 160 && <ReactFlow id={flowId} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
