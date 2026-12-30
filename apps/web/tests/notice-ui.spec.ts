@@ -314,3 +314,27 @@ test("Duty Officer opens the department publisher from a shared Addressal link",
   expect(sent[0].body.source_url).toBeNull();
   expect(sent[0].body.summary.taluka_scope).toEqual(["T015"]);
 });
+
+test("Duty Officer can withdraw an owned notice after confirmation", async ({ page }) => {
+  const owned = { ...pending, status: "ACTIVE", can_delete: true };
+  const { sent } = await fixture(page, {
+    notices: [owned, { ...pending, title: "Addressal circular", notice_id: "central", status: "ACTIVE" }],
+  });
+  await page.route("**/api/officer/official-notices/department/synthetic-notice", async route => {
+    sent.push({ method: route.request().method() });
+    Object.assign(owned, { status: "REVOKED", can_delete: false });
+    await route.fulfill({ json: { notice_id: owned.notice_id, status: "REVOKED" } });
+  });
+  await page.goto(base + "/resolver/official-notices");
+  const button = page.getByRole("button", { name: "Delete Water supply schedule" });
+  await expect(page.getByRole("button", { name: "Delete Addressal circular" })).toHaveCount(0);
+  page.once("dialog", dialog => dialog.dismiss());
+  await button.click();
+  expect(sent).toEqual([]);
+  page.once("dialog", dialog => dialog.accept());
+  await button.click();
+  await expect(page.getByText("Notice deleted.")).toBeVisible();
+  await expect(page.getByText("withdrawn", { exact: true })).toBeVisible();
+  await expect(button).toHaveCount(0);
+  expect(sent).toEqual([{ method: "DELETE" }]);
+});

@@ -23,6 +23,11 @@ from .officer import _connect
 router = APIRouter(prefix="/api/officer/official-notices",tags=["official notices"])
 Principal = Annotated[OfficerPrincipal,Depends(require_officer)]
 UPLOAD_LIMIT = 5*1024*1024
+DEPARTMENT_OWNERSHIP = """
+    department_ids = ARRAY[%s]::text[]
+    AND starts_with(item_key, 'department:' || %s || ':')
+    AND (%s::text IS NULL OR taluka_scope = ARRAY[%s]::text[])
+"""
 
 
 def access(principal, *, write=False):
@@ -69,8 +74,10 @@ def list_notices(p: Principal):
     else:
         access(p)
     with _connect() as db:
-        notices = db.execute("""SELECT notice_id,run_id,source_id,title,notice_type,summary_en,citizen_next_steps,
+        notices = db.execute(f"""SELECT notice_id,run_id,source_id,title,notice_type,summary_en,citizen_next_steps,
                                     department_ids,category_ids,taluka_scope,effective_from,valid_until,source_url,
+                                    (%s AND status='ACTIVE' AND valid_until>now()
+                                        AND ({DEPARTMENT_OWNERSHIP})) AS can_delete,
                                     match_terms, auto_resolve_eligible AND status='ACTIVE'
                                         AND effective_from<=now() AND valid_until>now() AS auto_resolve_eligible,
                                     CASE WHEN status='ACTIVE' AND valid_until<=now() THEN 'EXPIRED'
@@ -81,7 +88,8 @@ def list_notices(p: Principal):
                                     AND status IN ('ACTIVE','EXPIRED','REVOKED','SUPERSEDED')))
                                AND (%s::text IS NULL OR taluka_scope && ARRAY[%s,'ALL']::text[])
                              ORDER BY created_at DESC LIMIT 100""",
-                             (scoped, p.department_id, p.taluka_scope if scoped else None, p.taluka_scope)).fetchall()
+                             (scoped, p.department_id, p.department_id, p.taluka_scope, p.taluka_scope,
+                              scoped, p.department_id, p.taluka_scope if scoped else None, p.taluka_scope)).fetchall()
         runs = [] if scoped else db.execute("""SELECT run_id,trigger,status,summary,created_at,finished_at,upload_body IS NOT NULL AS has_upload
                              FROM notice_sync_runs ORDER BY created_at DESC LIMIT 20""").fetchall()
         sources = [] if scoped else db.execute(
@@ -124,6 +132,37 @@ async def circular_bytes(file):
 def submit_department_notice(request: DepartmentNotice, p: Principal):
     require_department_publisher(p)
     return publish_department_notice(request, p)
+
+
+@router.delete("/department/{notice_id}")
+def delete_department_notice(notice_id: UUID, p: Principal):
+    require_department_publisher(p)
+    with _connect() as db:
+        db.execute("""SELECT s.source_id FROM department_notice_sources s
+                      JOIN official_dept_notices n USING(source_id)
+                      WHERE n.notice_id=%s FOR UPDATE OF s""", (notice_id,))
+        notice = db.execute(
+            f"""SELECT status,valid_until>now() AS current
+                FROM official_dept_notices WHERE notice_id=%s AND ({DEPARTMENT_OWNERSHIP}) FOR UPDATE""",
+            (notice_id, p.department_id, p.department_id, p.taluka_scope, p.taluka_scope),
+        ).fetchone()
+        if not notice:
+            raise HTTPException(404, "Department notice not found")
+        if notice["status"] == "REVOKED":
+            return {"notice_id":notice_id,"status":"REVOKED"}
+        if notice["status"] != "ACTIVE" or not notice["current"]:
+            raise HTTPException(409, "This notice is already inactive")
+        db.execute(
+            """UPDATE official_dept_notices SET status='REVOKED',auto_resolve_eligible=false
+               WHERE notice_id=%s""", (notice_id,),
+        )
+        db.execute(
+            """INSERT INTO audit_logs(actor,actor_type,actor_id,action,metadata)
+               VALUES ('HUMAN_OFFICER','HUMAN_OFFICER',%s,'notice.department_revoke',%s)""",
+            (p.username,Jsonb({"notice_id":str(notice_id),"department_id":p.department_id})),
+        )
+    invalidate_notice_cache()
+    return {"notice_id":notice_id,"status":"REVOKED"}
 
 
 @router.post("/department/upload", status_code=201)

@@ -20,6 +20,7 @@ type Notice = {
   valid_until?: string;
   match_terms?: string[];
   auto_resolve_eligible?: boolean;
+  can_delete?: boolean;
 };
 type Run = {
   run_id: string;
@@ -302,7 +303,7 @@ export default function OfficialNotices() {
     return () => window.clearInterval(timer);
   }, [queued]);
 
-  async function action(path: string, body?: FormData | object) {
+  async function action(path: string, body?: FormData | object, method: "POST" | "DELETE" = "POST") {
     if (!token) return;
     setWorking(true);
     setError("");
@@ -314,7 +315,7 @@ export default function OfficialNotices() {
       const response = await fetch(
         API_BASE + "/api/officer/official-notices" + path,
         {
-          method: "POST",
+          method,
           headers,
           body:
             body instanceof FormData
@@ -332,7 +333,7 @@ export default function OfficialNotices() {
             : "Check the notice fields.",
         );
       setFeedback(
-        result.run_id
+        method === "DELETE" ? "Notice deleted." : result.run_id
           ? `Circular ${label(result.status)}.`
           : `Notice ${label(result.status)}.`,
       );
@@ -670,7 +671,7 @@ export default function OfficialNotices() {
                   <div>
                     <strong>{item.title}</strong>
                     <p>
-                      {label(item.status)}
+                      {item.status === "REVOKED" ? "withdrawn" : label(item.status)}
                       {item.auto_resolve_eligible
                         ? " · Can answer matching enquiries"
                         : ""}
@@ -678,6 +679,13 @@ export default function OfficialNotices() {
                     {departmentDesk && item.summary_en && <p>{item.summary_en}</p>}
                     {departmentDesk && item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noreferrer">View official notice</a>}
                   </div>
+                  {departmentDesk && item.can_delete && (
+                    <button type="button" disabled={working} aria-label={`Delete ${item.title}`} onClick={() => {
+                      if (window.confirm(`Delete “${item.title}”? It will be withdrawn immediately.`)) {
+                        void action("/department/" + item.notice_id, undefined, "DELETE");
+                      }
+                    }}>Delete</button>
+                  )}
                   {!departmentDesk &&
                     [
                       "PENDING_REVIEW",

@@ -104,7 +104,7 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
     water = headers("OFFICER", "D002")
     central = headers("RESOLVING_OFFICER")
     day = datetime.now(IST).date().isoformat()
-    match = "lighting maintenance " + suffix[:8]
+    match = f"fixture{suffix[:8]} maintenance"
     summary = {
         "is_citizen_relevant": True, "confidence": 1, "title": f"Synthetic lighting schedule {suffix[:8]}",
         "notice_type": "OUTAGE_NOTICE", "summary_en": "A synthetic test of lighting maintenance.",
@@ -165,6 +165,26 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
         assert review.status_code == 200, review.text
         assert notice_id in department_ids(electricity)
         assert {notice_id, published["notice_id"]}.isdisjoint(department_ids(water))
+        published_path = f"{base}/department/{published['notice_id']}"
+        assert client.delete(published_path, headers=water).status_code == 404
+        assert client.delete(published_path, headers=headers("OFFICER", "D005", "T001")).status_code == 404
+        assert client.delete(f"{base}/department/{notice_id}", headers=electricity).status_code == 404
+        visible = client.get(base, headers=electricity).json()["notices"]
+        assert next(item for item in visible if item["notice_id"] == published["notice_id"])["can_delete"]
+        for _ in range(2):
+            revoked = client.delete(published_path, headers=electricity)
+            assert revoked.status_code == 200 and revoked.json()["status"] == "REVOKED"
+        visible = client.get(base, headers=electricity).json()["notices"]
+        withdrawn = next(item for item in visible if item["notice_id"] == published["notice_id"])
+        assert not withdrawn["can_delete"] and not withdrawn["auto_resolve_eligible"]
+        assert published["notice_id"] not in {item["notice_id"] for item in notice_read.read_official_notices(
+            "D005", "C009", "T015", f"When is the {match}?", fresh=True,
+        )}
+        assert db.execute(
+            """SELECT count(*) AS count FROM audit_logs
+               WHERE action='notice.department_revoke' AND metadata->>'notice_id'=%s""",
+            (published["notice_id"],),
+        ).fetchone()["count"] == 1
 
 
 def case(db, category="C004", department="D002", *, text="When is the published water rationing schedule in Nanded taluka?", sensitive=False):
