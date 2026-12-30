@@ -84,3 +84,26 @@ files mounted in a separate test container before deploying those fixes.
 The earlier government-launch limitations still apply. This live sample validates
 specific behavior; it does not establish perfect model answers, authentic field
 repairs, real embedding quality, or government acceptance.
+
+## Deployment verification
+
+Implementation `ad415d23ac66088309aa92c47bcd1a982a7ee2a7` is deployed on `phase5ui`.
+The cloud-built image passed the expanded offline workflow gate, including the
+visual-positive-to-human-review path, before live services were switched. Live
+V4 data stayed active and no transition was repeated. API, planner and Judge are
+running; authenticated policy/ownership/inbox/delivery reads returned 200.
+Deployed checksums for the shared request provider, Judge service and Judge worker
+match the tested candidate source. Both portals load their expected assets and
+the public catalog contains all 60 V4 categories. The following documentation
+commit records evidence without changing runtime code.
+
+## Policy questions and timing
+
+Versioned `fields.csv` defines the question text, answer type and constraints:
+V2 has 4 definitions, V3 has 6 and V4 has 8. Each version's category master selects
+mandatory questions using `required_fields`; not every question applies to every
+complaint. Policy activation, answer validation and SLA computation are
+deterministic. The LLM can conduct the conversation but cannot waive those rules.
+The recorded small local activation sample was approximately 27/44/48 ms for
+V2/V3/V4; upload/preview and model response time are separate. These are not
+production workload guarantees.
