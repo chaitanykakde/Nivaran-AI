@@ -203,6 +203,7 @@ def login(req: LoginRequest) -> dict:
     return {
         "token": issue_token(principal),
         "role": principal.role,
+        "department_level": principal.department_level,
         "department_id": principal.department_id,
         "taluka_scope": principal.taluka_scope,
         "username": principal.username,

@@ -49,10 +49,10 @@ def notifications(p: P, limit: int = Query(50,ge=1,le=100)):
         rows = db.execute("""SELECT n.*,g.taluka_id FROM escalation_notifications n
                       JOIN grievances g USING(grievance_id) JOIN category_master c ON c.category_id=g.category_id
                       WHERE n.audience='OFFICER' AND (NOT(g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding) OR %s)
-                      AND (%s OR (n.department_id=%s AND g.responsible_department_id=%s
+                      AND (%s OR (n.level=%s AND n.kind<>'INTERVENTION_REQUIRED' AND n.department_id=%s AND g.responsible_department_id=%s
                            AND (%s::text IS NULL OR g.taluka_id=%s)))
                       ORDER BY n.delivered_at DESC,n.notification_id LIMIT %s""",
-                      (p.can_view_sensitive,p.role != 'OFFICER',p.department_id,p.department_id,p.taluka_scope,p.taluka_scope,limit)).fetchall()
+                      (p.can_view_sensitive,p.role != 'OFFICER',p.department_level,p.department_id,p.department_id,p.taluka_scope,p.taluka_scope,limit)).fetchall()
         return {'notifications':rows}
 
 
@@ -79,3 +79,44 @@ def timeline(grievance_id: str, p: P):
         if not result:
             raise HTTPException(404,'Ownership is not initialized for this report')
         return result
+
+
+from typing import Literal
+from uuid import UUID
+from pydantic import BaseModel, Field
+from security import scrub_text
+
+
+class ForwardRequest(BaseModel):
+    request_id: UUID
+    from_level: Literal['DUTY','SUPERVISOR','SENIOR']
+    reason: str = Field(min_length=10,max_length=1000)
+
+
+@router.post('/{grievance_id}/forward')
+def forward(grievance_id: str, req: ForwardRequest, p: P):
+    access(p)
+    if p.role!='OFFICER':
+        raise HTTPException(403,'Only the responsible department officer can forward this complaint')
+    with _connect() as db:
+        # Match the normal policy -> incident -> grievance lock ordering.
+        from nivaran_catalog.live_policy import current
+        current(db,lock=True)
+        row=scope(db,grievance_id,p)
+        if row.get('incident_id'):
+            db.execute('SELECT incident_id FROM incidents WHERE incident_id=%s FOR UPDATE',(row['incident_id'],)).fetchone()
+        row=db.execute('SELECT * FROM grievances WHERE grievance_id=%s FOR UPDATE',(grievance_id,)).fetchone()
+        scope(db,grievance_id,p)
+        key=f'officer-forward:{p.user_id}:{req.request_id}'
+        if db.execute('SELECT 1 FROM escalation_events WHERE grievance_id=%s AND trigger_key=%s',(grievance_id,key)).fetchone():
+            return {'forwarded':True,'already_processed':True}
+        state=escalation.sync_case(db,row)
+        if (not state or state['intervention_required'] or row['status'] in escalation.PAUSED
+            or state['level']!=req.from_level or state['level']!=p.department_level):
+            raise HTTPException(409,'Only the current responsible level can forward an active complaint')
+        escalation.advance(db,row,key,'OFFICER_REQUEST')
+        db.execute("""INSERT INTO audit_logs(actor,actor_type,actor_id,action,grievance_id,reason_code,metadata)
+                      VALUES (%s,'HUMAN_OFFICER',%s,'escalation.officer_forward',%s,'OFFICER_REQUEST',
+                      jsonb_build_object('reason',%s::text))""",
+                   (p.username,p.user_id,grievance_id,scrub_text(req.reason)))
+        return {'forwarded':True,'already_processed':False}

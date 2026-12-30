@@ -82,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next: Session = {
         token: res.token,
         role: res.role,
+        department_level: res.department_level,
         department_id: res.department_id,
         taluka_scope: res.taluka_scope,
         username: res.username,

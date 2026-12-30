@@ -235,7 +235,7 @@ function DeskLayout({ central }: { central: boolean }) {
   return <div className="desk-shell">
     <aside className="desk-sidebar">
       <div className="desk-brand"><img src="/nivaran-mark.png" alt="" /><span>Nivaran AI</span></div>
-      <div className="desk-role"><strong>{central ? 'Addressal Officer' : 'Department Resolver Officer'}</strong>
+      <div className="desk-role"><strong>{central ? 'Addressal Officer' : ({DUTY:'Department Duty Officer',SUPERVISOR:'Department Supervisor',SENIOR:'Department Senior Officer'}[session?.department_level || 'DUTY'])}</strong>
         <span>{central ? 'Central Redressal Desk' : deptName(session?.department_id)}</span>
         <span>{session?.username}{LOCAL_DEMO ? ' · Local workspace' : ''}</span>
         {!central && <span className="desk-scope"><LockKeyhole size={13} /> Department scoped · {session?.taluka_scope ? talukaName(session.taluka_scope) : 'All talukas'}</span>}

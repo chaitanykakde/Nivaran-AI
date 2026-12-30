@@ -67,6 +67,7 @@ export type OfficerRole = 'OFFICER' | 'SUPER_ADMIN' | 'SUPER_ADMIN_READONLY' | s
 export interface LoginResponse {
   token: string
   role: OfficerRole
+  department_level?: 'DUTY' | 'SUPERVISOR' | 'SENIOR'
   department_id: string | null
   taluka_scope: string | null
   username: string
@@ -75,6 +76,7 @@ export interface LoginResponse {
 export interface Session {
   token: string
   role: OfficerRole
+  department_level?: 'DUTY' | 'SUPERVISOR' | 'SENIOR'
   department_id: string | null
   taluka_scope: string | null
   username: string
