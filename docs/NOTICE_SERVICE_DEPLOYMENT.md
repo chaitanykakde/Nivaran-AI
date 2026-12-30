@@ -43,3 +43,31 @@ notice integration tests passed with their fixture API/database, and six rollout
 ordering/private-environment checks passed. Isolated full policy/workflow
 acceptance passed, including escalation and visual human approval. Cloud activation
 and its measured results are recorded below after verification.
+
+## Cloud evidence for release 5c4ad3d
+
+The exact image passed its build, release gate and disposable-schema full
+policy/workflow gate on the existing cloud database host. A separate real-model
+cloud run passed department publication/deduplicated upload, actual intake →
+Agent 1 → cited informational resolution → citizen confirmation, unrelated-area
+outage remaining open for human work, and source-aware intake. Those cases used
+an isolated schema which was removed afterward.
+
+The public CloudFront API now serves the new image on origin port 8006. Candidate
+read-only checks returned 200 for all 35 officer endpoints across Duty,
+Supervisor, Senior, Addressal and Super Admin roles. The live collector consumed
+one explicitly labeled synthetic circular uploaded through the public API. The
+file downloaded byte-for-byte, department review returned 403, and Addressal
+rejection returned 200. Its final state is REJECTED; it cannot answer citizens.
+The initial permission probe sent an invalid empty object and correctly received
+422; its corrected no-body request verified the intended 403 authorization gate.
+
+The old two synthetic QA notices are EXPIRED. No official sources are enabled,
+so no unverified feed has been authorized to publish department notices or drive
+automatic answers. Central manual-review uploads are enabled, and the queue was
+empty after the test. Genuine feed registration/verification remains required.
+
+A read-only audit after activation found V4 still active, 61 open cases, zero
+policy/routing/deadline/privacy/review mismatches, and 84 valid owner mappings.
+Sixty cases still need citizen information and 28 deadlines require actual
+service work; deployment does not manufacture those answers or repairs.
