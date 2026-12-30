@@ -253,14 +253,11 @@ for (const width of [320, 390, 1440])
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBeTruthy();
-    await expect(page.locator(".landing details")).toHaveCount(0);
-    await expect(page.locator("input[type=range]")).toHaveCount(0);
-    await expect(page.locator(".comparison-pair")).toHaveCount(5);
-    await expect(page.locator(".comparison-pair figure")).toHaveCount(10);
-    await expect(page.locator(".hero-city-images img")).toHaveCount(2);
-    await expect(page.locator(".hero-city-images img").first()).toHaveAttribute(
+    const moreExamples = page.locator(".landing-more-examples");
+    await expect(moreExamples).not.toHaveAttribute("open");
+    await expect(page.locator(".hero-banner img")).toHaveAttribute(
       "src",
-      /nanded-official-landmarks/,
+      /nwcmc-official-building/,
     );
     const featured = page.locator(".impact-featured");
     await featured.scrollIntoViewIfNeeded();
@@ -270,6 +267,12 @@ for (const width of [320, 390, 1440])
       "src",
       /impact-water-v2/,
     );
+    const slider = featured.getByRole("slider");
+    await slider.press("ArrowRight");
+    await expect(slider).toHaveValue("51");
+    await moreExamples.locator("summary").click();
+    await expect(moreExamples.locator(".comparison-pair")).toHaveCount(4);
+    await expect(moreExamples.locator(".comparison-pair").first()).toBeVisible();
     await page.goto("/report");
     await expect(
       page.getByRole("heading", { name: "Sign in", exact: true }),
@@ -454,7 +457,7 @@ test("comparison images wait until they approach the viewport", async ({
   await page.goto("/");
   await expect(page.locator(".hero h1")).toBeVisible();
   expect(images).toHaveLength(0);
-  await page.locator(".comparison-pair").first().scrollIntoViewIfNeeded();
+  await page.locator(".featured-comparison").scrollIntoViewIfNeeded();
   await expect.poll(() => images.length).toBeGreaterThan(0);
   expect(new Set(images).size).toBeLessThan(5);
 });
@@ -722,18 +725,7 @@ test("mobile loads responsive WebP images and can scroll with hidden scrollbars"
   await fixtures(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.locator(".hero-photo")).toBeVisible();
-  await expect
-    .poll(() =>
-      page
-        .locator(".hero-photo img")
-        .first()
-        .evaluate(
-          (image: HTMLImageElement) => image.complete && image.naturalWidth > 0,
-        ),
-    )
-    .toBe(true);
-  const hero = page.locator(".hero-city-images img").last();
+  const hero = page.locator(".hero-banner img");
   await hero.scrollIntoViewIfNeeded();
   await expect(hero).toBeVisible();
   await expect
