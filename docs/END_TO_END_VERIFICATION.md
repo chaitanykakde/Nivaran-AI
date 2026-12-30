@@ -64,3 +64,49 @@ real staff assignment/credential distribution, larger multilingual model/evidenc
 trials, external notification delivery if required, realistic concurrent load,
 backup restoration, operational rollback exercises, security/privacy review,
 accessibility and citizen/officer pilot acceptance. No readiness percentage is claimed.
+
+## Cloud release verification
+
+Implementation commit `070c5507f81b8db89f54ab07946182530116d465` was pushed and deployed.
+The built image passed disposable-schema checks before live additive migrations.
+V4 remained active and no policy transition was repeated. Both published React
+apps load matching built assets without browser page errors; the public reference
+API returns 60 V4 categories. Five deployed live-model smoke checks passed again.
+
+All 28 departments now have 84 account-linked duty/supervisor/senior positions.
+Authentication checks passed for all 64 newly generated accounts. Existing account
+passwords were preserved. Department work/inbox APIs passed and central-only
+owner access was denied. New credentials remain in a private file on the host;
+no passwords or session tokens are committed or included in this report.
+
+## Recovery and concurrency evidence
+
+A local PostgreSQL dump was restored into a separate disposable database; case,
+work-order, account, escalation-event and policy counts matched. The temporary
+database and dump were removed. This does not prove cloud backup restoration.
+A local read-only smoke sent 150 requests with concurrency 10; all returned 200.
+It excludes model inference, writes and production capacity.
+
+The current AWS database is encrypted and available, but configured with one-day
+backup retention, a single availability zone, deletion protection disabled and a
+publicly addressable endpoint. Public accessibility alone does not establish
+unrestricted network access. This development configuration requires a separate
+production infrastructure decision, network review and tested RDS recovery before
+a wider government rollout. Those settings were inspected, not silently changed.
+
+## What the 24,000 cases establish
+
+The supplied cases already confirm category, taluka, original submission date and
+answers. The runner compares the runtime policy evaluator against an independent
+raw-CSV/SQLite implementation of the stated rules. Expected answers are computed
+by that reference implementation; they are not a supplied organizer answer key.
+The reference imports no runtime evaluator or answer-validation helpers.
+Checks cover department/assignee/mock destination, local overrides, SLA/due date,
+review/privacy flags, required/invalid answers, evidence and escalation windows.
+The as-of date is the supplied 2026-12-29 demo date. NEW and OPEN rows are separate
+inputs, not 24,000 live cases or a migration stream. Complaint text is not classified.
+No LLM calls, ingestion, work orders, account changes or policy activation happen
+in this batch. Zero mismatches establish agreement between two implementations
+on these inputs; they do not establish perfect agents or full-system correctness.
+Policy import/activation, intake classification, worker orchestration, task execution,
+evidence review and notification delivery have separate tests described above.
