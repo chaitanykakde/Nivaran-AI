@@ -2,9 +2,30 @@
 from __future__ import annotations
 
 import os
+import ipaddress
+import socket
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+
+
+def local_relay_host(host):
+    """Permit numeric loopback or a private address bound to this same machine."""
+    try:
+        address = ipaddress.ip_address(host or "")
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    if not address.is_private or address.is_unspecified or address.is_multicast:
+        return False
+    family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.bind((str(address), 0))
+    except OSError:
+        return False
+    return True
 
 
 class Settings(BaseModel):
@@ -39,10 +60,10 @@ class Settings(BaseModel):
             raise ValueError("Legacy relay and cutover time must be configured together")
         if self.legacy_url:
             legacy = urlsplit(self.legacy_url)
-            if (legacy.scheme != "http" or legacy.hostname not in {"127.0.0.1", "::1"}
+            if (legacy.scheme != "http" or not local_relay_host(legacy.hostname)
                     or legacy.username or legacy.password or legacy.query or legacy.fragment
                     or legacy.path not in {"", "/"}):
-                raise ValueError("Legacy relay must be a bare HTTP loopback origin")
+                raise ValueError("Legacy relay must be a bare HTTP origin on this machine")
         return self
 
     @classmethod

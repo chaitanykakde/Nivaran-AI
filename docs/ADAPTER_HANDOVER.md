@@ -11,7 +11,9 @@ strings. External bot tests use fixtures, not real citizen chats.
 
 The voice candidate supports an optional `VAPI_LEGACY_URL` plus
 `VAPI_CUTOVER_AT` (epoch seconds). Both must be supplied together. The predecessor
-must be an HTTP loopback origin. Authenticated calls created before the cutoff
+must be an HTTP numeric loopback origin or a private IP address that the adapter
+verifies is bound to the same machine. Hostnames, public IPs, remote private
+addresses, unspecified and multicast addresses are refused. Authenticated calls created before the cutoff
 are sent to the original bridge, preserving its in-memory state and capabilities.
 Calls created at/after the cutoff use the candidate. Old bridge errors never
 fall back to a new session or claim registration.

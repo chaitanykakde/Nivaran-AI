@@ -89,3 +89,35 @@ def test_expired_pre_cutoff_call_never_reaches_retired_bridge():
 def test_legacy_relay_cannot_target_an_arbitrary_origin(url):
     with pytest.raises(ValueError):
         Settings(webhook_secret=SECRET,assistant_id='a',org_id='o',legacy_url=url,cutover_at=NOW)
+
+
+def test_private_relay_requires_an_address_owned_by_this_machine(monkeypatch):
+    import socket
+    from vapi_adapter.config import local_relay_host
+
+    bound=[]
+    class Probe:
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def bind(self,address): bound.append(address)
+    monkeypatch.setattr(socket,'socket',lambda *args:Probe())
+    assert local_relay_host('172.31.42.122')
+    assert bound==[('172.31.42.122',0)]
+    assert not local_relay_host('0.0.0.0')
+    assert not local_relay_host('224.0.0.1')
+    assert not local_relay_host('8.8.8.8')
+    assert not local_relay_host('server.internal')
+
+
+def test_private_relay_refuses_another_machine(monkeypatch):
+    import socket
+    from vapi_adapter.config import local_relay_host
+
+    class Probe:
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def bind(self,address): raise OSError('Cannot assign requested address')
+    monkeypatch.setattr(socket,'socket',lambda *args:Probe())
+    assert not local_relay_host('10.0.0.12')
+    with pytest.raises(ValueError):
+        Settings(webhook_secret=SECRET,assistant_id='a',org_id='o',legacy_url='http://10.0.0.12:8002',cutover_at=NOW)
