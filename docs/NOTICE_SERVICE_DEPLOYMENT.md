@@ -71,3 +71,10 @@ A read-only audit after activation found V4 still active, 61 open cases, zero
 policy/routing/deadline/privacy/review mismatches, and 84 valid owner mappings.
 Sixty cases still need citizen information and 28 deadlines require actual
 service work; deployment does not manufacture those answers or repairs.
+
+Final worker handover completed: API, eight background workers and collector all
+running release 5c4ad3d with notices enabled and zero recorded restarts. All 35
+post-handover officer endpoint checks returned 200. Public availability sampling
+recorded 252 successful requests and zero failures over 616 seconds across citizen,
+officer and category endpoints. This is sampled evidence, not a guarantee of
+continuous or future uptime. The previous API remains running for rollback.
