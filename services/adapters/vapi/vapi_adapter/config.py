@@ -21,6 +21,8 @@ class Settings(BaseModel):
     confirmation_ttl_seconds: int = Field(default=120, ge=10, le=300)
     max_sessions: int = Field(default=100, ge=1, le=1000)
     max_tools_per_call: int = Field(default=128, ge=4, le=512)
+    legacy_url: str | None = None
+    cutover_at: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_config(self):
@@ -33,6 +35,14 @@ class Settings(BaseModel):
                 or url.password or url.query or url.fragment or url.path not in {"", "/"}
                 or (url.scheme == "http" and not loopback)):
             raise ValueError("Backend must be a bare HTTPS origin, or HTTP loopback for local use")
+        if (self.legacy_url is None) != (self.cutover_at is None):
+            raise ValueError("Legacy relay and cutover time must be configured together")
+        if self.legacy_url:
+            legacy = urlsplit(self.legacy_url)
+            if (legacy.scheme != "http" or legacy.hostname not in {"127.0.0.1", "::1"}
+                    or legacy.username or legacy.password or legacy.query or legacy.fragment
+                    or legacy.path not in {"", "/"}):
+                raise ValueError("Legacy relay must be a bare HTTP loopback origin")
         return self
 
     @classmethod
@@ -46,6 +56,7 @@ class Settings(BaseModel):
             "idle_ttl_seconds": "VAPI_IDLE_TTL_SECONDS",
             "confirmation_ttl_seconds": "VAPI_CONFIRMATION_TTL_SECONDS",
             "max_sessions": "VAPI_MAX_SESSIONS", "max_tools_per_call": "VAPI_MAX_TOOLS_PER_CALL",
+            "legacy_url": "VAPI_LEGACY_URL", "cutover_at": "VAPI_CUTOVER_AT",
         }
         try:
             return cls(**{key: os.environ[name] for key, name in names.items() if name in os.environ})

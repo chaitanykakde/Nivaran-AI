@@ -1,0 +1,32 @@
+# Adapter handover preparation
+
+This code is tested preparation. It does not claim that the existing email,
+Telegram or voice processes have already changed generation.
+
+Telegram now retains an existing draft after a temporary reply failure instead
+of starting another complaint. Stream fallback uses the same message ID and a
+client-generated access token so a lost response can recover the same draft.
+The changed retry paths log neither raw transcripts nor stream-token query
+strings. External bot tests use fixtures, not real citizen chats.
+
+The voice candidate supports an optional `VAPI_LEGACY_URL` plus
+`VAPI_CUTOVER_AT` (epoch seconds). Both must be supplied together. The predecessor
+must be an HTTP loopback origin. Authenticated calls created before the cutoff
+are sent to the original bridge, preserving its in-memory state and capabilities.
+Calls created at/after the cutoff use the candidate. Old bridge errors never
+fall back to a new session or claim registration.
+
+A safe activation must start the candidate before a sufficiently future cutoff,
+finish the private CloudFront-origin switch before that cutoff, and keep the
+predecessor running until cutoff plus the configured absolute call lifetime.
+If origin propagation cannot finish before cutoff, keep the original route and
+choose a new candidate cutoff; do not split one call between generations.
+The predecessor's origin, credentials, TTL and call-validation settings must
+match. Keep the old container until all pre-cutover calls have expired. No raw
+capabilities or audio need to be exported or persisted for this design.
+
+Voice routing configuration is disabled by default. Its settings alone are not
+proof of a deployed handover. Existing email/Telegram sessions still need a
+controlled transition; copied source files are not evidence of active code.
+The Telegram fallback origin must also target a source-aware backend before
+activation, not a retained pre-source API generation.

@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sys
 import time
 import urllib.error
@@ -562,10 +563,17 @@ def api_bases():
     return bases
 
 
+class IntakeRequestError(RuntimeError):
+    """Safe status information; never include upstream URLs or token values."""
+
+    def __init__(self, status=0):
+        self.status = status
+        super().__init__("Intake is temporarily unavailable; the current draft is retained.")
+
+
 def nivaran_json(method, path, payload=None, headers=None, timeout=INTAKE_TIMEOUT):
     last_status = 0
     last_data = {}
-    last_error = None
     for attempt in range(2):
         for base in api_bases():
             try:
@@ -577,18 +585,17 @@ def nivaran_json(method, path, payload=None, headers=None, timeout=INTAKE_TIMEOU
                     timeout=timeout,
                 )
             except Exception as exc:
-                last_error = exc
-                log.warning("intake call failed base=%s path=%s err=%s", base, path, exc)
+                log.warning("intake call failed path=%s (%s)", path.split('?', 1)[0], type(exc).__name__)
                 continue
             if status < 500:
                 return status, data
             last_status, last_data = status, data
-            log.warning("intake call %s %s -> %s", base, path, status)
+            log.warning("intake call %s -> %s", path.split('?', 1)[0], status)
         if attempt == 0:
             time.sleep(0.5)
     if last_status:
         return last_status, last_data
-    raise RuntimeError(str(last_error) if last_error else "intake api unavailable")
+    raise IntakeRequestError() from None
 
 
 def nivaran_start(text, lang, message_id):
@@ -640,6 +647,7 @@ def nivaran_chat(text, lang, message_id, sess=None):
     else:
         body = {
             "channel": CHANNEL,
+            "draft_access_token": secrets.token_urlsafe(32),
             "message_id": message_id,
             "text": text,
             "language_code": lang,
@@ -647,15 +655,15 @@ def nivaran_chat(text, lang, message_id, sess=None):
         }
         query = ""
     path = "/api/intake/chat/stream" + (("?" + query) if query else "")
-    last_error = None
     for base in api_bases():
         try:
             return _read_chat_stream(base + path, body, lang)
-        except RuntimeError:
+        except IntakeRequestError as exc:
+            if exc.status >= 500 or exc.status == 0:
+                continue
             raise
         except Exception as exc:
-            last_error = exc
-            log.warning("intake stream failed base=%s err=%s", base, exc)
+            log.warning("intake stream failed (%s)", type(exc).__name__)
     try:
         status, data = nivaran_json(
             "POST",
@@ -663,10 +671,10 @@ def nivaran_chat(text, lang, message_id, sess=None):
             payload=body,
             timeout=INTAKE_TIMEOUT,
         )
-    except Exception as exc:
-        raise RuntimeError(str(last_error or exc))
+    except Exception:
+        raise IntakeRequestError() from None
     if status >= 400:
-        raise RuntimeError(api_error_text(data, lang))
+        raise IntakeRequestError(status)
     return data
 
 
@@ -683,13 +691,9 @@ def _read_chat_stream(url, body, lang):
     try:
         response = urllib.request.urlopen(request, timeout=INTAKE_TIMEOUT)
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
-        try:
-            parsed = json.loads(detail) if detail else {}
-        except ValueError:
-            parsed = {"detail": ""}
+        exc.close()
         if exc.code < 500:
-            raise RuntimeError(api_error_text(parsed, lang))
+            raise IntakeRequestError(exc.code) from None
         raise
     with response:
         content_type = response.headers.get("Content-Type") or ""
@@ -712,7 +716,7 @@ def _read_chat_stream(url, body, lang):
                     continue
                 name, data = event
                 if name == "error":
-                    raise RuntimeError(api_error_text(data, lang))
+                    raise IntakeRequestError(int(data.get('status_code') or 500))
                 if name == "done":
                     return data
     raise RuntimeError("The intake stream ended early")
@@ -1199,14 +1203,11 @@ def handle_text(chat_id, text, message_id):
 
     try:
         resp = nivaran_chat(text, lang, message_id, sess)
-    except Exception:
-        log.exception("reply failed, starting a new intake from this message chat_id=%s", chat_id)
-        SESSIONS.pop(chat_id, None)
-        if not chat_prefs(chat_id).get("language_locked"):
-            lang = detect_lang(text)
-        resp = nivaran_chat(text, lang, message_id + "-restart")
-        sess = remember_session(chat_id, resp, session_lang(None, resp, lang))
-        advance(chat_id, sess, resp)
+    except Exception as exc:
+        # A timeout can occur after the backend accepted a turn. Replacing the
+        # draft loses context and may duplicate a later confirmation. Retain it.
+        log.warning("Intake reply retained for retry (%s)", type(exc).__name__)
+        send_message(chat_id, t("error", lang), speak=False)
         return
     if resp.get("stream_token"):
         sess["stream_token"] = resp["stream_token"]
@@ -1353,7 +1354,7 @@ def handle_update(update):
             text, detected = transcribe_audio(audio, voice.get("mime_type"), hint)
             text = clean_transcript(text)
             # Keep the transcript for the intake turn. The recording itself is discarded.
-            log.info("voice transcript chat_id=%s lang=%s text=%s", chat_id, detected, text)
+            log.info("voice transcription completed lang=%s", detected)
             if not text:
                 send_message(chat_id, t("voice_failed", lang), speak_lang=lang)
                 prompt_next_turn(chat_id, lang)

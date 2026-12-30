@@ -395,3 +395,48 @@ def test_telegram_source_is_set_by_adapter(monkeypatch):
     monkeypatch.setattr(bot, 'nivaran_json', request)
     bot.nivaran_start('Synthetic water report', 'en', 'source-fixture')
     assert sent[0]['channel'] == 'TELEGRAM'
+
+
+def test_reply_timeout_keeps_existing_draft_and_does_not_start_another(monkeypatch):
+    chat=88001
+    original={'draft_id':'existing-draft','stream_token':'private-token','status':'chatting','language_code':'en'}
+    monkeypatch.setitem(bot.SESSIONS,chat,original)
+    calls=[];sent=[]
+    def unavailable(text,lang,message_id,sess=None):
+        calls.append((message_id,sess))
+        raise TimeoutError('private-token must not be logged')
+    monkeypatch.setattr(bot,'nivaran_chat',unavailable)
+    monkeypatch.setattr(bot,'send_message',lambda *args,**kwargs:sent.append(args))
+    bot.handle_text(chat,'The leak is beside the school','stable-message')
+    assert bot.SESSIONS[chat] is original
+    assert calls==[('stable-message',original)] and sent
+
+
+def test_initial_stream_failure_reuses_the_same_message_and_access_capability(monkeypatch,caplog):
+    bodies=[]
+    monkeypatch.setattr(bot,'api_bases',lambda:['https://example.invalid'])
+    def stream(url,body,lang):
+        bodies.append(dict(body))
+        raise TimeoutError('private-provider-details')
+    def fallback(method,path,**kwargs):
+        bodies.append(dict(kwargs['payload']))
+        return 200,{'draft_id':'same-draft','stream_token':kwargs['payload']['draft_access_token']}
+    monkeypatch.setattr(bot,'_read_chat_stream',stream)
+    monkeypatch.setattr(bot,'nivaran_json',fallback)
+    result=bot.nivaran_chat('Synthetic water leak','en','stable-message')
+    assert bodies[0]==bodies[1]
+    assert bodies[0]['channel']=='TELEGRAM'
+    assert len(bodies[0]['draft_access_token'])>=43
+    assert result['stream_token']==bodies[0]['draft_access_token']
+    assert 'private-provider-details' not in caplog.text
+
+
+def test_upstream_failure_logs_neither_stream_token_nor_error_body(monkeypatch,caplog):
+    monkeypatch.setattr(bot,'api_bases',lambda:['https://example.invalid'])
+    monkeypatch.setattr(bot.time,'sleep',lambda *_:None)
+    def unavailable(*args,**kwargs):raise OSError('private-token-from-url')
+    monkeypatch.setattr(bot,'http_json',unavailable)
+    import pytest
+    with pytest.raises(bot.IntakeRequestError):
+        bot.nivaran_json('POST','/reply?stream_token=private-token-from-url')
+    assert 'private-token-from-url' not in caplog.text
