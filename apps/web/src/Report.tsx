@@ -45,7 +45,15 @@ import { Lang, translator, local } from "./i18n";
 import { Notice, useTask, readStore, saveStore, readable } from "./shared";
 import ReplyPlayback from "./ReplyPlayback";
 import { useDictation } from "./useDictation";
-import { AIActionCard, AIAttachment, AIChatComposer, AIMessage, AISendButton, AIThinkingIndicator, VoiceWave } from "./components/ui/AIChat";
+import {
+  AIActionCard,
+  AIAttachment,
+  AIChatComposer,
+  AIMessage,
+  AISendButton,
+  AIThinkingIndicator,
+  VoiceWave,
+} from "./components/ui/AIChat";
 import { clearSavedDraft, readSavedDraft, saveDraft, Turn } from "./savedDraft";
 type PhotoUpload = {
   file: File;
@@ -118,7 +126,12 @@ type LocationFailure =
   | "locationTimeout";
 
 function needsExactLocation(fields?: string[] | null) {
-  return fields?.some(field => field === "location_spot" || field === "broad_location_locality") ?? false;
+  return (
+    fields?.some(
+      (field) =>
+        field === "location_spot" || field === "broad_location_locality",
+    ) ?? false
+  );
 }
 
 export default function Report({
@@ -656,6 +669,7 @@ export default function Report({
     (action) => action.type === "REQUEST_IMAGES",
   );
   const reviewing = draft?.status === "AWAITING_CONFIRM";
+  const currentStep = receipt ? 2 : reviewing ? 1 : 0;
   function newReport() {
     if (task.busy && !chatRequest.current) return false;
     if (
@@ -703,7 +717,7 @@ export default function Report({
   }
   return (
     <main className="wrap report-workspace">
-      <section className="chat-shell">
+      <section className="chat-shell" aria-labelledby="report-title">
         <div className="chat-heading">
           <div>
             <p className="eyebrow">
@@ -711,7 +725,22 @@ export default function Report({
                 ? local(lang, "Guest report", "अतिथि शिकायत", "अतिथी तक्रार")
                 : local(lang, "Citizen account", "नागरिक खाता", "नागरिक खाते")}
             </p>
-            <h1>{t("chat")}</h1>
+            <h1 id="report-title">
+              {local(
+                lang,
+                "Report a civic issue",
+                "नागरिक समस्या की शिकायत",
+                "नागरी समस्येची तक्रार",
+              )}
+            </h1>
+            <p className="report-intro">
+              {local(
+                lang,
+                "A clear report helps the right department take action.",
+                "सही जानकारी से संबंधित विभाग को कार्रवाई करने में मदद मिलती है।",
+                "स्पष्ट माहितीमुळे संबंधित विभागाला कार्यवाही करण्यास मदत होते.",
+              )}
+            </p>
           </div>
           <button
             type="button"
@@ -722,13 +751,39 @@ export default function Report({
             <span>{local(lang, "How it works", "कैसे दर्ज करें", "कसे नोंदवावे")}</span>
           </button>
         </div>
-        <div className="chat-transcript" aria-busy={task.busy}>
+        <ol
+          className="report-progress"
+          aria-label={local(
+            lang,
+            "Report progress",
+            "शिकायत के चरण",
+            "तक्रारीचे टप्पे",
+          )}
+        >
+          {[
+            local(lang, "Describe", "समस्या बताएँ", "समस्या सांगा"),
+            local(lang, "Review", "जाँचें", "तपासा"),
+            local(lang, "Get receipt", "रसीद पाएँ", "पावती मिळवा"),
+          ].map((label, index) => (
+            <li
+              key={label}
+              aria-current={index === currentStep ? "step" : undefined}
+              className={index < currentStep ? "is-complete" : ""}
+            >
+              <span className="report-step-number" aria-hidden="true">
+                {index < currentStep ? <Check size={14} /> : index + 1}
+              </span>
+              <span>{label}</span>
+            </li>
+          ))}
+        </ol>
+        <div className="chat-transcript" aria-busy={task.busy || sending}>
           {!turns.length && (
             <div className="chat-welcome">
-              <h2>
+              <h2 className="sr-only">
                 {local(
                   lang,
-                  "What needs attention in your neighbourhood?",
+                  "What happened, and where?",
                   "आपके मोहल्ले में क्या समस्या है?",
                   "आपल्या परिसरात कोणती समस्या आहे?",
                 )}
@@ -736,7 +791,7 @@ export default function Report({
               <p>
                 {local(
                   lang,
-                  "Describe the issue in your own words. Start with the location and what happened.",
+                  "Include what happened and a street, area or nearby landmark. You can add photos in the next step.",
                   "अपनी भाषा में समस्या, स्थान और क्या हुआ बताएँ।",
                   "आपल्या शब्दांत समस्या, ठिकाण आणि काय घडले ते सांगा.",
                 )}
@@ -805,7 +860,10 @@ export default function Report({
             aria-relevant="additions text"
           >
             {turns.map((turn, i) => (
-              <AIMessage key={i} className={`bubble ${turn.user ? "user" : "agent"}`}>
+              <AIMessage
+                key={i}
+                className={`bubble ${turn.user ? "user" : "agent"}`}
+              >
                 <div className="bubble-caption">
                   {turn.user ? (
                     <UserRound size={14} />
@@ -833,34 +891,34 @@ export default function Report({
                   <p>{streamedReply}</p>
                 ) : (
                   <AIThinkingIndicator>
-                      {stage === "checking"
+                    {stage === "checking"
+                      ? local(
+                          lang,
+                          "Checking location and category…",
+                          "स्थान और श्रेणी जाँची जा रही है…",
+                          "ठिकाण आणि श्रेणी तपासत आहे…",
+                        )
+                      : stage === "preparing"
                         ? local(
                             lang,
-                            "Checking location and category…",
-                            "स्थान और श्रेणी जाँची जा रही है…",
-                            "ठिकाण आणि श्रेणी तपासत आहे…",
+                            "Preparing your next step…",
+                            "अगला चरण तैयार किया जा रहा है…",
+                            "पुढील पायरी तयार करत आहे…",
                           )
-                        : stage === "preparing"
+                        : stage === "slow"
                           ? local(
                               lang,
-                              "Preparing your next step…",
-                              "अगला चरण तैयार किया जा रहा है…",
-                              "पुढील पायरी तयार करत आहे…",
+                              "Still working on your report…",
+                              "आपकी शिकायत पर काम जारी है…",
+                              "तुमच्या तक्रारीवर काम सुरू आहे…",
                             )
-                          : stage === "slow"
-                            ? local(
-                                lang,
-                                "Still working on your report…",
-                                "आपकी शिकायत पर काम जारी है…",
-                                "तुमच्या तक्रारीवर काम सुरू आहे…",
-                              )
-                            : local(
-                                lang,
-                                "Reading your message…",
-                                "आपका संदेश पढ़ा जा रहा है…",
-                                "तुमचा संदेश वाचत आहे…",
-                              )}
-                    </AIThinkingIndicator>
+                          : local(
+                              lang,
+                              "Reading your message…",
+                              "आपका संदेश पढ़ा जा रहा है…",
+                              "तुमचा संदेश वाचत आहे…",
+                            )}
+                  </AIThinkingIndicator>
                 )}
               </div>
             )}
@@ -1128,7 +1186,7 @@ export default function Report({
               <div className="section-heading">
                 <h2>{t("review")}</h2>
                 <span className="badge">
-                  {draft.draft_card.urgency || "MEDIUM"}
+                  {readable(draft.draft_card.urgency || "MEDIUM")}
                 </span>
               </div>
               {(privacy ||
@@ -1148,7 +1206,6 @@ export default function Report({
                     draft.draft_card.category_label ||
                       draft.draft_card.category_id,
                   ],
-                  ["Department", draft.draft_card.responsible_department_id],
                   [
                     "Location",
                     draft.draft_card.broad_location_locality ||
@@ -1252,7 +1309,9 @@ export default function Report({
                   <p className="eyebrow">GRIEVANCE SUBMITTED</p>
                   <h2>{receipt.grievance_id}</h2>
                 </div>
-                <span className="receipt-status">{readable(receipt.status)}</span>
+                <span className="receipt-status">
+                  {readable(receipt.status)}
+                </span>
               </div>
               <p className="receipt-summary">
                 Your grievance has been registered. Use this reference number to
@@ -1275,7 +1334,11 @@ export default function Report({
                     })
                   }
                 >
-                  {copiedId === receipt.grievance_id ? <Check size={16} className="ai-copy-check"/> : <Copy size={16}/>}
+                  {copiedId === receipt.grievance_id ? (
+                    <Check size={16} className="ai-copy-check" />
+                  ) : (
+                    <Copy size={16} />
+                  )}
                   {copiedId === receipt.grievance_id ? "Copied" : "Copy ID"}
                 </button>
                 <button className="button secondary" onClick={saveReceipt}>
@@ -1304,6 +1367,13 @@ export default function Report({
         </div>
         {!receipt && (
           <AIChatComposer
+            aria-label={local(
+              lang,
+              "Report details",
+              "शिकायत का विवरण",
+              "तक्रारीचे तपशील",
+            )}
+            aria-busy={task.busy || sending}
             onDragOver={(event) => {
               if (event.dataTransfer.types.includes("Files"))
                 event.preventDefault();
@@ -1318,55 +1388,17 @@ export default function Report({
               submitComposer();
             }}
           >
-            {draft?.draft_card.privacy_mode !== "MASKED_RELAY" && (
-              <div className="privacy-control">
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={privacy}
-                    disabled={task.busy}
-                    onChange={(event) => {
-                      if (!draft) {
-                        setPrivacy(event.target.checked);
-                      } else if (event.target.checked) {
-                        void task.run(async () =>
-                          apply(
-                            await api.draft(
-                              draft,
-                              "edit",
-                              { privacy_requested: true },
-                              "PATCH",
-                            ),
-                          ),
-                        );
-                      }
-                    }}
-                  />
-                  <ShieldCheck size={16} />
-                  <span>
-                    {local(
-                      lang,
-                      "Hide my identity from the department",
-                      "विभाग से मेरी पहचान छिपाएँ",
-                      "विभागापासून माझी ओळख लपवा",
-                    )}
-                  </span>
-                </label>
-                <small className="privacy-hint">
-                  {local(
-                    lang,
-                    "Officers see an anonymous ID only. Sensitive reports are protected automatically.",
-                    "अधिकारियों को केवल गुमनाम आईडी दिखती है। संवेदनशील शिकायतें स्वतः सुरक्षित रहती हैं।",
-                    "अधिकाऱ्यांना फक्त निनावी आयडी दिसतो. संवेदनशील तक्रारी आपोआप सुरक्षित राहतात.",
-                  )}
-                </small>
-              </div>
-            )}
-            <label className="sr-only" htmlFor="message">
-              {t("placeholder")}
+            <label className="composer-label" htmlFor="message">
+              {local(
+                lang,
+                turns.length ? "Add a detail" : "Describe the issue",
+                turns.length ? "विवरण जोड़ें" : "समस्या बताएँ",
+                turns.length ? "तपशील जोडा" : "समस्या सांगा",
+              )}
             </label>
             <textarea
               id="message"
+              aria-describedby="message-guidance"
               ref={composer}
               value={
                 listening && voice.liveText
@@ -1422,6 +1454,14 @@ export default function Report({
                 ))}
               </div>
             )}
+            <p id="message-guidance" className="composer-guidance">
+              {local(
+                lang,
+                "Type or speak in English, हिन्दी or मराठी.",
+                "अंग्रेज़ी, हिन्दी या मराठी में लिखें या बोलें।",
+                "इंग्रजी, हिंदी किंवा मराठीत लिहा किंवा बोला.",
+              )}
+            </p>
             <div className="composer-actions">
               <div className="voice-controls">
                 <button
@@ -1429,6 +1469,7 @@ export default function Report({
                   type="button"
                   onClick={dictate}
                   aria-label={listening ? t("stop") : t("dictate")}
+                  aria-pressed={listening}
                   title={listening ? t("stop") : t("dictate")}
                   disabled={
                     task.busy ||
@@ -1436,7 +1477,16 @@ export default function Report({
                     voice.phase === "transcribing"
                   }
                 >
-                  {listening ? <Square size={17} /> : <Mic size={19} />}
+                  {listening ? (
+                    <Square size={18} aria-hidden="true" />
+                  ) : (
+                    <Mic size={18} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>
+                    {listening
+                      ? t("stop")
+                      : local(lang, "Speak", "बोलें", "बोला")}
+                  </span>
                 </button>
                 {listening && (
                   <button
@@ -1447,18 +1497,83 @@ export default function Report({
                     {t("cancel")}
                   </button>
                 )}
-                {voice.phase === "recording" && <VoiceWave level={voice.audioLevel}/>}
+                {voice.phase === "recording" && (
+                  <VoiceWave level={voice.audioLevel} />
+                )}
               </div>
-              <AISendButton className="button primary composer-send" aria-label={t("send")} title={t("send")}
-                disabled={task.busy || listening || !text.trim()}>
-                <ArrowUp size={17}/>
-                <span>{local(lang, "Send", "भेजें", "पाठवा")}</span>
+              <AISendButton
+                className={`button ${reviewing ? "secondary" : "primary"} composer-send`}
+                aria-label={t("send")}
+                title={t("send")}
+                disabled={task.busy || listening || !text.trim()}
+              >
+                <ArrowUp size={17} />
+                <span>{local(lang, "Continue", "आगे बढ़ें", "पुढे जा")}</span>
               </AISendButton>
             </div>
-            {voice.notice && <p role="status" className="voice-status">{voice.notice}
-              {voice.phase === "recording" && ` ${local(lang, "Stop to review your message.", "संदेश जाँचने के लिए रोकें।", "संदेश तपासण्यासाठी थांबा.")}`}
-            </p>}
+            {draft?.draft_card.privacy_mode !== "MASKED_RELAY" && (
+              <div className="privacy-control">
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={privacy}
+                    disabled={task.busy}
+                    onChange={(event) => {
+                      if (!draft) {
+                        setPrivacy(event.target.checked);
+                      } else if (event.target.checked) {
+                        void task.run(async () =>
+                          apply(
+                            await api.draft(
+                              draft,
+                              "edit",
+                              { privacy_requested: true },
+                              "PATCH",
+                            ),
+                          ),
+                        );
+                      }
+                    }}
+                  />
+                  <ShieldCheck size={16} />
+                  <span>
+                    {local(
+                      lang,
+                      "Hide my identity from the department",
+                      "विभाग से मेरी पहचान छिपाएँ",
+                      "विभागापासून माझी ओळख लपवा",
+                    )}
+                  </span>
+                </label>
+                <small className="privacy-hint">
+                  {local(
+                    lang,
+                    "Officers see an anonymous ID only. Sensitive reports are protected automatically.",
+                    "अधिकारियों को केवल गुमनाम आईडी दिखती है। संवेदनशील शिकायतें स्वतः सुरक्षित रहती हैं।",
+                    "अधिकाऱ्यांना फक्त निनावी आयडी दिसतो. संवेदनशील तक्रारी आपोआप सुरक्षित राहतात.",
+                  )}
+                </small>
+              </div>
+            )}
+            {voice.notice && (
+              <p role="status" className="voice-status">
+                {voice.notice}
+                {voice.phase === "recording" &&
+                  ` ${local(lang, "Stop to review your message.", "संदेश जाँचने के लिए रोकें।", "संदेश तपासण्यासाठी थांबा.")}`}
+              </p>
+            )}
           </AIChatComposer>
+        )}
+        {!receipt && (
+          <p className="report-assurance">
+            <ShieldCheck size={15} aria-hidden="true" />
+            {local(
+              lang,
+              "Nothing is submitted until you review and confirm.",
+              "आपकी जाँच और पुष्टि के बाद ही शिकायत दर्ज होगी।",
+              "तुम्ही तपासून पुष्टी केल्यानंतरच तक्रार नोंदवली जाईल.",
+            )}
+          </p>
         )}
       </section>
       {editing && draft && (

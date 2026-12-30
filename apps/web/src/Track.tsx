@@ -5,7 +5,9 @@ import {
   Search,
   ShieldCheck,
   RefreshCw,
-  Download,
+  FileText,
+  Copy,
+  Check,
   ArrowRight,
   MapPin,
   KeyRound,
@@ -172,6 +174,10 @@ export default function Track({ lang }: { lang: Lang }) {
   const [result, setResult] = useState<CaseStatus | null>(null);
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [departmentNames, setDepartmentNames] = useState<
+    Record<string, string>
+  >({});
   const task = useTask();
   const action = useTask();
   const mounted = useRef(false);
@@ -182,11 +188,16 @@ export default function Track({ lang }: { lang: Lang }) {
     if (task.busy) return;
     const startedFrom = currentRoute.current;
     setMessage("");
-    setResult(null);
+    if (raw.trim().replace(/^#/, "").toUpperCase() !== result?.grievance_id)
+      setResult(null);
     await task.run(async () => {
       const normalized = caseId(raw);
       const response = await api.status(normalized, proof).catch((error) => {
-        if (proof && error instanceof ApiError && [403, 422].includes(error.status))
+        if (
+          proof &&
+          error instanceof ApiError &&
+          [403, 422].includes(error.status)
+        )
           throw new Error(
             c(
               "This receipt token does not match this grievance ID. Check it, or clear it to see the public status.",
@@ -201,6 +212,7 @@ export default function Track({ lang }: { lang: Lang }) {
       setId(normalized);
       setLoadedReceipt(proof);
       setResult(response);
+      setCopied(false);
       setParams({ id: normalized }, { replace: true });
     });
   }
@@ -224,6 +236,29 @@ export default function Track({ lang }: { lang: Lang }) {
     if (initial) void load(initial, token);
     else setResult(null);
   }, [initial, task.busy]);
+  useEffect(() => {
+    if (!result?.responsible_department_id) return;
+    let active = true;
+    void api
+      .request<{
+        departments?: { department_id: string; department_name: string }[];
+      }>("/api/reference/departments")
+      .then(({ departments }) => {
+        if (active)
+          setDepartmentNames(
+            Object.fromEntries(
+              (departments ?? []).map((department) => [
+                department.department_id,
+                department.department_name,
+              ]),
+            ),
+          );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [result?.responsible_department_id]);
   async function feedback(decision: string) {
     if (!result) return;
     await action.run(async () => {
@@ -312,9 +347,6 @@ export default function Track({ lang }: { lang: Lang }) {
   return (
     <main className="wrap workspace tracking-workspace">
       <header className="tracking-intro">
-        <div className="tracking-icon">
-          <Search size={27} />
-        </div>
         <div>
           <p className="eyebrow">
             {c(
@@ -347,11 +379,16 @@ export default function Track({ lang }: { lang: Lang }) {
             void load();
           }}
           className="tracking-form"
+          aria-busy={task.busy}
         >
           <div className="tracking-row">
             <label>
               Grievance ID
               <input
+                id="track-grievance-id"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
                 required
                 placeholder="GRV-2026-000123"
                 value={id}
@@ -368,7 +405,10 @@ export default function Track({ lang }: { lang: Lang }) {
                 }}
               />
             </label>
-            <button className="button primary" disabled={task.busy}>
+            <button
+              className={`button ${result ? "secondary" : "primary"}`}
+              disabled={task.busy}
+            >
               <Search size={18} />
               {t("lookup")}
             </button>
@@ -383,12 +423,14 @@ export default function Track({ lang }: { lang: Lang }) {
                 <span className="token-tag">
                   {c("Optional", "वैकल्पिक", "ऐच्छिक")}
                 </span>
-                {result && loadedReceipt && loadedReceipt === receipt.trim() && (
-                  <span className="token-tag token-verified" role="status">
-                    <ShieldCheck size={13} />
-                    {c("Verified", "सत्यापित", "पडताळले")}
-                  </span>
-                )}
+                {result &&
+                  loadedReceipt &&
+                  loadedReceipt === receipt.trim() && (
+                    <span className="token-tag token-verified" role="status">
+                      <ShieldCheck size={13} />
+                      {c("Verified", "सत्यापित", "पडताळले")}
+                    </span>
+                  )}
               </div>
               <p id="track-receipt-hint">
                 {c(
@@ -415,7 +457,11 @@ export default function Track({ lang }: { lang: Lang }) {
                 <button
                   type="button"
                   aria-pressed={showReceipt}
-                  aria-label={c("Show token", "टोकन दिखाएँ", "टोकन दाखवा")}
+                  aria-label={
+                    showReceipt
+                      ? c("Hide token", "टोकन छिपाएँ", "टोकन लपवा")
+                      : c("Show token", "टोकन दिखाएँ", "टोकन दाखवा")
+                  }
                   onClick={() => setShowReceipt((shown) => !shown)}
                 >
                   {showReceipt ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -434,7 +480,16 @@ export default function Track({ lang }: { lang: Lang }) {
         </p>
       </section>
       {task.error && <Notice>{task.error}</Notice>}
-      {task.busy && <Skeleton />}
+      {task.busy && !result && <Skeleton />}
+      {task.busy && result && (
+        <p role="status" className="tracking-refresh-status">
+          {c(
+            "Refreshing the latest update…",
+            "नवीनतम स्थिति लाई जा रही है…",
+            "ताजी स्थिती आणत आहे…",
+          )}
+        </p>
+      )}
       {!result && !task.busy && !task.error && (
         <section className="tracking-empty">
           <MapPin size={30} />
@@ -458,56 +513,6 @@ export default function Track({ lang }: { lang: Lang }) {
           </Link>
         </section>
       )}
-      {result?.escalation && (
-        <section className="panel" aria-label="Escalation ownership">
-          <h2>
-            Responsible now: {result.escalation.intervention_required ? "Addressal Officer" : ({ DUTY: "Duty Officer", SUPERVISOR: "Supervisor", SENIOR: "Senior Officer" } as Record<string,string>)[result.escalation.level] || "Duty Officer"}
-          </h2>
-          <p>
-            Service deadline:{" "}
-            {new Date(result.escalation.service_due_at).toLocaleString()}
-          </p>
-          <p>
-            Officer’s response due:{" "}
-            {new Date(result.escalation.level_due_at).toLocaleString()}
-          </p>
-          {["RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"].includes(
-            result.status,
-          ) && (
-            <p>
-              Further deadline reminders are paused while this report is
-              completed or awaiting your response.
-            </p>
-          )}
-          {result.escalation.intervention_required && (
-            <p role="status">
-              The Senior Officer’s deadline has passed. The Addressal Officer needs to
-              review this now.
-            </p>
-          )}
-          <ol>
-            {result.escalation.history.map((event) => (
-              <li key={event.event_id}>
-                {new Date(event.occurred_at).toLocaleString()} ·{" "}
-                {(
-                  {
-                    DUTY_ASSIGNED: "Duty Officer assigned",
-                    ADVANCED: "Moved to the next responsible officer",
-                    POLICY_UPDATED: "Guidelines updated",
-                    INTERVENTION_REQUIRED: "Addressal Officer intervention required",
-                    RECONCILED: "Earlier deadline recorded",
-                  } as Record<string, string>
-                )[event.kind] || "Update recorded"}{" "}
-                · {event.kind === "INTERVENTION_REQUIRED" ? "Addressal Officer" : ({ DUTY: "Duty Officer", SUPERVISOR: "Supervisor", SENIOR: "Senior Officer" } as Record<string,string>)[event.to_level] || event.to_level}
-              </li>
-            ))}
-          </ol>
-          <p>
-            {result.escalation.notifications.length} updates are available in
-            your private complaint inbox.
-          </p>
-        </section>
-      )}
       {result &&
         !["RESOLVED", "CLOSED"].includes(result.status) &&
         !!result.field_errors?.length && (
@@ -528,11 +533,40 @@ export default function Track({ lang }: { lang: Lang }) {
             }
           />
         )}
-      {result && !task.busy && (
-        <section className="panel status-panel">
+      {result && (
+        <section className="panel status-panel" aria-busy={task.busy}>
           <div className="section-heading">
             <div>
-              <span className="eyebrow">{result.grievance_id}</span>
+              <div className="tracking-case-id">
+                <span>{result.grievance_id}</span>
+                <button
+                  type="button"
+                  aria-label={c(
+                    "Copy grievance ID",
+                    "शिकायत क्रमांक कॉपी करें",
+                    "तक्रार क्रमांक कॉपी करा",
+                  )}
+                  onClick={() =>
+                    void action.run(async () => {
+                      await navigator.clipboard.writeText(result.grievance_id);
+                      setCopied(true);
+                      setMessage(
+                        c(
+                          "Grievance ID copied.",
+                          "शिकायत क्रमांक कॉपी किया गया।",
+                          "तक्रार क्रमांक कॉपी केला.",
+                        ),
+                      );
+                    })
+                  }
+                >
+                  {copied ? (
+                    <Check size={16} aria-hidden="true" />
+                  ) : (
+                    <Copy size={16} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
               <h2
                 className={`current-status status-${result.status.toLowerCase()}`}
               >
@@ -548,11 +582,11 @@ export default function Track({ lang }: { lang: Lang }) {
             </div>
             <button
               className="button secondary"
-              onClick={() => void load()}
+              onClick={() => void load(result.grievance_id, loadedReceipt)}
               disabled={task.busy}
             >
               <RefreshCw size={17} />
-              Refresh
+              {c("Refresh", "रीफ़्रेश करें", "रिफ्रेश करा")}
             </button>
           </div>
           <p className="status-next-step">
@@ -573,7 +607,14 @@ export default function Track({ lang }: { lang: Lang }) {
             <div>
               <dt>Department</dt>
               <dd>
-                {result.responsible_department_id || "Pending assignment"}
+                {result.responsible_department_id
+                  ? departmentNames[result.responsible_department_id] ||
+                    c("Assigned department", "संबंधित विभाग", "संबंधित विभाग")
+                  : c(
+                      "Pending assignment",
+                      "विभाग नियुक्त होना बाकी है",
+                      "विभाग नेमणे बाकी आहे",
+                    )}
               </dd>
             </div>
             {typeof result.incident_code === "string" && (
@@ -593,6 +634,78 @@ export default function Track({ lang }: { lang: Lang }) {
               </dd>
             </div>
           </dl>
+          {result?.escalation && (
+            <section
+              className="escalation-summary"
+              aria-label="Escalation ownership"
+            >
+              <h3>
+                Responsible now:{" "}
+                {result.escalation.intervention_required
+                  ? "Addressal Officer"
+                  : (
+                      {
+                        DUTY: "Duty Officer",
+                        SUPERVISOR: "Supervisor",
+                        SENIOR: "Senior Officer",
+                      } as Record<string, string>
+                    )[result.escalation.level] || "Duty Officer"}
+              </h3>
+              <p>
+                Service deadline:{" "}
+                {new Date(result.escalation.service_due_at).toLocaleString()}
+              </p>
+              <p>
+                Officer’s response due:{" "}
+                {new Date(result.escalation.level_due_at).toLocaleString()}
+              </p>
+              {["RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"].includes(
+                result.status,
+              ) && (
+                <p>
+                  Further deadline reminders are paused while this report is
+                  completed or awaiting your response.
+                </p>
+              )}
+              {result.escalation.intervention_required && (
+                <p role="status">
+                  The Senior Officer’s deadline has passed. The Addressal
+                  Officer needs to review this now.
+                </p>
+              )}
+              <ol>
+                {result.escalation.history.map((event) => (
+                  <li key={event.event_id}>
+                    {new Date(event.occurred_at).toLocaleString()} ·{" "}
+                    {(
+                      {
+                        DUTY_ASSIGNED: "Duty Officer assigned",
+                        ADVANCED: "Moved to the next responsible officer",
+                        POLICY_UPDATED: "Guidelines updated",
+                        INTERVENTION_REQUIRED:
+                          "Addressal Officer intervention required",
+                        RECONCILED: "Earlier deadline recorded",
+                      } as Record<string, string>
+                    )[event.kind] || "Update recorded"}{" "}
+                    ·{" "}
+                    {event.kind === "INTERVENTION_REQUIRED"
+                      ? "Addressal Officer"
+                      : (
+                          {
+                            DUTY: "Duty Officer",
+                            SUPERVISOR: "Supervisor",
+                            SENIOR: "Senior Officer",
+                          } as Record<string, string>
+                        )[event.to_level] || event.to_level}
+                  </li>
+                ))}
+              </ol>
+              <p>
+                {result.escalation.notifications.length} updates are available
+                in your private complaint inbox.
+              </p>
+            </section>
+          )}
           {result.stages?.length ? (
             <GrievanceTimeline stages={result.stages} lang={lang} />
           ) : (
@@ -695,7 +808,9 @@ export default function Track({ lang }: { lang: Lang }) {
               <div className="actions">
                 <button
                   className="button primary"
-                  disabled={action.busy || (!loadedReceipt && !api.token)}
+                  disabled={
+                    task.busy || action.busy || (!loadedReceipt && !api.token)
+                  }
                   onClick={() => void feedback("CONFIRM")}
                 >
                   Confirm resolution
@@ -704,6 +819,7 @@ export default function Track({ lang }: { lang: Lang }) {
                   className="button secondary"
                   disabled={
                     action.busy ||
+                    task.busy ||
                     !note.trim() ||
                     (!loadedReceipt && !api.token)
                   }
@@ -736,7 +852,7 @@ export default function Track({ lang }: { lang: Lang }) {
                 void load(r.grievance_id, r.receipt_token || "");
               }}
             >
-              <Download size={18} />
+              <FileText size={18} aria-hidden="true" />
               <strong>{r.grievance_id}</strong>
               <span className="badge">{readable(r.status)}</span>
             </button>

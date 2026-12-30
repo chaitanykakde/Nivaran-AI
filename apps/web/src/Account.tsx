@@ -1,6 +1,14 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowRight, ShieldCheck, Mail, RefreshCw } from "lucide-react";
+import {
+  ArrowRight,
+  ShieldCheck,
+  Mail,
+  RefreshCw,
+  Check,
+  Eye,
+  EyeOff,
+} from "lucide-react";
 import { Account as Session, api, CaseStatus, caseId } from "./api";
 import { Lang, translator, local } from "./i18n";
 import { Notice, Skeleton, useTask, readable } from "./shared";
@@ -19,6 +27,7 @@ export function Auth({
   >("login");
   const [params] = useSearchParams();
   const [message, setMessage] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const task = useTask();
   const navigate = useNavigate();
   const token = params.get("reset_token") || params.get("token") || "";
@@ -47,10 +56,16 @@ export function Auth({
         setMode("login");
         return;
       }
-      const account = await api.login(email, password, mode === "signup" ? {
-        full_name: String(form.get("full_name") ?? "").trim(),
-        mobile_number: String(form.get("mobile_number") ?? "").trim(),
-      } : undefined);
+      const account = await api.login(
+        email,
+        password,
+        mode === "signup"
+          ? {
+              full_name: String(form.get("full_name") ?? "").trim(),
+              mobile_number: String(form.get("mobile_number") ?? "").trim(),
+            }
+          : undefined,
+      );
       onAuth(account);
       navigate("/report");
     });
@@ -62,7 +77,7 @@ export function Auth({
         <h1>
           {local(
             lang,
-            "Your voice. A clear path to resolution.",
+            "Your citizen account.",
             "आपकी आवाज़। समाधान की स्पष्ट राह।",
             "तुमचा आवाज. निराकरणाची स्पष्ट वाट.",
           )}
@@ -75,6 +90,33 @@ export function Auth({
             "तक्रारी एकत्र ठेवण्यासाठी व ईमेल अपडेटसाठी साइन इन करा. निनावी तक्रारही नोंदवू शकता.",
           )}
         </p>
+        <ul className="auth-benefits">
+          {[
+            local(
+              lang,
+              "Keep your reports in one place",
+              "अपनी शिकायतें एक जगह रखें",
+              "तुमच्या तक्रारी एकाच ठिकाणी ठेवा",
+            ),
+            local(
+              lang,
+              "Follow each case as it progresses",
+              "हर शिकायत की प्रगति देखें",
+              "प्रत्येक तक्रारीची प्रगती पाहा",
+            ),
+            local(
+              lang,
+              "Receive updates after verifying your email",
+              "ईमेल सत्यापित करके अपडेट पाएँ",
+              "ईमेल पडताळल्यानंतर अपडेट मिळवा",
+            ),
+          ].map((benefit) => (
+            <li key={benefit}>
+              <Check aria-hidden="true" />
+              {benefit}
+            </li>
+          ))}
+        </ul>
         <button className="button secondary" onClick={anonymous}>
           <ShieldCheck size={20} />
           {t("anonymous")}
@@ -106,7 +148,7 @@ export function Auth({
             {t("signUp")}
           </button>
         </div>
-        <h2>
+        <h2 key={mode}>
           {mode === "signup"
             ? t("signUp")
             : mode === "reset"
@@ -115,16 +157,27 @@ export function Auth({
                 ? "Choose a new password"
                 : t("signIn")}
         </h2>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} aria-busy={task.busy}>
           {mode === "signup" && (
             <>
               <label>
                 {local(lang, "Full name", "पूरा नाम", "पूर्ण नाव")}
-                <input name="full_name" autoComplete="name" required maxLength={120} />
+                <input
+                  name="full_name"
+                  autoComplete="name"
+                  required
+                  maxLength={120}
+                />
               </label>
               <label>
                 {local(lang, "Mobile number", "मोबाइल नंबर", "मोबाईल क्रमांक")}
-                <input name="mobile_number" type="tel" autoComplete="tel" required maxLength={32} />
+                <input
+                  name="mobile_number"
+                  type="tel"
+                  autoComplete="tel"
+                  required
+                  maxLength={32}
+                />
               </label>
               <p className="caption">
                 {local(
@@ -155,17 +208,42 @@ export function Auth({
             </label>
           )}
           {mode !== "reset" && (
-            <label>
+            <label htmlFor="citizen-password">
               {t("password")}
-              <input
-                name="password"
-                type="password"
-                autoComplete={
-                  mode === "login" ? "current-password" : "new-password"
-                }
-                required
-                minLength={mode === "login" ? 1 : 8}
-              />
+              <span className="password-field">
+                <input
+                  id="citizen-password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={
+                    mode === "login" ? "current-password" : "new-password"
+                  }
+                  required
+                  minLength={mode === "login" ? 1 : 8}
+                />
+                <button
+                  type="button"
+                  aria-label={
+                    showPassword
+                      ? local(
+                          lang,
+                          "Hide password",
+                          "पासवर्ड छिपाएँ",
+                          "पासवर्ड लपवा",
+                        )
+                      : local(
+                          lang,
+                          "Show password",
+                          "पासवर्ड दिखाएँ",
+                          "पासवर्ड दाखवा",
+                        )
+                  }
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((value) => !value)}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </span>
             </label>
           )}
           {mode === "signup" && (

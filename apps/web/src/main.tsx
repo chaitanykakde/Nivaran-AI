@@ -4,6 +4,9 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import "./style.css";
 import "./citizen.css";
+import "./portal.css";
+import "./intake.css";
+import "./tracking.css";
 // Retire only the old Flutter web worker on this citizen origin. Flutter apps are untouched.
 if ("serviceWorker" in navigator) {
   void navigator.serviceWorker

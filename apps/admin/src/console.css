@@ -1,21 +1,22 @@
+@import '../../../packages/ui/product.css';
 /* Shared console system: neutral surfaces, one green accent, content before chrome. */
 :root {
-  --console-bg: #f7f5ee;
-  --console-surface: #fff;
-  --console-line: #dce2db;
-  --console-text: #182923;
-  --console-muted: #5d6a63;
+  --console-bg: var(--ui-canvas);
+  --console-surface: var(--ui-surface);
+  --console-line: var(--ui-line);
+  --console-text: var(--ui-ink);
+  --console-muted: var(--ui-muted);
   --console-accent: #236354;
 }
 .console-shell, .desk-shell { color: var(--console-text); background: var(--console-bg); }
-.console-shell h1, .desk-shell .desk-main h1 { font-size: 26px; line-height: 1.25; font-weight: 650; letter-spacing: -.025em; }
+.console-shell h1, .desk-shell .desk-main h1 { font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -.025em; }
 .console-shell h2, .desk-shell .desk-main h2 { letter-spacing: -.015em; }
 .console-shell .card, .desk-shell .desk-card, :is(.desk-shell,.console-shell) .release-card {
   border: 1px solid var(--console-line); border-radius: 10px; box-shadow: none; transform: none;
 }
 .console-shell .card-interactive:hover, .console-shell .lift:hover { box-shadow: none; transform: none; }
 .console-shell .btn, .desk-shell .desk-main button, .desk-shell .desk-main .desk-button {
-  min-height: 38px; border-radius: 7px; box-shadow: none; font-size: 13px; font-weight: 550;
+  min-height: 38px; border-radius: 7px; box-shadow: none; font-size: 13px; font-weight: 500;
   justify-content: center; line-height: 1.4;
 }
 .console-shell .btn-primary, .desk-shell .desk-main button.desk-primary, .desk-shell .desk-main button.release-primary {
@@ -37,7 +38,7 @@
 .console-stat-strip > * { flex: 1 1 130px; min-width: 0; }
 .console-stat { gap: 5px; padding: 16px; border-right: 1px solid var(--console-line); background: transparent; }
 .console-stat > div:first-child > span:last-child { display: none; }
-.console-stat > div:last-child:not(.tabular-nums) { display: none; }
+.console-stat > div:last-child:not(.tabular-nums) { display: block; font-size: 12px; line-height: 1.5; color: var(--console-muted); margin-top: 8px; }
 .console-stat-strip > *:last-child .console-stat { border-right: 0; }
 .console-shell [class*='bg-violet-'], .console-shell [class*='bg-emerald-'], .console-shell [class*='bg-amber-'] { background-color: #f0f3ef; }
 .console-shell [class*='text-violet-'], .console-shell [class*='text-emerald-'], .console-shell [class*='text-amber-'] { color: #53645a; }
@@ -45,23 +46,23 @@
 .console-shell .settings-info-grid { display: block; }
 .console-shell .settings-info-grid > .card { display: flex; align-items: center; border-radius: 0; border-inline: 0; border-top: 0; margin: 0; }
 .desk-shell { grid-template-columns: 232px minmax(0,1fr); }
-.desk-shell .desk-sidebar { background: #f5f6f1; padding: 24px 14px; gap: 20px; border-color: var(--console-line); }
+.desk-shell .desk-sidebar { background: var(--console-surface); padding: 24px 14px; gap: 20px; border-color: var(--console-line); }
 .desk-sidebar-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.desk-shell .desk-brand { padding-inline: 8px; font-size: 17px; font-weight: 650; }
+.desk-shell .desk-brand { padding-inline: 8px; font-size: 17px; font-weight: 600; }
 .desk-shell .desk-brand img { width: 30px; height: 30px; }
 .desk-shell .desk-role { padding: 0 10px 18px; border: 0; border-bottom: 1px solid var(--console-line); border-radius: 0; }
-.desk-shell .desk-role strong { font-size: 13px; font-weight: 650; }
+.desk-shell .desk-role strong { font-size: 13px; font-weight: 600; }
 .desk-shell .desk-role span { font-size: 12px; line-height: 1.5; color: var(--console-muted); }
 .desk-navigation { flex: 1; display: flex; flex-direction: column; gap: 24px; min-height: 0; }
 .desk-shell .desk-sidebar nav { display: flex; flex-direction: column; gap: 3px; }
-.desk-shell .desk-nav-heading { padding: 14px 10px 5px; font-size: 10px; font-weight: 650; line-height: 1.4; text-transform: uppercase; letter-spacing: .1em; color: #7a847d; margin: 0; }
+.desk-shell .desk-nav-heading { padding: 14px 10px 5px; font-size: 11px; font-weight: 600; line-height: 1.4; text-transform: uppercase; letter-spacing: .1em; color: #7a847d; margin: 0; }
 .desk-shell .desk-nav-heading:first-child { padding-top: 0; }
 .desk-shell .desk-sidebar nav a { min-height: 40px; padding: 9px 10px; border-radius: 7px; color: #4d5c53; font-size: 13px; box-shadow: none; }
 .desk-shell .desk-sidebar nav a span { min-width: 0; gap: 9px; }
 .desk-shell .desk-sidebar nav a svg { flex-shrink: 0; }
-.desk-shell .desk-sidebar nav a[aria-current] { color: #194d40; background: #e5eee7; font-weight: 650; box-shadow: none; }
+.desk-shell .desk-sidebar nav a[aria-current] { color: #194d40; background: #e5eee7; font-weight: 600; box-shadow: none; }
 .desk-shell .desk-sidebar nav a:hover { background: #eaf0e9; }
-.desk-shell .desk-sidebar nav small { flex-shrink: 0; min-width: 20px; background: #e8ede6; color: #526456; border-radius: 5px; font-size: 10px; }
+.desk-shell .desk-sidebar nav small { flex-shrink: 0; min-width: 20px; background: #e8ede6; color: #526456; border-radius: 5px; font-size: 11px; }
 .desk-account-actions { margin-top: auto; border-top: 1px solid var(--console-line); padding: 14px 10px 0; display: grid; gap: 10px; }
 .desk-account-name { color: #768178; font-size: 11px; overflow-wrap: anywhere; }
 .desk-account-actions a, .desk-account-actions .desk-logout { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #526456; margin: 0; }
@@ -74,7 +75,7 @@
 .desk-shell .desk-kpis strong { font-size: 22px; font-weight: 600; }
 .desk-shell .desk-kpis span { font-size: 12px; color: var(--console-muted); }
 .desk-shell .desk-sla-summary { border: 0; border-radius: 0; background: transparent; padding: 0 0 18px; border-bottom: 1px solid var(--console-line); }
-.desk-shell .desk-sla-summary > div:first-child strong { font-size: 12px; font-weight: 550; }
+.desk-shell .desk-sla-summary > div:first-child strong { font-size: 12px; font-weight: 500; }
 .desk-shell .desk-sla-summary > div:first-child span { display: none; }
 .desk-shell .desk-filters { align-items: end; padding: 16px; gap: 12px; margin-bottom: 20px; }
 .desk-shell .desk-filters label { margin: 0; font-size: 12px; }
@@ -161,3 +162,95 @@
 .console-help summary { cursor:pointer; color:var(--console-text); }
 .console-help p { margin-top:8px; }
 .console-dialog textarea.input { height:auto; min-height:100px; }
+
+/* Product-wide refinement: readable density, accessible controls and useful state changes. */
+body { background: var(--console-bg); }
+.console-shell, .desk-shell, .desk-signin { font-size: 14px; line-height: 1.55; }
+.console-shell :is(h1,h2,h3), .desk-shell :is(h1,h2,h3) { text-wrap: balance; }
+.console-shell .console-page-heading { gap: 16px; margin-bottom: 32px; }
+.console-shell .console-page-heading h1, .desk-shell .desk-main h1 { font-size: clamp(24px,2.2vw,30px); line-height: 1.3; font-weight: 600; }
+.console-shell .console-page-heading p { color: var(--console-muted); line-height: 1.7; }
+.console-shell .btn, .desk-shell .desk-main button, .desk-shell .desk-main .desk-button {
+  min-height: 44px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background var(--ui-fast), border-color var(--ui-fast), color var(--ui-fast);
+}
+.console-shell button:disabled, .desk-shell button:disabled { cursor: not-allowed; opacity: .55; }
+.console-shell .input, .desk-shell .desk-main input:not([type=checkbox]), .desk-shell .desk-main select, .desk-shell .desk-main textarea {
+  min-height: 44px;
+  border-color: var(--console-line);
+  background: var(--console-surface);
+  color: var(--console-text);
+  border-radius: 8px;
+  transition: border-color var(--ui-fast), box-shadow var(--ui-fast);
+}
+.console-shell .input:focus, .desk-shell .desk-main :is(input,textarea,select):focus {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb,var(--ui-accent) 14%,transparent);
+}
+.console-shell .card, .desk-shell .desk-card, :is(.desk-shell,.console-shell) .release-card {
+  background: var(--console-surface);
+  color: var(--console-text);
+  border-radius: 10px;
+  border-color: var(--console-line);
+}
+.console-shell .card .card { border: 0; box-shadow: none; }
+.console-shell .console-stat-strip { border-color: var(--console-line); padding-block: 4px; }
+.console-shell .console-stat { padding: 20px; }
+.console-shell .console-stat-strip > a { border-radius: 8px; transition: background var(--ui-fast); }
+.console-shell .console-stat-strip > a:hover { background: var(--ui-selected); }
+.console-shell .console-stat > div:first-child { min-height: 32px; }
+.console-shell .console-stat > div:first-child > span:first-child { font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--console-muted); }
+.console-shell table { border-collapse: collapse; }
+.console-shell thead, .desk-shell thead { background: var(--ui-subtle); }
+.console-shell th, .desk-shell th { font-size: 12px; font-weight: 600; color: var(--console-muted); }
+.console-shell td, .desk-shell td { font-size: 13px; line-height: 1.6; padding-block: 14px; }
+.console-shell tbody tr, .desk-shell tbody tr { transition: background var(--ui-fast); }
+.console-shell tbody tr:hover, .desk-shell tbody tr:hover { background: var(--ui-subtle); }
+.console-shell aside nav a { min-height: 44px; font-weight: 500; }
+.console-shell aside { scrollbar-width: thin; }
+.desk-shell .desk-sidebar nav a { min-height: 44px; font-size: 14px; }
+.desk-shell .desk-nav-heading { font-size: 11px; }
+.desk-shell .desk-heading p { max-width: 65ch; color: var(--console-muted); }
+.desk-shell .desk-filters { background: var(--console-surface); border-radius: 10px; border: 1px solid var(--console-line); padding: 20px; }
+.desk-shell .desk-empty { padding: 40px 24px; color: var(--console-muted); }
+.console-shell .console-loading-state, .console-shell .console-error-state { min-height: 220px; padding: 32px; }
+.console-shell .console-error-state { border: 1px solid var(--console-line); border-radius: 10px; background: var(--console-surface); }
+.desk-signin { justify-content: center; background: var(--ui-canvas); color: var(--ui-ink); }
+.desk-signin .signin-brand { padding-bottom: 24px; }
+.desk-signin .signin-brand p { color: var(--console-muted); }
+.desk-signin .signin-panel { background: var(--console-surface); color: var(--console-text); border-color: var(--console-line); padding: 32px; border-radius: 12px; box-shadow: 0 4px 20px #17242005; }
+.desk-signin .signin-panel h2 { color: var(--console-text); font-size: 22px; line-height: 1.4; }
+.desk-signin .input { height: 48px; background: var(--console-surface); color: var(--console-text); border-color: var(--console-line); }
+.desk-signin .btn-primary { min-height: 48px; border-radius: 8px; background: #236354; }
+.console-mobile-drawer { position: fixed; inset: 0; margin: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; background: transparent; color: var(--console-text); }
+.console-mobile-drawer::backdrop { background: rgb(17 25 23 / 35%); }
+.console-mobile-drawer > aside { width: min(304px,calc(100vw - 48px)); height: 100%; overflow-y: auto; padding-top: 32px; background: var(--console-surface); border-right: 1px solid var(--console-line); }
+.console-skip-link { position: fixed; left: 16px; top: -80px; z-index: 100; padding: 12px 16px; background: var(--console-surface); color: var(--console-text); border: 2px solid var(--ui-accent); border-radius: 8px; }
+.console-skip-link:focus { top: 12px; }
+html.dark .console-shell header { background: var(--console-surface); border-color: var(--console-line); }
+html.dark .desk-shell .desk-sidebar, html.dark .console-shell > aside { background: var(--console-surface); }
+html.dark .desk-shell .desk-sidebar nav a { color: var(--console-muted); }
+html.dark .desk-shell .desk-sidebar nav a[aria-current], html.dark .console-shell aside nav a[aria-current] { background: var(--ui-selected); color: var(--ui-ink); }
+html.dark .desk-shell .desk-main :is(.desk-green,.desk-indigo,.desk-rose) { background: var(--ui-subtle); color: var(--ui-muted); }
+html.dark .desk-shell .desk-tabs button[aria-pressed=true] { color: var(--ui-accent); }
+html.dark .desk-shell .desk-main button.desk-primary, html.dark .console-shell .btn-primary { background: #236354; border-color: #387e68; color: #fff; }
+html.dark .console-dialog { background: var(--console-surface); color: var(--console-text); }
+@media (prefers-reduced-motion:no-preference) {
+  .console-shell .animate-fade-in, .desk-shell .desk-heading, .desk-signin .signin-panel { animation: product-enter var(--ui-enter) var(--ui-ease) both; }
+  .console-mobile-drawer[open] > aside, .console-dialog[open] > div { animation: product-enter 180ms var(--ui-ease); }
+}
+@media(max-width:640px) {
+  .console-shell .console-page-heading { align-items: flex-start; margin-bottom: 24px; }
+  .console-shell .console-stat { padding: 16px 12px; }
+  .console-shell .console-stat > div:first-child { min-height: 44px; }
+  .desk-shell .desk-filters { padding: 16px; }
+  .desk-signin .signin-panel { padding: 24px; }
+}
+.public-transparency { background: var(--ui-canvas); color: var(--ui-ink); }
+.public-transparency :is(button,input,select) { min-height: 44px; }
+.public-transparency :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+.console-shell .text-zinc-400, .console-shell .text-zinc-500 { color: var(--console-muted); }
+.console-shell [class~="text-[10px]"], .desk-shell [class~="text-[10px]"] { font-size: 11px; }
