@@ -38,3 +38,13 @@ only the error class and return localized service text. Raw upstream exceptions
 are not sent back to the citizen. The sample/default fallback no longer points
 to a retained older API. Existing deployed environment overrides must still be
 reviewed during handover; changing a default does not rewrite a running service.
+
+## Concurrent public-read finding
+
+A bounded two-minute workload with four concurrent requests made 440 public
+reads. Citizen and officer pages had no failures; 33 of 146 catalog reads returned
+429 under the current shared request quota. This is recorded as a limitation,
+not a successful load gate. A separate bounded quota for the three exact
+reference-data GET routes is implemented and locally tested; intake operations
+retain their existing protection. Deploying that backend change and repeating the
+workload remain necessary before claiming this limitation resolved on cloud.
