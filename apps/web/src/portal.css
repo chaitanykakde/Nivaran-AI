@@ -740,3 +740,16 @@ textarea::placeholder {
 .landing .municipal {
   display: block;
 }
+
+.landing .hero {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.landing .hero-photo {
+  width: min(100%, 900px);
+  justify-self: center;
+}
+.landing .hero-city-images {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
