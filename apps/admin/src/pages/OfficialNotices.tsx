@@ -27,6 +27,7 @@ export default function OfficialNotices({ departmentDesk = false }: { department
   const [error,setError] = useState('')
   const [working,setWorking] = useState(false)
   const [feed,setFeed] = useState('')
+  const [unavailable,setUnavailable] = useState(false)
   const queued = data?.runs.some(run => ['QUEUED','RUNNING'].includes(run.status))
 
   useEffect(() => {
@@ -36,7 +37,13 @@ export default function OfficialNotices({ departmentDesk = false }: { department
       headers:{Authorization:'Bearer '+token}, signal:controller.signal,
     }).then(async response => {
       const body = await response.json()
+      if (response.status===404 && body.detail==='Official notices are disabled') {
+        setUnavailable(true)
+        setError('')
+        return
+      }
       if (!response.ok) throw new Error(body.detail || 'Could not load official notices.')
+      setUnavailable(false)
       setData(body)
     }).catch(err => { if (!controller.signal.aborted) setError(err.message) })
     return () => controller.abort()
@@ -123,6 +130,7 @@ export default function OfficialNotices({ departmentDesk = false }: { department
     <header className="desk-workspace-heading"><h1>Official notices</h1></header>
     {error && <p className="desk-notice" role="alert">{error}</p>}
     {feedback && <p className="desk-notice" role="status">{feedback}</p>}
+    {unavailable ? <section className="desk-card"><h2>Notices are not enabled</h2><p>This deployment is not accepting notice uploads.</p><button onClick={()=>setRevision(value=>value+1)}>Check again</button></section> : <>
     {!data&&!error&&<p role="status" className="console-loading">Loading notices…</p>}
     <div className="desk-split desk-notice-layout">
       {departmentDesk ? <section className="desk-card">
@@ -210,5 +218,6 @@ export default function OfficialNotices({ departmentDesk = false }: { department
         </form>}
       </section>
     </div>
+    </>}
   </>
 }

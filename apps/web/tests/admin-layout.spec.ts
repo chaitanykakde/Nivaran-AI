@@ -59,3 +59,12 @@ test('empty department queue retains filters and a clean actionable page',async(
  await expect(page.getByRole('heading',{level:1})).toHaveCount(1);
  await expect(page.locator('button.desk-primary:enabled')).toHaveCount(0);
 });
+
+test('disabled notice deployment does not present working publish controls',async({page})=>{
+ await fixture(page,'OFFICER');
+ await page.route('**/api/officer/official-notices',route=>route.fulfill({status:404,json:{detail:'Official notices are disabled'}}));
+ await page.goto(base+'/resolver/official-notices');
+ await expect(page.getByRole('heading',{name:'Notices are not enabled',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Publish notice',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Check again',exact:true})).toBeVisible();
+});

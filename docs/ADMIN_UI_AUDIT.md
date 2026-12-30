@@ -72,3 +72,25 @@ the required sizes. The audit repeated against the final UI and found zero
 page overflow, runtime errors, blank pages or multiple enabled primary actions
 in its captured initial views. Both edit and work-order dialogs passed focus and
 Escape checks. Production build passed; the existing large-bundle warning remains.
+
+## Cloud findings and deployment
+
+UI commit `fff0449` was pushed to `phase5ui` and published to the officer
+CloudFront site. A browser loaded the new sign-in layout and public graph at
+1440px and 390px without page errors or width overflow. This asset-only release
+did not restart the API or workers.
+
+The read-only live API probe covered 35 requests using existing account scopes:
+31 returned 200. Four notices requests (Addressal plus the three department
+levels) returned the configured 404, `Official notices are disabled`. The other
+queues, analytics, policies, escalation inboxes and delivery-status reads
+succeeded. The interface now shows an explicit disabled state and no publish
+controls for that configuration, with a focused regression test. It does not
+pretend the feature is enabled or silently change the live automation flag.
+The database has two active stored notices; enabling automated use of existing
+notices remains an operational review/configuration step.
+
+The deployment-state follow-up passed all seven focused layout/state tests,
+including a disabled-notices response. This followed the full 50-test browser
+run; it adds coverage for the new state without treating an unavailable backend
+feature as successful notice publishing.
