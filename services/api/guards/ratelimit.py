@@ -1,6 +1,6 @@
 """In-process per-IP rate limiting (protects the public LLM endpoints).
 
-Fixed-window counter per client IP. Single-container deployment, so an in-memory
+Sliding-window counter per client IP. Single-container deployment, so an in-memory
 limiter is sufficient. /health is exempt. RATE_LIMIT_PER_MIN=0 disables it.
 """
 
@@ -26,7 +26,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.limit = (
             limit
             if limit is not None
-            else int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
+            else int(os.environ.get("RATE_LIMIT_PER_MIN", "1000"))
         )
         self.window = window
         self.reference_limit = (
@@ -34,7 +34,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             if reference_limit is not None
             else int(os.environ.get("REFERENCE_RATE_LIMIT_PER_MIN", "240"))
         )
-        if self.limit < 0 or self.reference_limit <= 0:
+        self.telemetry_limit = int(os.environ.get("TELEMETRY_RATE_LIMIT_PER_MIN", str(self.limit)))
+        if self.limit < 0 or self.reference_limit <= 0 or self.telemetry_limit < 0:
             raise ValueError(
                 "Request limits must be non-negative with a positive reference limit"
             )
@@ -61,21 +62,29 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/reference/departments",
             "/api/reference/talukas",
         }
-        bucket = "reference" if reference else "operations"
-        limit = self.reference_limit if reference else self.limit
+        path = request.url.path
+        telemetry = request.method == "GET" and path.startswith(("/api/public/telemetry/", "/api/public/ai-logs/"))
+        bucket, limit = "operations", self.limit
+        if reference:
+            bucket, limit = "reference", self.reference_limit
+        elif telemetry:
+            bucket, limit = "telemetry", self.telemetry_limit
+        if limit == 0:
+            return await call_next(request)
         now = time.monotonic()
         dq = self._hits[(ip, bucket)]
         cutoff = now - self.window
-        while dq and dq[0] < cutoff:
+        while dq and dq[0] <= cutoff:
             dq.popleft()
         if len(dq) >= limit:
             retry = int(self.window - (now - dq[0])) + 1 if dq else self.window
             return JSONResponse(
                 status_code=429,
                 # ACAO so browsers can read the 429 (this runs outside CORS middleware).
-                headers={"Retry-After": str(retry), "Access-Control-Allow-Origin": "*"},
+                headers={"Retry-After": str(retry), "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Retry-After"},
                 content={
                     "error": "rate_limited",
+                    "bucket": bucket,
                     "detail": "Too many requests — slow down and retry shortly.",
                 },
             )

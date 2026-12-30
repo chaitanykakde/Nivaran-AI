@@ -200,16 +200,17 @@ def transcribe(audio: bytes, content_type: str | None = None, language_hint: str
         raise SpeechError("Recording is too long. Please speak a shorter message.", 413)
 
     import httpx
+    from nivaran_catalog.usage import observe_provider
 
     mime = normalize_audio_type(content_type)
     try:
-        resp = httpx.post(
+        resp = observe_provider("STT", "deepgram", dict(_listen_params(language_hint))["model"], lambda: httpx.post(
             LISTEN_URL,
             params=_listen_params(language_hint),
             content=audio,
             headers={**_headers(), "Content-Type": mime},
             timeout=STT_TIMEOUT,
-        )
+        ))
     except httpx.HTTPError as exc:
         raise SpeechError("Could not reach the speech service. Please try again.", 502) from exc
 

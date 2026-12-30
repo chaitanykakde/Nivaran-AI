@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 
 import httpx
+from nivaran_catalog.usage import observe_provider
 
 
 DEFAULT_MODEL = "gemini-3.8-flash"
@@ -36,10 +37,10 @@ def generate(prompt, schema, *, model):
         },
     }
     try:
-        response = httpx.post(
+        response = observe_provider("NOTICE_COLLECTOR", "gemini", model, lambda: httpx.post(
             API, json=payload, headers={"x-goog-api-key": key, "Api-Revision": "2026-05-20"},
             timeout=httpx.Timeout(float(os.getenv("NIVARAN_NOTICE_TIMEOUT_S", "90")), connect=10),
-        )
+        ))
     except httpx.HTTPError as exc:
         raise GeminiError(f"Gemini request failed ({type(exc).__name__})") from None
     if not response.is_success:

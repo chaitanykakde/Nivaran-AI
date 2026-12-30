@@ -49,9 +49,10 @@ class LocationShareRequest(BaseModel):
     draft_id: str | None = None
 
 
-def _junk_block_response() -> JSONResponse:
+def _junk_block_response(ip: str) -> JSONResponse:
     return JSONResponse(
         status_code=429,
+        headers={"Retry-After": str(limiter.retry_after(ip))},
         content={"error": "junk_limited", "detail": JUNK_LIMIT_MESSAGE},
     )
 
@@ -59,9 +60,9 @@ def _junk_block_response() -> JSONResponse:
 def _guard_junk(request: Request, text: str) -> JSONResponse | None:
     ip = client_ip(request)
     if limiter.is_blocked(ip):
-        return _junk_block_response()
+        return _junk_block_response(ip)
     if is_unwanted_turn(text) and limiter.record_junk(ip):
-        return _junk_block_response()
+        return _junk_block_response(ip)
     return None
 
 

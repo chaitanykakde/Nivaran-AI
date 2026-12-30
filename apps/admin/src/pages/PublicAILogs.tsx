@@ -5,8 +5,8 @@ import { API_BASE } from '../lib/config'
 import './incident-desks.css'
 
 type Case = {
-  grievance_code: string; incident_code: string; status: string; routing_lane: string | null
-  created_at: string; category_name: string | null; taluka_name: string | null; is_privacy_shielded: boolean; total_pipeline_ms: number | null
+  grievance_code: string; incident_code: string | null; status: string; routing_lane: string | null
+  created_at: string | null; category_name: string | null; taluka_name: string | null; is_privacy_shielded: boolean; total_pipeline_ms: number | null
 }
 type Trace = { grievance: Case; stages: {name:string; [key:string]:unknown}[];
   official_notices?: {notice_id:string; revision:number; title:string; source_url:string}[];
@@ -44,16 +44,16 @@ export default function PublicAILogs(){
           const query=String(new FormData(event.currentTarget).get('code')??'').trim().replace(/^#/,'')
           if(query)navigate('/public/ai-logs/'+encodeURIComponent(query))
         }}>
-          <label className="desk-field">Grievance or incident ID<input name="code" placeholder="GRV-… or INC-…" required maxLength={65}/></label>
+          <label className="desk-field">Case ID<input name="code" placeholder="GRV-…, INC-…, or ANON-…" required maxLength={65}/></label>
           <button className="desk-primary">Find trace</button>
         </form>
-        <h2 className="mt-5">Published demo cases</h2>
-        <p className="desk-muted">Newest first. Select a synthetic grievance to open its trace.</p>
+        <h2 className="mt-5">Published cases</h2>
+        <p className="desk-muted">Newest first. Select a case to open its decision trace.</p>
         {recent?.error&&<p role="alert">{recent.error}</p>}
         {!recent&&<p role="status">Loading grievances…</p>}
         {recent?.data?.grievances.length===0&&<p>No demo cases are published.</p>}
         {recent?.data?.grievances.map(item=><Link aria-current={code===item.grievance_code?'page':undefined} className="desk-small-row" key={item.grievance_code} to={'/public/ai-logs/'+item.grievance_code}>
-          {item.is_privacy_shielded&&<ShieldCheck size={16}/>}<strong>{item.grievance_code}</strong><span>{readable(item.status)}</span><time className="desk-muted" dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+          {item.is_privacy_shielded&&<ShieldCheck size={16}/>}<strong>{item.grievance_code}</strong><span>{readable(item.status)}</span>{item.created_at&&<time className="desk-muted" dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>}
         </Link>)}
       </aside>
       <section aria-label="Decision trace">
@@ -61,7 +61,7 @@ export default function PublicAILogs(){
         {code&&!trace&&<p role="status">Loading trace…</p>}
         {trace?.error&&<p className="desk-card" role="alert">{trace.error}</p>}
         {row&&trace?.data&&<>
-          <div className="desk-card"><h2>{row.grievance_code} · {row.incident_code}</h2>
+          <div className="desk-card"><h2>{row.grievance_code}{row.incident_code ? ` · ${row.incident_code}` : ''}</h2>
             <p>{readable(row.routing_lane??'Awaiting routing')} · {readable(row.status)}</p>
             <p>{row.total_pipeline_ms==null?'Resolution elapsed time unavailable':`Resolution elapsed time ${(row.total_pipeline_ms/1000).toFixed(1)} s`}</p>
           </div>

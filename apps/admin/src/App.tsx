@@ -19,6 +19,8 @@ import Settings from './pages/Settings'
 import IncidentDesks from './pages/IncidentDesks'
 import PublicAILogs from './pages/PublicAILogs'
 
+const SystemTelemetry = lazy(() => import('./pages/SystemTelemetry'))
+
 const EvaluatorTelemetry = lazy(() => import('./pages/EvaluatorTelemetry'))
 
 /** Full-screen boot splash shown while auto sign-in is in flight. */
@@ -70,6 +72,7 @@ function OfficerApp() {
         <Routes>
           <Route path="/" element={<Navigate to={home} replace />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/system-telemetry" element={isSuperAdmin ? <Suspense fallback={<p role="status">Loading telemetry…</p>}><SystemTelemetry /></Suspense> : <Navigate to={home} replace />} />
           <Route path="/incidents" element={<Incidents />} />
           <Route path="/grievances" element={<GrievancesList />} />
           <Route path="/grievances/:id" element={<CaseDetail />} />

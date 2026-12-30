@@ -157,8 +157,36 @@ def specific_place_tokens(value: str | None) -> set[str]:
     }
 
 
+_NUMBERED_PLACE = re.compile(
+    r"(?<!\w)(ward|प्रभाग|वार्ड|sector|सेक्टर|plot|प्लॉट)\s*(?:no\.?|number|क्रमांक|नंबर)?\s*([0-9०-९]+)(?!\w)",
+    re.IGNORECASE,
+)
+_PLACE_KIND = {
+    "ward": "ward", "प्रभाग": "ward", "वार्ड": "ward",
+    "sector": "sector", "सेक्टर": "sector", "plot": "plot", "प्लॉट": "plot",
+}
+
+
+def _numbered_places(value: str | None) -> dict[str, set[int]]:
+    places: dict[str, set[int]] = {}
+    for kind, number in _NUMBERED_PLACE.findall((value or "").lower()):
+        places.setdefault(_PLACE_KIND[kind], set()).add(int(number))
+    return places
+
+
+def grouping_location(landmark: str | None, locality: str | None, address: str | None) -> str | None:
+    place = next((value.strip() for value in (landmark, locality, address) if value and value.strip()), None)
+    if not place or not address or place == address.strip():
+        return place
+    qualifiers = _numbered_places(address)
+    return " ".join([place, *(f"{kind} {number}" for kind, numbers in qualifiers.items() for number in sorted(numbers))])
+
+
 def places_conflict(left: str | None, right: str | None) -> bool:
-    """True when both sides name specific places with zero shared tokens."""
+    """Check precise address qualifiers before matching landmark names."""
+    left_numbers, right_numbers = _numbered_places(left), _numbered_places(right)
+    if any(left_numbers[kind].isdisjoint(right_numbers[kind]) for kind in left_numbers.keys() & right_numbers):
+        return True
     a = specific_place_tokens(left)
     b = specific_place_tokens(right)
     if not a or not b:
@@ -225,6 +253,8 @@ def decide_cluster(
 
     best: IncidentCandidate | None = None
     best_score = 0.0
+    best_compatible: IncidentCandidate | None = None
+    best_compatible_score = 0.0
     near: IncidentCandidate | None = None
     near_score = 0.0
     eligible_active: IncidentCandidate | None = None
@@ -246,6 +276,8 @@ def decide_cluster(
             # Two complaints naming distinct landmarks/localities in the same taluka
             # stay separate incidents (best_score is still tracked for CANDIDATE_RELATED).
             continue
+        if score > best_compatible_score:
+            best_compatible, best_compatible_score = cand, score
         effective_threshold = similarity_threshold
         incoming_place = specific_place_tokens(locality)
         if incoming_place and not specific_place_tokens(cand.locality) and cand.complaint_text:
@@ -289,22 +321,24 @@ def decide_cluster(
             candidate_incident_id=near.incident_id,
         )
     # Hard rule: an eligible OPEN incident at cosine >= 0.78 blocks POST_CLOSURE_SPIKE.
-    if best is not None and best_score >= NEAR_MISS_FLOOR:
+    if best_compatible is not None and best_compatible_score >= NEAR_MISS_FLOOR:
         return ClusterDecision(
             action="CREATE_NEW",
             incident_id=None,
             incident_code=None,
             link_type="CANDIDATE_RELATED",
-            score=best_score,
+            score=best_compatible_score,
             reason_code="CANDIDATE_RELATED",
             best_active_cosine=best_score,
             threshold_used=NEAR_MISS_FLOOR,
-            candidate_incident_id=best.incident_id,
+            candidate_incident_id=best_compatible.incident_id,
         )
 
     grace_best: IncidentCandidate | None = None
     grace_score = 0.0
     for cand in recently_resolved:
+        if cand.is_private_isolated or places_conflict(locality, cand.locality):
+            continue
         if cand.taluka_id != taluka_id or cand.category_id != category_id:
             continue
         if cand.resolved_at is None:
@@ -326,6 +360,13 @@ def decide_cluster(
             best_active_cosine=best_score,
             threshold_used=similarity_threshold,
             candidate_incident_id=grace_best.incident_id,
+        )
+
+    if best is not None and best_score >= NEAR_MISS_FLOOR:
+        return ClusterDecision(
+            action="CREATE_NEW", incident_id=None, incident_code=None, link_type="CANDIDATE_RELATED",
+            score=best_score, reason_code="CANDIDATE_RELATED", best_active_cosine=best_score,
+            threshold_used=NEAR_MISS_FLOOR, candidate_incident_id=best.incident_id,
         )
 
     return ClusterDecision(

@@ -1,6 +1,9 @@
 """Consume completion submissions without holding database locks during inference."""
 
 import logging
+
+from nivaran_catalog.tracing import trace_url_for
+from nivaran_catalog.usage import record_usage_event, usage_context
 import os
 
 from psycopg.rows import dict_row
@@ -31,12 +34,16 @@ def _revision(reason):
 
 
 def _assess(row, before, after, fixture):
+    from time import monotonic
+
+    precheck_started = monotonic()
     brief = VerificationBrief.model_validate(row["verification_brief"])
     checklist = brief.department_checklists[row["department_id"]]
     cutoff = row["disputed_at"]
     visual = bool(before or cutoff or requires_visual_checklist(row["verification_brief"], row["department_id"]))
     if row.get("policy_evidence_mode") == "before_after":
         if not before:
+            record_usage_event("PHOTO_PRECHECK", "deterministic", "", precheck_started, status="SHORT_CIRCUIT")
             return _revision("Current policy requires before and after evidence."), Usage("deterministic-precheck",None,None)
         visual = True
     elif row.get("policy_evidence_mode") == "officer_note":
@@ -48,6 +55,7 @@ def _assess(row, before, after, fixture):
                 photo["image_sha256"],photo["normalized_pixel_sha256"]=fingerprints(storage.read(photo["storage_key"]))
     reason=reject_evidence(before,after,requires_visual=visual,disputed_at=cutoff)
     if reason:
+        record_usage_event("PHOTO_PRECHECK", "deterministic", "", precheck_started, status="SHORT_CIRCUIT")
         return _revision(reason), Usage("deterministic-precheck",None,None)
     eligible=[photo for photo in after if not cutoff or photo["uploaded_at"]>cutoff]
     images=tuple(jpeg_for_judge(storage.read(photo["storage_key"]))
@@ -57,8 +65,10 @@ def _assess(row, before, after, fixture):
         from agents.judge.evidence import visual_findings
         findings=visual_findings(storage.read(before[0]["storage_key"]),storage.read(eligible[0]["storage_key"]))
         if findings:
+            record_usage_event("PHOTO_PRECHECK", "deterministic", "", precheck_started, status="SHORT_CIRCUIT")
             result=_revision("An officer should review whether these photos show a fresh repair at the same place.")
             return result.model_copy(update={"requires_human_review":True,"evidence_findings":list(findings)}), Usage("deterministic-precheck",None,None)
+    record_usage_event("PHOTO_PRECHECK", "deterministic", "", precheck_started)
     items = [item.model_dump() for item in checklist]
     if not visual:
         for item in items:
@@ -126,7 +136,8 @@ def run_once(*, fixture=None):
     failed=False
     if row and not protected:
         try:
-            verdict,usage=_assess(row,before,after,fixture)
+            with usage_context(incident_id=str(event.incident_id), trace_url=trace_url_for(str(event.incident_id))):
+                verdict,usage=_assess(row,before,after,fixture)
         except Exception as exc:
             logger.warning("Verification attempt failed for order %s (%s)", event.work_order_id, type(exc).__name__)
             failed=True

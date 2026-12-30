@@ -11,11 +11,10 @@ from starlette.concurrency import run_in_threadpool
 
 from domain import telemetry
 from .officer import _connect
-from .public_ai_logs import published_demo_cases
 
 router = APIRouter(prefix="/api/public/telemetry", tags=["evaluator telemetry"])
 HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
-CASE_ID = re.compile(r"(?:GRV|INC)-\d{4}-\d{1,10}|ANON-[A-F0-9]{32}")
+CASE_ID = re.compile(r"GRV-\d{4}-\d{1,10}|INC-\d{4}-(?:\d{1,10}|D\d{1,9})|ANON-[A-F0-9]{32}")
 
 
 def normalize_case(value: str) -> str:
@@ -25,26 +24,10 @@ def normalize_case(value: str) -> str:
     return case_id
 
 
-def published_cases(db):
-    # Only the hackathon deployment opts into publishing every filed test case.
-    # The same safe projection and explicit revocations apply in both modes.
-    if os.getenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES") == "1":
-        allowed = {row["grievance_id"] for row in db.execute(
-            "SELECT grievance_id FROM grievances WHERE NOT is_historical"
-        ).fetchall()}
-    else:
-        allowed = set(published_demo_cases())
-    for row in db.execute("SELECT grievance_id, revoked_at FROM telemetry_publications").fetchall():
-        if row["revoked_at"] is None:
-            allowed.add(row["grievance_id"])
-        else:
-            allowed.discard(row["grievance_id"])
-    return sorted(allowed)
-
 
 def read_case(case_id, after, limit, *, history=False):
     with _connect() as db:
-        return telemetry.read_case(db, published_cases(db), case_id, after=after, limit=limit, history=history)
+        return telemetry.read_case(db, telemetry.published_cases(db), case_id, after=after, limit=limit, history=history)
 
 
 def cursor(value: str) -> int:
@@ -68,7 +51,7 @@ def frame(event_type, data, event_id=None):
 def recent(response: Response, limit: int = Query(25, ge=1, le=500)):
     response.headers.update(HEADERS)
     with _connect() as db:
-        return telemetry.recent(db, published_cases(db), limit)
+        return telemetry.recent(db, telemetry.published_cases(db), limit)
 
 
 @router.get("/stream")

@@ -819,7 +819,8 @@ def _scope_grievance(principal: OfficerPrincipal, row: dict) -> None:
 
 
 @router.get("/grievances/{grievance_id}")
-def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require_officer)) -> dict:
+def case_detail(grievance_id: str, response: Response, principal: OfficerPrincipal = Depends(require_officer)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
     with _connect(readonly=principal.is_super_admin) as conn:
         row = conn.execute(
             "SELECT * FROM grievances WHERE grievance_id = %s",
@@ -829,6 +830,16 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
             raise HTTPException(status_code=404, detail="grievance not found")
         record = dict(row)
         _scope_grievance(principal, record)
+        citizen_contact = None
+        from domain.incident_desk import enabled as incident_desks_enabled
+        if principal.role == "OFFICER" and not incident_desks_enabled():
+            from domain.officer_contacts import legacy_contact
+            citizen_contact = legacy_contact(conn, grievance_id, principal)
+        if citizen_contact is None and (
+            record.get("privacy_mode") in ("ANONYMOUS", "MASKED_RELAY")
+            or record.get("sensitive") or record.get("identity_hiding")
+        ):
+            citizen_contact = {"state": "WITHHELD"}
         precedent_ids = list(record.get("precedent_ids") or [])
         precedent_scores = list(record.get("precedent_scores") or [])
         precedents = []
@@ -959,6 +970,7 @@ def case_detail(grievance_id: str, principal: OfficerPrincipal = Depends(require
             record, department=names.get("department"), category=names.get("category"), audit=steps
         ),
         "receipt_id": record["grievance_id"],
+        "citizen_contact": citizen_contact,
         "incident_code": incident_code,
         "summary": record.get("scrubbed_summary"),
         "sentiment": normalize_sentiment(ext.get("sentiment"))

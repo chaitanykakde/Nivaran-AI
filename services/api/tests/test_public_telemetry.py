@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 
 from domain.telemetry import safe_audit
 from main import app
-from routers import incident_desks, officer, public_telemetry
+from routers import incident_desks, officer, public_ai_logs, public_telemetry
 from guards.officer_auth import OfficerPrincipal
 
 A, B, LOCKED, PRIVATE = (f"GRV-2026-{number:06}" for number in range(81,85))
@@ -29,7 +29,7 @@ def test_public_payload_uses_only_reviewed_evidence():
     assert event["summary"] == "The report needs more information before it can be filed."
     assert PII not in str(event)
     assert "confidence" not in event
-    assert safe_audit(record, True, [])["transition"] == "LOCKED"
+    assert safe_audit(record, True, [])["transition"] is None
 
 
 def test_public_transfer_excludes_officer_reason():
@@ -109,6 +109,7 @@ def api(monkeypatch):
         def connect(**_):
             return psycopg.connect(dsn,options=configuration,row_factory=dict_row)
         monkeypatch.setattr(public_telemetry,"_connect",connect)
+        monkeypatch.setattr(public_ai_logs,"_connect",connect)
         monkeypatch.setenv("NIVARAN_PUBLIC_DEMO_CASE_IDS",",".join((A,B,LOCKED)))
         yield TestClient(app),connect
     finally:
@@ -127,7 +128,13 @@ def test_snapshot_switching_replay_cursor_and_privacy(api, monkeypatch):
     masked = client.get(base+alias).json()
     assert masked["case"]["taluka"] is None and masked["case"]["submitted_at"] is None
     assert LOCKED not in str(masked) and PII not in str(masked)
-    assert all(event["transition"] == "LOCKED" for event in masked["events"])
+    assert masked["case"]["status"] == "IN_REVIEW"
+    assert all(event["transition"] != "LOCKED" for event in masked["events"])
+    logs = client.get("/api/public/ai-logs/" + alias).json()
+    assert logs["grievance"]["grievance_code"] == alias
+    assert any(item["action"] == "draft.clarified" for item in logs["audit"])
+    assert LOCKED not in str(logs) and PII not in str(logs)
+    assert client.get("/api/public/ai-logs/" + LOCKED).status_code == 404
 
     first = client.get(base+A,params={"limit":1}).json()
     rest = client.get(base+A,params={"after":first["next_cursor"]}).json()
@@ -243,9 +250,12 @@ def test_unmask_switch_opens_protected_cases_only_in_test_mode(api, monkeypatch)
     assert client.get(base+LOCKED).status_code == 404
 
     monkeypatch.setenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES", "1")
+    assert client.get(base+LOCKED).status_code == 404
+    monkeypatch.setenv("NIVARAN_TELEMETRY_UNMASK_SYNTHETIC_IDS", LOCKED)
     cases = client.get(base+"recent").json()["cases"]
     assert not any(case["shielded"] or case["id"].startswith("ANON-") for case in cases)
-    for code in (LOCKED, alias):
+    assert client.get(base+alias).status_code == 404
+    for code in (LOCKED,):
         opened = client.get(base+code).json()
         assert opened["case"]["status"] == "IN_REVIEW" and opened["case"]["taluka"]
         assert opened["events"] and all(e["transition"] != "LOCKED" for e in opened["events"])
@@ -395,3 +405,39 @@ def test_addressal_direct_resolution_requires_proof_and_records_audit(api, monke
     replay = client.get("/api/public/telemetry/" + A).json()
     assert any(event["kind"] == "officer.incident_direct_resolution" for event in replay["events"])
     assert form["reason"] not in str(replay)
+
+
+def test_grouped_report_exposes_actual_handoff_and_excludes_old_planner_run(api):
+    client, connect = api
+    with connect() as db:
+        db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE' WHERE incident_code=%s", (INC,))
+        db.execute("UPDATE grievances SET status='SUBMITTED' WHERE grievance_id=%s", (A,))
+        db.execute("""INSERT INTO audit_logs(actor,action,incident_id,created_at)
+                       SELECT 'AI_SYSTEM','planner.apply',incident_id,now()-interval '1 day'
+                       FROM incidents WHERE incident_code=%s""",(INC,))
+        db.execute("""INSERT INTO outbox_events(event_id,event_type,status,aggregate_id,payload)
+                      VALUES (gen_random_uuid(),'ROUTE_READY','SENT',%s,
+                              '{"routing":{"lane":"AI_LANE","reason_code":"ELIGIBLE_AUTO"}}'::jsonb)""",(A,))
+    snapshot = client.get("/api/public/telemetry/" + A).json()
+    assert snapshot["case"]["status"] == "IN_REVIEW"
+    assert snapshot["case"]["next_actor"] == "ADDRESSAL"
+    assert not any(event["kind"] == "planner.apply" for event in snapshot["events"])
+    assert any(event["kind"] == "comp3.routed" and event["verdict"] == "HUMAN_QUEUE"
+               for event in snapshot["events"])
+    with connect() as db:
+        db.execute("UPDATE incidents SET routing_lane='AI_LANE' WHERE incident_code=%s", (INC,))
+    normal = client.get("/api/public/telemetry/" + B).json()
+    assert normal["case"]["next_actor"] == "AGENT_1"
+
+
+def test_grouped_resolution_keeps_individual_acknowledgement(api):
+    client, connect = api
+    with connect() as db:
+        db.execute("UPDATE incidents SET status='RESOLVED_PENDING_ACK' WHERE incident_code=%s", (INC,))
+        db.execute("UPDATE grievances SET status='CLOSED' WHERE grievance_id=%s", (A,))
+        db.execute("UPDATE grievances SET status='RESOLVED_PENDING_ACK' WHERE grievance_id=%s", (B,))
+    root = "/api/public/telemetry/"
+    confirmed = client.get(root + A).json()["case"]
+    pending = client.get(root + B).json()["case"]
+    assert (confirmed["status"], confirmed["next_actor"]) == ("CLOSED", None)
+    assert (pending["status"], pending["next_actor"]) == ("RESOLVED_PENDING_ACK", "CITIZEN")

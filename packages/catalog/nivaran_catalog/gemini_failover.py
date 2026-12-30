@@ -70,6 +70,9 @@ def post_gemini(
             _LAST_GOOD_INDEX = idx
             return resp
         except Exception as exc:  # noqa: BLE001 - rotate on quota/auth/transport failure
+            from .usage import provider_attempt_failed
+
+            provider_attempt_failed(exc)
             last = exc
             if not _should_failover(exc) and idx == order[-1]:
                 break

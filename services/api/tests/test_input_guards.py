@@ -130,3 +130,22 @@ def test_health_is_available_after_request_allowance_is_exhausted():
     assert client.get("/x").status_code == 200
     assert client.get("/x").status_code == 429
     assert all(client.get("/api/health").status_code == 200 for _ in range(3))
+
+
+def test_demo_limit_is_1000_per_minute_and_telemetry_uses_another_bucket(monkeypatch):
+    monkeypatch.delenv("RATE_LIMIT_PER_MIN", raising=False)
+    monkeypatch.delenv("TELEMETRY_RATE_LIMIT_PER_MIN", raising=False)
+
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    mini = Starlette(routes=[Route("/operations", ok), Route("/api/public/telemetry/recent", ok)])
+    mini.add_middleware(RateLimitMiddleware)
+    with TestClient(mini) as client:
+        for _ in range(1000):
+            assert client.get("/operations").status_code == 200
+        limit = client.get("/operations")
+        assert limit.status_code == 429
+        assert limit.json()["bucket"] == "operations"
+        assert 0 < int(limit.headers["Retry-After"]) <= 61
+        assert client.get("/api/public/telemetry/recent").status_code == 200

@@ -1,0 +1,8 @@
+.composer.ai-composer{border-radius:1.35rem;transition:border-color .18s ease,box-shadow .18s ease;box-shadow:0 8px 25px #173b2e14}
+.composer.ai-composer:focus-within{border-color:#348576;box-shadow:0 0 0 3px #34857624,0 8px 25px #173b2e14}
+.ai-thinking,.ai-wave{display:inline-flex;align-items:center;gap:.4rem}.ai-thinking{background:#e8f2ee;color:#205b50;border:1px solid #cbded6;border-radius:999px;padding:.38rem .7rem;font-size:.84rem}
+.ai-thinking>span{animation:ai-glow 1.6s ease-in-out infinite alternate}.ai-wave{gap:3px;height:24px}.ai-wave i{display:block;width:3px;background:#2a796d;border-radius:4px;transition:height .12s linear}
+.ai-copy-check{animation:ai-check .18s ease-out}.ai-composer .check-label{border-radius:999px}
+@keyframes ai-glow{from{opacity:.74}to{opacity:1}}
+@keyframes ai-check{from{transform:scale(.7);opacity:.4}to{transform:scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.ai-thinking>span,.ai-copy-check{animation:none}.ai-wave i,.composer.ai-composer{transition:none}}

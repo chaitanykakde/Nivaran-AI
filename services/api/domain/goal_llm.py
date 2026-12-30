@@ -43,7 +43,8 @@ class LiveGoalLLM(GoalLLM):
 
     def complete(self, prompt: str, *, trace_ref: str | None = None,
                  request_timeout: float | None = None) -> dict[str, Any]:
-        from nivaran_catalog.tracing import record_span
+        from nivaran_catalog.tracing import record_span, trace_url_for
+        from nivaran_catalog.usage import observe_provider, usage_context
 
         def observed(body, parsed, model):
             usage = body.get("usage") or {}
@@ -71,7 +72,10 @@ class LiveGoalLLM(GoalLLM):
         deadline = time.monotonic() + budget
         if deepseek_api_keys():
             try:
-                resp = post_deepseek_chat(prompt, timeout=budget, json_mode=True, max_tokens=1800)
+                with usage_context(trace_url=trace_url_for(trace_ref) if trace_ref else None):
+                    resp = observe_provider("INTAKE", "deepseek", self.model, lambda: post_deepseek_chat(
+                        prompt, timeout=budget, json_mode=True, max_tokens=1800,
+                    ), run_id=trace_ref)
                 body = resp.json()
                 return observed(body, _loads(deepseek_message_text(body)), self.model)
             except Exception as exc:  # noqa: BLE001
@@ -84,7 +88,10 @@ class LiveGoalLLM(GoalLLM):
 
                 model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
                 endpoint = "https://generativelanguage.googleapis.com/v1beta/interactions"
-                resp = post_gemini(endpoint, json_body={"model": model, "input": prompt}, timeout=remaining)
+                with usage_context(trace_url=trace_url_for(trace_ref) if trace_ref else None):
+                    resp = observe_provider("INTAKE", "gemini", model, lambda: post_gemini(
+                        endpoint, json_body={"model": model, "input": prompt}, timeout=remaining,
+                    ), fallback=last is not None, run_id=trace_ref)
                 resp.raise_for_status()
                 self.model = model
                 body = resp.json()

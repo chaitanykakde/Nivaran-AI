@@ -110,8 +110,12 @@ try {
   );
   failure = false;
   console.log("PASS API errors retain actionable status and messages");
-  await api.login("citizen@example.test", "test-password", true);
-  assert.ok(calls.at(-2).url.endsWith("/signup"));
+  const contact = { full_name: "Sample Citizen", mobile_number: "+919876543210" };
+  await api.login("citizen@example.test", "test-password", contact);
+  assert.ok(calls.at(-2).url.endsWith("/signup/web"));
+  assert.deepEqual(JSON.parse(calls.at(-2).options.body), {
+    email: "citizen@example.test", password: "test-password", ...contact,
+  });
   assert.ok(calls.at(-1).url.endsWith("/login"));
   assert.equal(api.token, "test-session");
   console.log("PASS signup and login reuse the existing citizen API");

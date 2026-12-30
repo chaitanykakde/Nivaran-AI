@@ -11,6 +11,8 @@ import { useReference } from '../lib/reference'
 import './incident-desks.css'
 import OfficialNotices from './OfficialNotices'
 import IncidentLocation from '../components/IncidentLocation'
+import CitizenContactDetails from '../components/CitizenContactDetails'
+import type { CitizenContact } from '../lib/types'
 
 type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
 type OrderStatus = 'PENDING_VERIFICATION' | 'VERIFIED_PASS' | 'REVISION_REQUESTED' | 'ASSIGNED' | 'IN_PROGRESS' | 'PARTIALLY_RESOLVED' | 'WORK_COMPLETED' | 'RETURNED' | 'WAIVED'
@@ -39,11 +41,15 @@ type Member = Receipt & {
   scrubbed_summary?: string; detected_language?: string; latitude?: number; longitude?: number
   address?: string; nearby_landmark?: string; intake_confidence?: string; dispute_reason?: string
   anon_relay_token?: string; ai_draft?: string; routing_reason_code?: string
+  cluster_decision?: string; best_active_cosine?: number; threshold_used?: number; candidate_code?: string
 }
 type Attachment = { id: string; kind: string; caption?: string }
 type Precedent = { grievance_id: string; scrubbed_summary?: string; resolution_text?: string }
 type Detail = {
+  restricted_review?: boolean
+  citizen_contacts?: (CitizenContact & { grievance_id: string })[]
   returned_work?: { reason?: string; department_id?: string; orders: Order[]; attachments: Attachment[] } | null
+  related_incidents?: {incident_code:string;status:string;reason_code:string}[]
   direct_resolution?: { proof_required: boolean } | null
   verification_brief?: {expected_solution:string; department_checklists:Record<string,{id:string;requirement:string}[]>}; incident: Incident; members: Member[]; attachments: Attachment[]; precedents: Precedent[]; orders: Order[]; audit: Audit[]; advisory_label: string }
 type ThreadMessage = { grievance_id: string; sender_role: string; relay_alias?: string; body: string; created_at: string }
@@ -52,7 +58,7 @@ type Dialog = { title: string; submit: string; fields: ReactNode; action: DeskAc
 
 const queues: { key: Queue; slug: string; label: string }[] = [
   { key: 'human-queue', slug: 'queue', label: 'Human action queue' },
-  { key: 'sensitive-disputes', slug: 'sensitive-disputes', label: 'Sensitive & disputes' },
+  { key: 'sensitive-disputes', slug: 'sensitive-disputes', label: 'Protected review & disputes' },
   { key: 'sla-watchlist', slug: 'sla-watchlist', label: 'SLA watchlist' },
   { key: 'joint-orders', slug: 'joint-orders', label: 'Joint work orders' },
   { key: 'ai-handled', slug: 'ai-handled', label: 'AI-handled incidents' },
@@ -299,14 +305,14 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
   const views = [
     ['Active human incidents', human.value?.incidents.length, '/addressal/queue'],
     ['Pending department review', human.value?.incidents.filter(i => i.status === 'READY_FOR_CENTRAL_APPROVAL').length, '/addressal/queue?status=READY_FOR_CENTRAL_APPROVAL'],
-    ['Sensitive & disputes', protectedList.value?.incidents.length, '/addressal/sensitive-disputes'],
+    ['Protected review & disputes', protectedList.value?.incidents.length, '/addressal/sensitive-disputes'],
     ['SLA at risk', sla.value?.incidents.length, '/addressal/sla-watchlist'],
   ] as const
   const focused = value?.incidents.find(row => row.incident_code === selected) ?? value?.incidents[0]
   return <>
     <div className="desk-heading"><h1>{title}</h1><button onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
     {queue === 'pending-intake' && <p className="desk-muted">Filed cases that are waiting for enrichment or lane assignment.</p>}
-    {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Privacy shield</strong><div>Masked relay · Human review · Automatic closure disabled</div></div></div>}
+    {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Privacy shield</strong><div>Protected cases require a designated reviewer. Assignment creates a redacted department work order.</div></div></div>}
     {queue === 'human-queue' && <div className="desk-kpis">{views.map(([label, count, to]) => <Link className="desk-card" key={label} to={to}><span>{label}</span><strong>{count ?? '—'}</strong></Link>)}</div>}
     {queue === 'sla-watchlist' && <div className="desk-kpis">{['BREACHED','CRITICAL','HIGH_RISK','WATCH'].map(t => <div className="desk-card" key={t}><Badge state={t}/><strong>{value?.incidents.filter(i=>i.sla_risk===t).length ?? '—'}</strong></div>)}</div>}
     {value && <QueueDeadline deadlines={value.incidents.filter(row => isActive(row.status)).map(row => row.sla_deadline)} />}
@@ -435,7 +441,7 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
   const params=useParams()
   const code=codeOverride ?? params.code
   const path=`/incidents/${code}`
-  const { value:data, error, token, refresh }=useDeskData<Detail>(path, true)
+  const { value:data, error, token, refresh }=useDeskData<Detail>(path + "?review_summary=true", true)
   const { departments, talukas, categories, deptName }=useReference()
   const [tab,setTab]=useState('Overview & evidence')
   const [dialog,setDialog]=useState<Dialog>()
@@ -448,6 +454,24 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
     data.orders.every(w=>['WORK_COMPLETED','WAIVED','VERIFIED_PASS'].includes(w.status))
   const action=(name:string,title:string,submit:string,fields:ReactNode,body:(f:FormData)=>object | FormData,method='POST')=>
     setDialog({title,submit,fields,action:f=>deskApi(token,`${path}/${name}`,body(f),method)})
+  if (data.restricted_review) return <>
+    <Link className="desk-back" to="/addressal/sensitive-disputes"><ArrowLeft size={16}/> Protected review queue</Link>
+    <header className="desk-workspace-heading desk-row">
+      <div><p className="desk-case-reference">{i.incident_code}</p><h1>Protected complaint</h1></div>
+      <div className="desk-actions"><Badge state={i.status}/><Countdown due={i.sla_deadline}/></div>
+    </header>
+    <section className="desk-card">
+      <p>Case evidence is available to designated reviewers. Coordination can receive a redacted assignment.</p>
+      {centralReview && <button className="desk-primary" onClick={()=>
+        action('dispatch','Send to District Coordination','Send protected assignment',
+          <p>This sends a redacted work order to the coordination desk.</p>,
+          ()=>({department_id:'D020',instructions:'Review the protected complaint.',is_redacted:true}))
+      }>Send to District Coordination</button>}
+    </section>
+    {dialog && <ActionDialog dialog={dialog} onClose={()=>setDialog(undefined)} onSuccess={()=>{
+      setDialog(undefined); refresh()
+    }}/>}
+  </>
   const deptField=(multiple=false)=><label className="desk-field">Department<select name="department" required multiple={multiple} defaultValue={multiple?undefined:i.department_id}>
     {departments.filter(d=>!multiple||d.department_id!=='D020').map(d=><option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
   </select></label>
@@ -519,6 +543,21 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
     </>}
     {tab==='Linked citizens' && <section className="desk-card"><h2>Individual receipts</h2>{i.receipts.map(g=><div className="desk-small-row" key={g.grievance_id}>
       <code>{g.grievance_id}</code><Badge state={g.status}/>{centralReview && i.receipts.length>1 && <button onClick={()=>action('split-grievance','Split grievance','Create separate incident',<TextField label="Why was this grouped incorrectly?"/>,f=>({grievance_id:g.grievance_id,reason:str(f,'note')}))}>Split into new incident</button>}</div>)}</section>}
+    {!i.protected && <section className="desk-card">
+      <h2>Incident grouping</h2>
+      {data.members.filter(member => member.cluster_decision).map(member =>
+        <div className="desk-small-row" key={member.grievance_id}>
+          <strong>{member.grievance_id}</strong>
+          <span>{fmt(member.cluster_decision)}{member.candidate_code ? ` · ${member.candidate_code}` : ''}</span>
+          {member.best_active_cosine != null && member.threshold_used != null &&
+            <span>Best active score {member.best_active_cosine.toFixed(3)} · Threshold {member.threshold_used.toFixed(2)}</span>}
+        </div>)}
+      {data.related_incidents?.map(item =>
+        <div className="desk-small-row" key={item.incident_code}><strong>{item.incident_code}</strong><span>{fmt(item.status)} · {fmt(item.reason_code)}</span></div>)}
+      <button onClick={()=>action('related-incidents','Link a related incident','Link incident',
+        <><TextField name="incident" label="Related incident ID (INC-…)"/><TextField label="Why are these reports related?"/></>,
+        f=>({incident_code:str(f,'incident'),reason:str(f,'note')}))}>Link related incident</button>
+    </section>}
     {tab==='Work orders' && <section className="desk-card"><h2>Department coordination</h2>
       {centralReview && <div className="desk-actions">
       <button onClick={()=>action('joint-work-order','Create joint work order','Dispatch joint order',<>{deptField(true)}<TextField label="Shared field instructions"/></>,f=>({departments:f.getAll('department'),instructions:str(f,'note')}))}>Joint work order · D020</button></div>}
@@ -593,6 +632,7 @@ function ResolverWorkspace() {
   if(!data)return <p role="status">Loading work order…</p>
   const w=data.orders[0]
   const i=data.incident
+  const contacts = data.citizen_contacts ?? []
   const active=['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)
   const blocked=w.dependencies?.some(dep=>!['VERIFIED_PASS','WORK_COMPLETED','WAIVED'].includes(dep.status))
   const started=['IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)
@@ -642,7 +682,17 @@ function ResolverWorkspace() {
     {w.joint_work_order_id&&<div className="desk-notice"><Layers3 size={18}/> Joint work order · Complete your department’s part.</div>}
     {notice&&<p role="status" className="desk-notice">{notice}</p>}
     <div className="desk-split">
-      <div><Evidence data={data} token={token} orderId={w.id}/>{data.precedents.length>0&&<Precedents data={data}/>}</div>
+      <div>
+        {contacts.length > 0 && <section className="desk-card">
+          <h2>Citizen contact</h2>
+          {contacts.map(contact => <div className="desk-small-row" key={contact.grievance_id}>
+            {contacts.length > 1 && <code>{contact.grievance_id}</code>}
+            <CitizenContactDetails contact={contact}/>
+          </div>)}
+        </section>}
+        <Evidence data={data} token={token} orderId={w.id}/>
+        {data.precedents.length>0&&<Precedents data={data}/>}
+      </div>
       <div className="desk-card desk-execution"><h2>Assigned work</h2><p>{w.instructions}</p>
         {!!checklist.length && <section className="desk-verification-checklist"><h3>What the Judge checks</h3>
           <ol>{checklist.map(item => <li key={item.id}><div>{item.requirement}</div>

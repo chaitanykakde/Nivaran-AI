@@ -47,7 +47,10 @@ export function Auth({
         setMode("login");
         return;
       }
-      const account = await api.login(email, password, mode === "signup");
+      const account = await api.login(email, password, mode === "signup" ? {
+        full_name: String(form.get("full_name") ?? "").trim(),
+        mobile_number: String(form.get("mobile_number") ?? "").trim(),
+      } : undefined);
       onAuth(account);
       navigate("/report");
     });
@@ -113,6 +116,26 @@ export function Auth({
                 : t("signIn")}
         </h2>
         <form onSubmit={submit}>
+          {mode === "signup" && (
+            <>
+              <label>
+                {local(lang, "Full name", "पूरा नाम", "पूर्ण नाव")}
+                <input name="full_name" autoComplete="name" required maxLength={120} />
+              </label>
+              <label>
+                {local(lang, "Mobile number", "मोबाइल नंबर", "मोबाईल क्रमांक")}
+                <input name="mobile_number" type="tel" autoComplete="tel" required maxLength={32} />
+              </label>
+              <p className="caption">
+                {local(
+                  lang,
+                  "Your assigned officer can use these details to follow up on a regular complaint. They stay hidden on anonymous or protected complaints.",
+                  "सामान्य शिकायत पर संबंधित अधिकारी इन विवरणों से आपसे संपर्क कर सकते हैं। गुमनाम या संरक्षित शिकायतों पर ये छिपे रहते हैं।",
+                  "सामान्य तक्रारीसाठी संबंधित अधिकारी या तपशीलांवरून तुमच्याशी संपर्क करू शकतात. निनावी किंवा संरक्षित तक्रारींसाठी ते लपवले जातात.",
+                )}
+              </p>
+            </>
+          )}
           {mode !== "reset-confirm" && (
             <label>
               {t("email")}

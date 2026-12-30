@@ -5,6 +5,7 @@ import clsx from 'clsx'
 import {
   Archive,
   LayoutDashboard,
+  Activity,
   FileWarning,
   Layers,
   ScrollText,
@@ -117,6 +118,7 @@ function UserCard() {
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n()
+  const { isSuperAdmin } = useAuth()
   return (
     <div className="flex h-full flex-col gap-6 p-4">
       <Brand />
@@ -126,6 +128,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           {t.nav.sectionMain}
         </div>
         <NavItem to="/dashboard" icon={LayoutDashboard} label={t.nav.dashboard} onClick={onNavigate} />
+        {isSuperAdmin && <NavItem to="/system-telemetry" icon={Activity} label="System Telemetry & Cost" onClick={onNavigate} />}
         <NavItem to="/incidents" icon={Layers} label={t.nav.incidents} onClick={onNavigate} />
         <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           {t.nav.sectionManage}

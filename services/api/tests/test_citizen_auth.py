@@ -364,3 +364,20 @@ def test_rate_limiter_blocks_after_limit():
     assert all(rl.check("login:1.2.3.4:") for _ in range(3))
     assert rl.check("login:1.2.3.4:") is False  # 4th in the window is blocked
     assert rl.check("login:9.9.9.9:") is True    # a different key is independent
+
+
+def test_website_signup_requires_and_normalizes_contact_details():
+    from domain.citizen_store import get_citizen_store
+
+    endpoint = "/api/citizen/signup/web"
+    credentials = {"email": "website@example.test", "password": GOOD_PW}
+    assert client.post(endpoint, json=credentials).status_code == 422
+    assert client.post(endpoint, json={**credentials, "full_name": "Sample Citizen", "mobile_number": "abc"}).status_code == 422
+    response = client.post(endpoint, json={
+        **credentials, "full_name": "  आशा   पाटील  ", "mobile_number": "98765 43210",
+    })
+    assert response.status_code == 200
+    account = get_citizen_store().get_by_email(credentials["email"])
+    assert account.full_name == "आशा पाटील" and account.mobile_number == "+919876543210"
+    assert "full_name" not in response.json() and "mobile_number" not in response.json()
+    assert _login(email=credentials["email"]).status_code == 200

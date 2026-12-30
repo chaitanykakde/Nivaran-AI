@@ -245,7 +245,14 @@ export interface IncidentLink {
   dst_incident_code: string | null
 }
 
+export type CitizenContact = {
+  state: 'AVAILABLE' | 'WITHHELD' | 'UNAVAILABLE'
+  full_name?: string | null
+  mobile_number?: string | null
+}
+
 export interface CaseDetail {
+  citizen_contact?: CitizenContact | null
   grievance_id: string
   receipt_id: string
   incident_code?: string | null

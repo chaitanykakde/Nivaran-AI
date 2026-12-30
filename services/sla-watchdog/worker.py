@@ -88,6 +88,10 @@ def flag_at_risk(conn, limit: int = 100, *, grievance_id: str | None = None) -> 
     return len(rows)
 
 
+from nivaran_catalog.usage import timed_stage
+
+
+@timed_stage("SLA_WATCHDOG")
 def scan_once() -> int:
     from services.tools.escalation import enabled as escalation_enabled, scan
     from services.tools import reminders
