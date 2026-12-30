@@ -8,7 +8,7 @@ export function TelemetryStrip({ context, following, onFollow, status }: {
   return <header className="telemetry-page-header">
     <div className="telemetry-brand">
       <span className="telemetry-brand-icon"><img src="/nivaran-mark.png" width={32} height={32} alt="" /></span>
-      <div><span>Nivaran · Public transparency</span><h1>Grievance activity</h1></div>
+      <div><span>Nivaran AI</span><h1>Grievance activity</h1></div>
     </div>
     <div className="telemetry-controls">
       <label className="telemetry-switch" title="Automatically select the most recent published case">

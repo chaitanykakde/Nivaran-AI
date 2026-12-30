@@ -81,3 +81,9 @@ Responsive WebP derivatives are stored in `apps/web/public/images/optimized/` an
 The overview above was supplied as the edit target.
 
 > Edit this hypothetical before-and-after illustration for a website comparison slider. Make the OUTPUT a very wide panoramic image with exact 3:1 overall aspect ratio (for example 3072 by 1024). Two equal side-by-side panels with NO gutter: each panel itself must be a landscape 3:2 frame, showing the same view. Extend the photographed scene outward to make each panel genuinely wide; preserve the existing water leak in the left foreground and repaired pipe/dry street in the right foreground, the same cream and terracotta buildings, neem tree, utility pole and bicycle, same camera and weather. Show enough foreground in both panels to clearly see the pipe and puddle/repair. Do not squeeze, stretch or vertically crop the scene. Photorealistic, ordinary Maharashtra neighbourhood; no people, writing, labels, seals, logos or watermark. This asset will be labelled as an AI-generated illustration in the interface.
+
+## Scoped telemetry restoration
+
+After the initial UI deployment, the public system workflow and the system telemetry/cost page were restored from main commit `2ce51b403c89aa61fbb433831cbce3a7451125e8` at the user’s request. Their page styles, workflow components and telemetry primitives now match that main version. The citizen portal and other officer dashboards retain the UI refinement above. Tests for the discarded graph styling and new stage-filter strip were removed; existing telemetry behavior tests remain.
+
+Restoration validation: admin production build passed; all 15 existing telemetry browser tests passed. The restored cost page rendered at 390 and 1440 pixels with synthetic summary data, working time-range controls, no page errors and no horizontal overflow.

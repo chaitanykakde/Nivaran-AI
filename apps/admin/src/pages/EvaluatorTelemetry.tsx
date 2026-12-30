@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Play, Pause, Search, X } from 'lucide-react'
+import { Play, Pause, Search } from 'lucide-react'
 import type { Stage } from '../features/telemetry/types'
 import { OperationsFeed } from '../features/telemetry/OperationsFeed'
 import { TelemetryStrip } from '../features/telemetry/TelemetryStrip'
 import { WorkflowGraph } from '../features/telemetry/WorkflowGraph'
 import { workflow } from '../features/telemetry/store'
-import { stageDetails } from '../features/telemetry/stageDetails'
 import { useRecentCases, useTelemetryStream } from '../features/telemetry/useTelemetryStream'
 import '../features/telemetry/telemetry.css'
 
@@ -74,7 +73,6 @@ export default function EvaluatorTelemetry() {
   return <main className="telemetry-shell"><div className="telemetry-layout">
     <TelemetryStrip context={entry?.context} following={following}
       onFollow={follow} status={currentReplay ? 'Replay' : selected ? status : 'Ready'} />
-    <p className="telemetry-page-description">Follow published reports, see who is responsible, and inspect the decisions behind each step.</p>
     <form className="telemetry-search" aria-label="Find a workflow" onSubmit={event => {
       event.preventDefault()
       const value = query.trim().replace(/^#/, '').toUpperCase()
@@ -89,7 +87,7 @@ export default function EvaluatorTelemetry() {
       <div><input list="telemetry-published-cases" id="telemetry-search" value={query} maxLength={65} placeholder="GRV-2026-000076"
         aria-describedby="telemetry-search-help" aria-invalid={!!searchError}
         onChange={event => { setQuery(event.target.value); setSearchError('') }} />
-        <button type="submit" className="telemetry-search-submit"><Search size={16} /> Open workflow</button></div>
+        <button type="submit"><Search size={16} /> Open workflow</button></div>
       <datalist id="telemetry-published-cases">{[...new Set(recent?.cases.flatMap(item => item.incident_id ? [item.id,item.incident_id] : [item.id]))].map(value => <option key={value} value={value} />)}</datalist>
       <small id="telemetry-search-help">Only cases published for public viewing are available here.</small>
       {searchError && <p role="alert" className="telemetry-error">{searchError}</p>}
@@ -101,15 +99,9 @@ export default function EvaluatorTelemetry() {
       <summary>How this workflow works <span>Intake → policy checks → work → review → citizen</span></summary>
       <p>Current guidelines set questions, routing, deadlines and privacy. Officer responsibility moves Duty Officer → Supervisor → Senior Officer → Addressal Officer when needed. Agent 1 may answer from an approved notice; field-work proof goes to the Judge, with Addressal approval for visual passes.</p>
     </details>
-    <div className="telemetry-view-heading">
-      <div><h2>{entry ? 'Case workflow & decision log' : 'System architecture'}</h2><p>{entry ? selected : 'Choose a published case to see its recorded activity.'}</p></div>
-      <span className="telemetry-view-hint">Select a step to filter the log</span>
-    </div>
-    {filterStage && <div className="telemetry-stage-focus" role="status">
-      <div><strong>{stageDetails[filterStage].title}</strong><p>{stageDetails[filterStage].detail}</p></div>
-      <button type="button" onClick={() => filterByStage('')}><X size={15} aria-hidden="true" /> Clear filter</button>
-    </div>}
-      {entry && count > 0 && <div className="telemetry-replay" aria-label="Replay controls">
+    {!entry && <WorkflowGraph {...flow} confirmed={false} filterStage={filterStage} onFilter={filterByStage} />}
+    {entry && <>
+      {count > 0 && <div className="telemetry-replay" aria-label="Replay controls">
         <button type="button" onClick={play}>
           {currentReplay?.playing ? <Pause size={15} /> : <Play size={15} />}
           {currentReplay?.playing ? 'Pause replay' : 'Play replay'}
@@ -121,10 +113,11 @@ export default function EvaluatorTelemetry() {
         {currentReplay && <button type="button" onClick={() => setReplay(undefined)}>Jump to live</button>}
       </div>}
       <div className="telemetry-hud">
-        <WorkflowGraph {...flow} addressalReview={flow.addressalReview || (!!entry && !currentReplay && ['READY_FOR_CENTRAL_APPROVAL', 'WORK_COMPLETED'].includes(entry.context.status))} confirmed={!!entry && !!confirmed} filterStage={filterStage}
+        <WorkflowGraph {...flow} addressalReview={flow.addressalReview || (!currentReplay && ['READY_FOR_CENTRAL_APPROVAL', 'WORK_COMPLETED'].includes(entry.context.status))} confirmed={confirmed} filterStage={filterStage}
           onFilter={stage => filterByStage(filterStage === stage ? '' : stage)} />
         <OperationsFeed key={selected} events={visible} replay={!!currentReplay}
           stage={filterStage} onStage={filterByStage} />
       </div>
+    </>}
   </div></main>
 }

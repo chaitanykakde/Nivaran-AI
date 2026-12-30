@@ -1,7 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, CirclePause, Play } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { stageDetails } from './stageDetails'
 import { stages, type Stage, type TelemetryEvent } from './types'
 
@@ -34,7 +33,7 @@ const descriptions: Record<string, string> = {
 }
 const display = (value: string) => descriptions[value] ?? value.replace(/_/g, ' ').toLowerCase()
 
-function Decision({ event, order }: { event: TelemetryEvent; order: number }) {
+function Decision({ event }: { event: TelemetryEvent }) {
   const Icon = stageDetails[event.stage].icon
   const outcome = event.verdict ? display(event.verdict) : event.dispatch_status ? display(event.dispatch_status) : null
   const details = [
@@ -45,7 +44,7 @@ function Decision({ event, order }: { event: TelemetryEvent; order: number }) {
     event.retrieval && ['Search', display(event.retrieval)],
     event.precedent_ids.length > 0 && ['Similar cases', event.precedent_ids.join(', ')],
   ].filter((detail): detail is string[] => Array.isArray(detail))
-  return <article className="telemetry-entry" style={{ '--event-delay': `${Math.min(order, 4) * 35}ms` } as CSSProperties}>
+  return <article className="telemetry-entry">
     <span className="telemetry-entry-icon" aria-hidden="true"><Icon size={18} /></span>
     <div className="telemetry-entry-body">
       <div className="telemetry-event-meta"><strong>{stageDetails[event.stage].title}</strong>
@@ -107,7 +106,7 @@ export function OperationsFeed({ events, replay, stage, onStage }: {
       {!!visible.length && <ol className="telemetry-log-list" style={{ height: virtual.getTotalSize() }}>
         {virtual.getVirtualItems().map(item => <li key={item.key} data-index={item.index} ref={virtual.measureElement}
           style={{ transform: 'translateY(' + item.start + 'px)' }}>
-          <Decision event={visible[item.index]} order={item.index} />
+          <Decision event={visible[item.index]} />
         </li>)}
       </ol>}
     </div>
