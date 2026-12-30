@@ -104,19 +104,20 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
     water = headers("OFFICER", "D002")
     central = headers("RESOLVING_OFFICER")
     day = datetime.now(IST).date().isoformat()
+    match = "lighting maintenance " + suffix[:8]
     summary = {
-        "is_citizen_relevant": True, "confidence": 1, "title": "Synthetic lighting schedule",
+        "is_citizen_relevant": True, "confidence": 1, "title": f"Synthetic lighting schedule {suffix[:8]}",
         "notice_type": "OUTAGE_NOTICE", "summary_en": "A synthetic test of lighting maintenance.",
         "department_ids": ["D005"], "category_ids": ["C009"], "taluka_scope": ["T015"],
         "effective_from": day, "valid_until": day, "citizen_next_steps": ["Check the schedule."],
     }
     payload = {
         "source_url": f"https://www.mahadiscom.in/fixture/{suffix}",
-        "match_terms": ["lighting maintenance"], "summary": summary,
+        "match_terms": [match], "summary": summary,
     }
     with TestClient(application) as client:
         assert client.get(base, headers=electricity).json()["department_publication_available"] is True
-        assert client.get(base, headers=water).json()["department_publication_areas"] == ["T015"]
+        assert client.get(base, headers=water).json()["department_publication_areas"] is None
         assert client.post(base + "/department", headers=water, json=payload).status_code == 422
         response = client.post(base + "/department", headers=electricity, json=payload)
         assert response.status_code == 201, response.text
@@ -124,7 +125,17 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
         assert published["status"] == "ACTIVE" and published["auto_resolve_eligible"]
         assert client.post(base + "/department", headers=electricity, json=payload).json()["notice_id"] == published["notice_id"]
         assert published["notice_id"] in {item["notice_id"] for item in notice_read.read_official_notices(
-            "D005", "C009", "T015", "When is the lighting maintenance?", fresh=True,
+            "D005", "C009", "T015", f"When is the {match}?", fresh=True,
+        )}
+        unlinked = {"summary": summary, "match_terms": [match]}
+        response = client.post(base + "/department", headers=electricity, json=unlinked)
+        assert response.status_code == 201, response.text
+        assert response.json()["status"] == "ACTIVE" and not response.json()["auto_resolve_eligible"]
+        unlinked_id = response.json()["notice_id"]
+        assert client.post(base + "/department", headers=electricity,
+                           json={**unlinked, "source_url": " "}).json()["notice_id"] == unlinked_id
+        assert unlinked_id not in {item["notice_id"] for item in notice_read.read_official_notices(
+            "D005", "C009", "T015", f"When is the {match}?", fresh=True,
         )}
 
         uploaded = client.post(base + "/uploads", headers=central, data={"title": "Synthetic central circular"},
@@ -147,6 +158,7 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
             return {item["notice_id"] for item in response.json()["notices"]}
 
         assert published["notice_id"] in department_ids(electricity)
+        assert unlinked_id in department_ids(electricity)
         assert notice_id not in department_ids(electricity)
         review = client.post(f"{base}/{notice_id}/review", headers=central,
                              json={"decision": "APPROVE", "reason": "Synthetic review", "summary": summary})

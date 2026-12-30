@@ -394,7 +394,7 @@ export default function OfficialNotices() {
     )
       return;
     const request = {
-      source_url: data.get("source"),
+      source_url: String(data.get("source") ?? "").trim() || null,
       match_terms: split(data.get("terms")),
       summary: {
         is_citizen_relevant: true,
@@ -490,8 +490,7 @@ export default function OfficialNotices() {
               <section className="desk-card">
                 <h2>Publish a department notice</h2>
                 <p>
-                  Publishing is unavailable. Ask the administrator to register
-                  an official source for your department and area.
+                  Publishing is unavailable on this server.
                 </p>
                 <button onClick={() => setRevision((value) => value + 1)}>
                   Check again
@@ -506,8 +505,9 @@ export default function OfficialNotices() {
                     <input name="title" required maxLength={300} />
                   </label>
                   <label className="desk-field">
-                    Official notice link
-                    <input name="source" type="url" required />
+                    Official notice link (optional)
+                    <input name="source" type="url" />
+                    <small>Leave blank to publish without an AI citation.</small>
                   </label>
                   <label className="desk-field">
                     Circular (optional)

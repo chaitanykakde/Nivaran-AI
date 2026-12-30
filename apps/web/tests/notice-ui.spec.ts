@@ -135,7 +135,7 @@ async function fillPublication(page: Page) {
     .getByLabel("Title", { exact: true })
     .fill("Planned service interruption");
   await page
-    .getByLabel("Official notice link", { exact: true })
+    .getByLabel("Official notice link (optional)", { exact: true })
     .fill("https://nanded.gov.in/notice/synthetic-water");
   await page
     .getByLabel("Summary", { exact: true })
@@ -307,8 +307,10 @@ test("Duty Officer opens the department publisher from a shared Addressal link",
   await expect(page.getByRole("link", { name: "View official notice" })).toHaveAttribute("href", "https://nwcmc.gov.in/circular");
   await expect(page.getByRole("listbox", { name: /^Areas/ })).toHaveCount(0);
   await fillPublication(page);
+  await page.getByLabel("Official notice link (optional)", { exact: true }).clear();
   await page.getByRole("button", { name: "Publish notice", exact: true }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0].path).toBe("/api/officer/official-notices/department");
+  expect(sent[0].body.source_url).toBeNull();
   expect(sent[0].body.summary.taluka_scope).toEqual(["T015"]);
 });

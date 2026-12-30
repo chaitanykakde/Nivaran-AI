@@ -40,13 +40,13 @@ def queue(db, trigger, principal, *, title=None, body=None, source_id=None):
     return result
 
 
-def notice_scope(db, data, source, *, department_id=None, taluka_id=None):
+def notice_scope(db, data, source, *, department_id=None, taluka_id=None, department_publication=False):
     start, end = data.window()
     departments, scope = set(data.department_ids), set(data.taluka_scope)
     catalog = db.execute(
         "SELECT responsible_department_id FROM category_master WHERE category_id=ANY(%s)", (data.category_ids,),
     ).fetchall()
-    if (not source["enabled"] or not data.is_citizen_relevant or not data.notice_type or not data.summary_en
+    if ((not source["enabled"] and not department_publication) or not data.is_citizen_relevant or not data.notice_type or not data.summary_en
             or not departments or not scope or not start or not end or end <= datetime.now(timezone.utc)
             or ("ALL" in scope and len(scope) != 1) or not catalog
             or len(catalog) != len(set(data.category_ids))
@@ -88,25 +88,14 @@ def list_notices(p: Principal):
             """SELECT source_id,issuer FROM department_notice_sources
                WHERE enabled AND source_kind='OFFICIAL' AND index_url IS NOT NULL ORDER BY issuer"""
         ).fetchall()
-        publication_sources = db.execute(
-            """SELECT taluka_ids FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
-               AND department_ids @> ARRAY[%s]::text[] AND cardinality(allowed_hosts)>0
-               AND (%s::text IS NULL OR cardinality(taluka_ids)=0 OR taluka_ids @> ARRAY[%s]::text[])""",
-            (p.department_id, p.taluka_scope, p.taluka_scope),
-        ).fetchall() if scoped else []
-        publication_areas = None
-        if p.taluka_scope:
-            publication_areas = [p.taluka_scope]
-        elif publication_sources and all(row["taluka_ids"] for row in publication_sources):
-            publication_areas = sorted({area for row in publication_sources for area in row["taluka_ids"]})
     return {"notices":notices,"runs":runs,"sources":sources,
-            "department_publication_available":bool(publication_sources),
-            "department_publication_areas":publication_areas}
+            "department_publication_available":scoped,
+            "department_publication_areas":[p.taluka_scope] if scoped and p.taluka_scope else None}
 
 
 class DepartmentNotice(Contract):
     summary: NoticeSummary
-    source_url: Annotated[str, Field(max_length=2048)]
+    source_url: Annotated[str, Field(max_length=2048)] | None = None
     match_terms: list[ShortText] = Field(min_length=1, max_length=12)
 
 
@@ -151,8 +140,8 @@ async def upload_department_notice(p: Principal, notice: str = Form(...), file: 
 
 
 def publish_department_notice(request, p, body=None):
-    url = request.source_url.strip()
-    if not official_url(url):
+    url = (request.source_url or "").strip() or None
+    if url and not official_url(url):
         raise HTTPException(422, "Use a registered official HTTPS notice link.")
     summary = request.summary
     terms = list(dict.fromkeys(
@@ -160,10 +149,17 @@ def publish_department_notice(request, p, body=None):
     ))
     if any(len(term.split()) < 2 or len(term) > 100 for term in terms):
         raise HTTPException(422, "Enter specific phrases of two or more words that identify this notice.")
-    key = f"department:{p.department_id}:{url}"
     digest = sha256(repr((summary.model_dump(mode="json"), terms)).encode() + (body or b"")).hexdigest()
-    host = urlsplit(url).hostname
+    key = f"department:{p.department_id}:{url or digest}"
     with _connect() as db:
+        if not url:
+            # Keep officer announcements out of the collector and Agent 1 lookup.
+            db.execute(
+                """INSERT INTO department_notice_sources
+                   (source_id,issuer,department_ids,enabled,source_kind)
+                   VALUES ('department-publication','Department publication','{}',false,'UPLOAD')
+                   ON CONFLICT (source_id) DO NOTHING"""
+            )
         source = db.execute(
             """SELECT *, department_ids AS allowed_departments,taluka_ids AS allowed_talukas
                FROM department_notice_sources s WHERE source_kind='OFFICIAL' AND enabled
@@ -172,23 +168,29 @@ def publish_department_notice(request, p, body=None):
                ORDER BY EXISTS (SELECT 1 FROM official_dept_notices n
                                 WHERE n.source_id=s.source_id AND n.item_key=%s) DESC,
                         allow_auto_resolution DESC,source_id LIMIT 1 FOR UPDATE OF s""",
-            (p.department_id,host,summary.taluka_scope,key),
+            (p.department_id,urlsplit(url).hostname,summary.taluka_scope,key),
+        ).fetchone() if url else db.execute(
+            """SELECT *, department_ids AS allowed_departments,taluka_ids AS allowed_talukas
+               FROM department_notice_sources
+               WHERE source_id='department-publication' AND NOT enabled AND source_kind='UPLOAD'
+               FOR UPDATE"""
         ).fetchone()
         if not source:
-            raise HTTPException(422, "The notice link must belong to an enabled source registered for your department and area.")
-        start, end = notice_scope(db, summary, source, department_id=p.department_id, taluka_id=p.taluka_scope)
+            raise HTTPException(422, "Use a registered official link for your department and area, or leave the link blank.")
+        start, end = notice_scope(db, summary, source, department_id=p.department_id,
+                                  taluka_id=p.taluka_scope, department_publication=not url)
         latest = db.execute(
-            """SELECT notice_id,status,content_sha256,revision FROM official_dept_notices
+            """SELECT notice_id,status,content_sha256,revision,auto_resolve_eligible FROM official_dept_notices
                WHERE source_id=%s AND item_key=%s ORDER BY revision DESC LIMIT 1""", (source["source_id"],key),
         ).fetchone()
         if latest and latest["content_sha256"] == digest and latest["status"] != "PENDING_REVIEW":
-            return {"notice_id":latest["notice_id"],"status":latest["status"]}
+            return {key: latest[key] for key in ("notice_id", "status", "auto_resolve_eligible")}
         run = db.execute(
             """INSERT INTO notice_sync_runs(trigger,requested_by,status,started_at,finished_at,upload_title,upload_body)
                VALUES ('UPLOAD',%s,'COMPLETE',now(),now(),%s,%s) RETURNING run_id""",
             (p.username,scrub_text(summary.title),body),
         ).fetchone()
-        eligible = bool(source["allow_auto_resolution"] and summary.citizen_next_steps
+        eligible = bool(url and source["allow_auto_resolution"] and summary.citizen_next_steps
                         and summary.notice_type != "FRAUD_ALERT"
                         and not ADVISORY_DEPARTMENTS.intersection(summary.department_ids)
                         and not LOCKED_CATEGORIES.intersection(summary.category_ids))
