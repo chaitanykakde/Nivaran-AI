@@ -294,7 +294,7 @@ function DeskLayout({ central }: { central: boolean }) {
           <Route path="/resolver/work-orders" element={<ResolverQueue key="all" filter="all" title="Assigned work orders" />} />
           <Route path="/resolver/disputes" element={<ResolverQueue key="disputed" filter="disputed" title="Reopened disputes" />} />
           <Route path="/resolver/sla" element={<ResolverQueue key="sla" filter="sla_at_risk" title="Department SLA deadlines" />} />
-          <Route path="/resolver/official-notices" element={<OfficialNotices departmentDesk />} />
+          <Route path="/resolver/official-notices" element={<OfficialNotices />} />
           <Route path="/resolver/work-orders/:id" element={<ResolverWorkspace />} />
           <Route path="*" element={<Navigate to="/resolver/work-orders" replace />} />
         </>}

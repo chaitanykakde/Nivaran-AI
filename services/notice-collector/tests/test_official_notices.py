@@ -84,6 +84,77 @@ def active_notice(db):
                          AND item_key='rationing' AND status='ACTIVE'""",(FIXTURE_ID,)).fetchone()
 
 
+def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from guards.officer_auth import OfficerPrincipal, issue_token
+    from routers.official_notices import router
+
+    monkeypatch.setenv("OFFICER_JWT_SECRET", "local-notice-test")
+    application = FastAPI()
+    application.include_router(router)
+    base = "/api/officer/official-notices"
+    suffix = uuid4().hex
+
+    def headers(role, department=None, area=None):
+        officer = OfficerPrincipal(suffix, f"fixture-{role}", role, department, area, False)
+        return {"Authorization": f"Bearer {issue_token(officer)}"}
+
+    electricity = headers("OFFICER", "D005", "T015")
+    water = headers("OFFICER", "D002")
+    central = headers("RESOLVING_OFFICER")
+    day = datetime.now(IST).date().isoformat()
+    summary = {
+        "is_citizen_relevant": True, "confidence": 1, "title": "Synthetic lighting schedule",
+        "notice_type": "OUTAGE_NOTICE", "summary_en": "A synthetic test of lighting maintenance.",
+        "department_ids": ["D005"], "category_ids": ["C009"], "taluka_scope": ["T015"],
+        "effective_from": day, "valid_until": day, "citizen_next_steps": ["Check the schedule."],
+    }
+    payload = {
+        "source_url": f"https://www.mahadiscom.in/fixture/{suffix}",
+        "match_terms": ["lighting maintenance"], "summary": summary,
+    }
+    with TestClient(application) as client:
+        assert client.get(base, headers=electricity).json()["department_publication_available"] is True
+        assert client.get(base, headers=water).json()["department_publication_areas"] == ["T015"]
+        assert client.post(base + "/department", headers=water, json=payload).status_code == 422
+        response = client.post(base + "/department", headers=electricity, json=payload)
+        assert response.status_code == 201, response.text
+        published = response.json()
+        assert published["status"] == "ACTIVE" and published["auto_resolve_eligible"]
+        assert client.post(base + "/department", headers=electricity, json=payload).json()["notice_id"] == published["notice_id"]
+        assert published["notice_id"] in {item["notice_id"] for item in notice_read.read_official_notices(
+            "D005", "C009", "T015", "When is the lighting maintenance?", fresh=True,
+        )}
+
+        uploaded = client.post(base + "/uploads", headers=central, data={"title": "Synthetic central circular"},
+                               files={"file": ("central.txt", "Synthetic circular", "text/plain")})
+        assert uploaded.status_code == 202, uploaded.text
+        db.execute("""INSERT INTO department_notice_sources (source_id,issuer,department_ids,enabled,source_kind)
+                      VALUES ('officer-upload','Officer circular','{}',true,'UPLOAD') ON CONFLICT DO NOTHING""")
+        notice_id = str(db.execute(
+            """INSERT INTO official_dept_notices
+               (source_id,item_key,revision,run_id,content_sha256,title,department_ids,taluka_scope,status)
+               VALUES ('officer-upload',%s,1,%s,%s,'Synthetic central circular',ARRAY['D005'],ARRAY['T015'],'PENDING_REVIEW')
+               RETURNING notice_id""",
+            (suffix, uploaded.json()["run_id"], suffix),
+        ).fetchone()["notice_id"])
+        db.commit()
+
+        def department_ids(token):
+            response = client.get(base, headers=token)
+            assert response.status_code == 200, response.text
+            return {item["notice_id"] for item in response.json()["notices"]}
+
+        assert published["notice_id"] in department_ids(electricity)
+        assert notice_id not in department_ids(electricity)
+        review = client.post(f"{base}/{notice_id}/review", headers=central,
+                             json={"decision": "APPROVE", "reason": "Synthetic review", "summary": summary})
+        assert review.status_code == 200, review.text
+        assert notice_id in department_ids(electricity)
+        assert {notice_id, published["notice_id"]}.isdisjoint(department_ids(water))
+
+
 def case(db, category="C004", department="D002", *, text="When is the published water rationing schedule in Nanded taluka?", sensitive=False):
     gid=f"GRV-2098-{uuid4().int % 800000 + 100000:06}"
     receipt=uuid4().hex+uuid4().hex

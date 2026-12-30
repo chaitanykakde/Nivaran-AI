@@ -77,7 +77,8 @@ def list_notices(p: Principal):
                                          WHEN status='ACTIVE' AND effective_from>now() THEN 'SCHEDULED'
                                          ELSE status END AS status
                              FROM official_dept_notices
-                             WHERE (NOT %s OR department_ids @> ARRAY[%s]::text[])
+                             WHERE (NOT %s OR (department_ids @> ARRAY[%s]::text[]
+                                    AND status IN ('ACTIVE','EXPIRED','REVOKED','SUPERSEDED')))
                                AND (%s::text IS NULL OR taluka_scope && ARRAY[%s,'ALL']::text[])
                              ORDER BY created_at DESC LIMIT 100""",
                              (scoped, p.department_id, p.taluka_scope if scoped else None, p.taluka_scope)).fetchall()
@@ -87,14 +88,20 @@ def list_notices(p: Principal):
             """SELECT source_id,issuer FROM department_notice_sources
                WHERE enabled AND source_kind='OFFICIAL' AND index_url IS NOT NULL ORDER BY issuer"""
         ).fetchall()
-        publication_available = bool(scoped and db.execute(
-            """SELECT 1 FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
+        publication_sources = db.execute(
+            """SELECT taluka_ids FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
                AND department_ids @> ARRAY[%s]::text[] AND cardinality(allowed_hosts)>0
-               AND (%s::text IS NULL OR cardinality(taluka_ids)=0 OR taluka_ids @> ARRAY[%s]::text[])
-               LIMIT 1""", (p.department_id, p.taluka_scope, p.taluka_scope),
-        ).fetchone())
+               AND (%s::text IS NULL OR cardinality(taluka_ids)=0 OR taluka_ids @> ARRAY[%s]::text[])""",
+            (p.department_id, p.taluka_scope, p.taluka_scope),
+        ).fetchall() if scoped else []
+        publication_areas = None
+        if p.taluka_scope:
+            publication_areas = [p.taluka_scope]
+        elif publication_sources and all(row["taluka_ids"] for row in publication_sources):
+            publication_areas = sorted({area for row in publication_sources for area in row["taluka_ids"]})
     return {"notices":notices,"runs":runs,"sources":sources,
-            "department_publication_available":publication_available}
+            "department_publication_available":bool(publication_sources),
+            "department_publication_areas":publication_areas}
 
 
 class DepartmentNotice(Contract):
@@ -159,11 +166,13 @@ def publish_department_notice(request, p, body=None):
     with _connect() as db:
         source = db.execute(
             """SELECT *, department_ids AS allowed_departments,taluka_ids AS allowed_talukas
-               FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
+               FROM department_notice_sources s WHERE source_kind='OFFICIAL' AND enabled
                AND department_ids @> ARRAY[%s]::text[] AND allowed_hosts @> ARRAY[%s]::text[]
                AND (cardinality(taluka_ids)=0 OR taluka_ids @> %s::text[])
-               ORDER BY allow_auto_resolution DESC,source_id LIMIT 1 FOR UPDATE""",
-            (p.department_id,host,summary.taluka_scope),
+               ORDER BY EXISTS (SELECT 1 FROM official_dept_notices n
+                                WHERE n.source_id=s.source_id AND n.item_key=%s) DESC,
+                        allow_auto_resolution DESC,source_id LIMIT 1 FOR UPDATE OF s""",
+            (p.department_id,host,summary.taluka_scope,key),
         ).fetchone()
         if not source:
             raise HTTPException(422, "The notice link must belong to an enabled source registered for your department and area.")

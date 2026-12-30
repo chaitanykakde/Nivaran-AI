@@ -5,10 +5,11 @@ import {
 } from '@xyflow/react'
 import { useReducedMotion } from 'framer-motion'
 import {
-  Bot, Check, CircleCheck, ClipboardCheck, Database, GitBranch, HardHat, Lock,
+  Bot, Check, CircleCheck, ClipboardCheck, Database, GitBranch, HardHat, Info, Lock,
   MessageCircle, Radio, RotateCcw, UserRoundCheck,
 } from 'lucide-react'
-import type { Stage } from './types'
+import { ComponentGuideDialog } from './ComponentGuideDialog'
+import type { Stage, TelemetryEvent } from './types'
 import '@xyflow/react/dist/style.css'
 
 const height = 714
@@ -29,6 +30,7 @@ type NodeId = keyof typeof nodesById
 type DiagramNode = Node<{
   id: NodeId; state: 'active' | 'visited' | 'waiting'; selected: boolean; locked: boolean
   onSelect: (stage: Stage) => void
+  onInfo: (id: NodeId, trigger: HTMLButtonElement) => void
 }, 'component'>
 
 function ComponentNode({ data }: NodeProps<DiagramNode>) {
@@ -38,18 +40,24 @@ function ComponentNode({ data }: NodeProps<DiagramNode>) {
     <Handle type="target" position={Position.Top} isConnectable={false} />
     {data.id === 'router' && <Handle type="target" id="dispute" position={Position.Right} isConnectable={false} />}
     {data.id === 'department' && <Handle type="target" id="revision" position={Position.Left} isConnectable={false} />}
-    <button type="button" className={'telemetry-node ' + data.state}
-      aria-pressed={data.selected} aria-current={data.state === 'active' ? 'step' : undefined}
-      onClick={() => data.onSelect(stage)}>
-      <span className="telemetry-node-icon">{data.locked ? <Lock size={18} /> : <Icon size={18} />}</span>
-      <span className="telemetry-node-copy">
-        {'component' in definition && <small>{definition.component}</small>}
-        <strong>{title}</strong>
-      </span>
-      {data.state !== 'waiting' && <span className="telemetry-node-status" aria-hidden="true">
-        {data.state === 'visited' || data.id === 'closed' ? <Check size={15} /> : <Radio size={15} />}
-      </span>}
-    </button>
+    <div className="telemetry-node-wrap">
+      <button type="button" className={'telemetry-node ' + data.state}
+        aria-pressed={data.selected} aria-current={data.state === 'active' ? 'step' : undefined}
+        onClick={() => data.onSelect(stage)}>
+        <span className="telemetry-node-icon">{data.locked ? <Lock size={18} /> : <Icon size={18} />}</span>
+        <span className="telemetry-node-copy">
+          {'component' in definition && <small>{definition.component}</small>}
+          <strong>{title}</strong>
+        </span>
+        {data.state !== 'waiting' && <span className="telemetry-node-status" aria-hidden="true">
+          {data.state === 'visited' || data.id === 'closed' ? <Check size={15} /> : <Radio size={15} />}
+        </span>}
+      </button>
+      <button type="button" className="telemetry-node-info nodrag nopan" aria-label={`About ${title}`}
+        aria-haspopup="dialog" onClick={event => data.onInfo(data.id, event.currentTarget)}>
+        <Info size={17} aria-hidden="true" />
+      </button>
+    </div>
     <Handle type="source" position={Position.Bottom} isConnectable={false} />
     {data.id === 'citizen' && <Handle type="source" id="dispute" position={Position.Right} isConnectable={false} />}
     {data.id === 'judge' && <Handle type="source" id="revision" position={Position.Left} isConnectable={false} />}
@@ -78,15 +86,21 @@ const flags: Record<string, string> = {
   LOCKED: 'Protected case', DEGRADED: 'Limited automation', DISPUTE_REOPEN: 'Returned for review',
 }
 
-export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reopened, addressalReview, noticeResolution, humanApproved, confirmed, filterStage, onFilter }: {
+export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reopened, addressalReview, noticeResolution, humanApproved, confirmed, filterStage, onFilter, caseId, events, onOpenGuide }: {
   activeStage: Stage | null; visited: Set<Stage>; flag: string | null; lane: 'AI' | 'HUMAN' | null
   revision: boolean; reopened: boolean; addressalReview: boolean; confirmed: boolean; filterStage: Stage | ''; onFilter: (stage: Stage) => void
   noticeResolution: boolean; humanApproved: boolean
+  caseId?: string; events?: TelemetryEvent[]; onOpenGuide?: () => void
 }) {
   const reduced = useReducedMotion()
   const flowId = useId()
   const canvas = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
+  const [guide, setGuide] = useState<{ id: NodeId; caseId?: string; events: TelemetryEvent[]; trigger: HTMLButtonElement }>()
+  function openGuide(id: NodeId, trigger: HTMLButtonElement) {
+    onOpenGuide?.()
+    setGuide({ id, caseId, events: events ?? [], trigger })
+  }
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
     if (canvas.current) observer.observe(canvas.current)
@@ -112,7 +126,7 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
     }
     return {
       id, type: 'component', position: { x, y }, style: { width: nodeWidth }, focusable: false,
-      data: { id, state, locked: flag === 'LOCKED' && id === 'router', selected: filterStage === stage, onSelect: onFilter },
+      data: { id, state, locked: flag === 'LOCKED' && id === 'router', selected: filterStage === stage, onSelect: onFilter, onInfo: openGuide },
     }
   })
 
@@ -151,7 +165,7 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
     loop('citizen', 'router', 'dispute', 'Dispute', width - 21, reopened),
   ]
 
-  return <section className="telemetry-panel telemetry-graph" aria-label="Grievance workflow">
+  return <><section className="telemetry-panel telemetry-graph" aria-label="Grievance workflow">
     <header><div><h2>System workflow</h2><p>{confirmed ? 'Resolution confirmed by the citizen' : addressalReview ? 'Waiting for Addressal review' : activeStage === 'CITIZEN' ? 'Waiting for citizen confirmation' : activeStage === 'JUDGE' ? 'Waiting for the Completion Judge' : activeStage === 'OPERATIONS' ? (revision ? 'Waiting for revised work' : 'Waiting for department action') : activeStage === 'PLANNER' && lane === 'HUMAN' ? 'With the Addressal Officer for review' : 'Intake to closure'}</p></div>
       {flag && <span className="telemetry-pill warning"><RotateCcw size={13} />{flags[flag] ?? flag}</span>}</header>
     <div className="telemetry-graph-canvas" ref={canvas} style={{ height }}>
@@ -161,4 +175,6 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
         proOptions={{ hideAttribution: true }} />}
     </div>
   </section>
+    {guide && <ComponentGuideDialog {...guide} title={nodesById[guide.id].title} onClose={() => setGuide(undefined)} />}
+  </>
 }

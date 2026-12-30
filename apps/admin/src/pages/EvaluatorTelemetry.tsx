@@ -171,7 +171,9 @@ export default function EvaluatorTelemetry() {
         {currentReplay && <button type="button" onClick={() => setReplay(undefined)}>Jump to live</button>}
       </div>}
       <div className="telemetry-hud">
-        <WorkflowGraph {...flow} addressalReview={flow.addressalReview || (!currentReplay && ['READY_FOR_CENTRAL_APPROVAL', 'WORK_COMPLETED'].includes(entry.context.status))} confirmed={confirmed} filterStage={filterStage}
+        <WorkflowGraph key={selected} {...flow} addressalReview={flow.addressalReview || (!currentReplay && ['READY_FOR_CENTRAL_APPROVAL', 'WORK_COMPLETED'].includes(entry.context.status))} confirmed={confirmed} filterStage={filterStage}
+          caseId={entry.context.id} events={visible}
+          onOpenGuide={() => setReplay(previous => previous?.id === selected && previous.playing ? { ...previous, playing: false } : previous)}
           onFilter={stage => filterByStage(filterStage === stage ? '' : stage)} />
         <OperationsFeed key={selected} events={visible} replay={!!currentReplay}
           stage={filterStage} onStage={filterByStage} />

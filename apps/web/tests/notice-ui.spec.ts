@@ -60,12 +60,14 @@ async function fixture(
     area = null,
     notices = [] as any[],
     referenceFails = false,
+    publicationAreas = null,
   }: {
     role?: string;
     ready?: boolean | null;
     area?: string | null;
     notices?: any[];
     referenceFails?: boolean;
+    publicationAreas?: string[] | null;
   } = {},
 ) {
   await page.addInitScript(
@@ -116,6 +118,7 @@ async function fixture(
           notices,
           runs: [],
           sources: [],
+          department_publication_areas: publicationAreas,
           ...(ready === null
             ? {}
             : { department_publication_available: ready }),
@@ -193,7 +196,7 @@ for (const width of [1440, 390]) {
     await fixture(page, { ready: false });
     await page.goto(base + "/resolver/official-notices");
     await expect(
-      page.getByRole("heading", { name: "No official source registered" }),
+      page.getByText(/Publishing is unavailable/),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Publish notice", exact: true }),
@@ -290,4 +293,22 @@ test("older notice response remains compatible while reference choices require a
     page.getByRole("button", { name: "Publish notice", exact: true }),
   ).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("Duty Officer opens the department publisher from a shared Addressal link", async ({ page }) => {
+  const { sent } = await fixture(page, {
+    publicationAreas: ["T015"],
+    notices: [{ ...pending, status: "ACTIVE", source_url: "https://nwcmc.gov.in/circular" }],
+  });
+  await page.goto(base + "/addressal/official-notices");
+  await expect(page).toHaveURL(/\/resolver\/official-notices$/);
+  await expect(page.getByRole("heading", { name: "Department notices", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Upload a circular" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View official notice" })).toHaveAttribute("href", "https://nwcmc.gov.in/circular");
+  await expect(page.getByRole("listbox", { name: /^Areas/ })).toHaveCount(0);
+  await fillPublication(page);
+  await page.getByRole("button", { name: "Publish notice", exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0].path).toBe("/api/officer/official-notices/department");
+  expect(sent[0].body.summary.taluka_scope).toEqual(["T015"]);
 });

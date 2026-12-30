@@ -136,3 +136,133 @@
 .telemetry-directory li button { width: 100%; flex-direction: column; align-items: flex-start !important; overflow-wrap: anywhere; }
 .telemetry-directory li small { color: var(--telemetry-muted); text-transform: capitalize; }
 .telemetry-directory nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .8rem; }
+
+/* Keep the guide control separate from the node's feed filter. */
+.telemetry-node-wrap { position: relative; container-type: inline-size; pointer-events: auto; }
+.telemetry-node-wrap .telemetry-node { padding-right: 36px; }
+.telemetry-shell .telemetry-node-wrap .telemetry-node-info {
+  position: absolute;
+  inset: 50% 4px auto auto;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: #286353;
+}
+.telemetry-shell .telemetry-node-wrap .telemetry-node-info:hover {
+  background: #cde6d7;
+  border-color: #95b8a7;
+}
+@container (max-width: 185px) {
+  .telemetry-node-wrap .telemetry-node-status { display: none; }
+}
+@container (max-width: 144px) {
+  .telemetry-node-wrap .telemetry-node-icon { display: none; }
+}
+
+.workflow-guide {
+  width: min(1020px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  color: #172e26;
+  background: #fffdf8;
+  border: 1px solid #b6cabe;
+  border-radius: 22px;
+  box-shadow: 0 24px 90px #102b2452;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.workflow-guide[open] .workflow-guide-content { animation: workflow-guide-enter 180ms ease-out both; }
+.workflow-guide::backdrop { background: #112620a6; }
+@keyframes workflow-guide-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.workflow-guide-content { padding: clamp(18px, 4vw, 42px); }
+.workflow-guide-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.workflow-guide-header h2 { margin: 0; font-size: clamp(1.8rem, 5vw, 3.5rem); letter-spacing: -.04em; line-height: 1.05; }
+.workflow-guide-header p { max-width: 63ch; margin: .65rem 0 0; color: #34574a; font-size: clamp(1.06rem, 2.5vw, 1.5rem); line-height: 1.42; }
+.telemetry-shell .workflow-guide .workflow-guide-close {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: #edf3eb;
+}
+.workflow-guide h3 { display: flex; align-items: center; gap: .5em; margin: 0; font-size: clamp(1.08rem, 2vw, 1.33rem); line-height: 1.2; }
+.workflow-guide h3 svg { flex: none; }
+.workflow-guide-steps {
+  margin: 22px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  list-style: none;
+}
+.workflow-guide-steps li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  background: #e9f2e9;
+  border-radius: 9px;
+  font-size: clamp(1rem, 2vw, 1.2rem);
+  font-weight: 690;
+}
+.workflow-guide-steps svg { flex: none; color: #286353; }
+.workflow-guide-case { padding: clamp(14px, 2.5vw, 24px); border-radius: 14px; background: #17493d; color: #fff; overflow-wrap: anywhere; }
+.workflow-guide-case header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.workflow-guide-case header > span { background: #ffffff20; padding: 5px 9px; border-radius: 6px; font-weight: 650; }
+.workflow-guide-case p { margin: .65rem 0 0; font-size: clamp(1.08rem, 2.5vw, 1.5rem); line-height: 1.38; }
+.workflow-guide-event-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 9px; color: #dfefe8; font-size: .96rem; }
+.workflow-guide-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 18px 0; }
+.workflow-guide-columns section { padding: clamp(13px, 2vw, 22px); border: 1px solid #d4e0d4; border-radius: 12px; background: #fff; }
+.workflow-guide-columns ul { margin: 10px 0 0; padding-left: 1.15em; list-style: disc; font-size: clamp(1rem, 1.75vw, 1.21rem); line-height: 1.45; }
+.workflow-guide-columns li::marker { color: #286353; }
+.workflow-guide-columns li + li { margin-top: .3em; }
+.workflow-guide-stack ul { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 0; padding: 0; list-style: none; }
+.workflow-guide-stack li { color: #225143; background: #edf3eb; font-size: 1rem; font-weight: 650; padding: 6px 10px; border-radius: 6px; overflow-wrap: anywhere; }
+@media (max-width: 575px) {
+  .workflow-guide { border-radius: 15px; }
+  .workflow-guide-steps, .workflow-guide-columns { grid-template-columns: 1fr; }
+  .workflow-guide-steps svg { transform: rotate(90deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workflow-guide[open] .workflow-guide-content { animation: none; }
+}
+
+.telemetry-shell .telemetry-architecture-trigger { color: var(--telemetry-accent); }
+.telemetry-architecture-viewer {
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--telemetry-ink);
+  background: #eef1f4;
+}
+.telemetry-architecture-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.telemetry-architecture-viewer header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px clamp(12px, 3vw, 32px);
+  border-bottom: 1px solid var(--telemetry-line);
+  background: var(--telemetry-surface);
+}
+.telemetry-architecture-viewer h2 { margin: 0; font-size: clamp(1rem, 2vw, 1.25rem); font-weight: 700; }
+.telemetry-architecture-viewer header > div { display: flex; gap: 8px; align-items: center; }
+.architecture-image { min-width: 0; min-height: 0; display: grid; place-items: center; overflow: auto; }
+.architecture-image img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.architecture-image.actual-size { display: block; }
+.architecture-image.actual-size img { width: 2688px; max-width: none; height: auto; }

@@ -51,6 +51,12 @@ function OfficerApp() {
   if (/^\/public\/ai-logs(?:\/|$)/.test(location.pathname)) return <Routes><Route path="/public/ai-logs/:code?" element={<PublicAILogs />} /></Routes>
 
   if (status === 'booting') return <BootSplash />
+  if (session?.role === 'OFFICER' && location.pathname === '/addressal/official-notices') {
+    return <Navigate to="/resolver/official-notices" replace />
+  }
+  if (session?.role === 'RESOLVING_OFFICER' && location.pathname === '/resolver/official-notices') {
+    return <Navigate to="/addressal/official-notices" replace />
+  }
   const expectedDeskRole = location.pathname.startsWith('/addressal/') ? 'RESOLVING_OFFICER'
     : location.pathname.startsWith('/resolver/') ? 'OFFICER' : null
   const incidentDesks = !!expectedDeskRole || LOCAL_DEMO || import.meta.env.VITE_INCIDENT_DESKS === 'true'

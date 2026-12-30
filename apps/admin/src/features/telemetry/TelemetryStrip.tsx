@@ -1,4 +1,5 @@
 import { ArrowUpRight, Radio } from 'lucide-react'
+import { ArchitectureViewer } from './ArchitectureViewer'
 import type { CaseContext } from './types'
 
 export function TelemetryStrip({ context, following, onFollow, status }: {
@@ -17,6 +18,7 @@ export function TelemetryStrip({ context, following, onFollow, status }: {
       </label>
       {context?.trace_url && <a href={context.trace_url} target="_blank" rel="noreferrer">Langfuse <ArrowUpRight size={15} /></a>}
       <span className={'telemetry-pill ' + (status === 'Live' ? 'positive' : '')} role="status"><Radio size={14} />{status}</span>
+      <ArchitectureViewer />
     </div>
   </header>
 }

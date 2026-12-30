@@ -36,6 +36,7 @@ type Workspace = {
   runs: Run[];
   sources: { source_id: string; issuer: string }[];
   department_publication_available?: boolean;
+  department_publication_areas?: string[] | null;
 };
 type NoticeReference = {
   categories: RefCategory[];
@@ -75,11 +76,13 @@ function ScopeFields({
   initial,
   department,
   area,
+  allowedAreas,
 }: {
   reference?: NoticeReference;
   initial?: Pick<Notice, "department_ids" | "category_ids" | "taluka_scope">;
   department?: string | null;
   area?: string | null;
+  allowedAreas?: string[] | null;
 }) {
   const [departments, setDepartments] = useState<string[]>(
     department ? [department] : (initial?.department_ids ?? []),
@@ -207,27 +210,24 @@ function ScopeFields({
             size={4}
             style={{ minHeight: 112 }}
           >
-            <option value="ALL">All areas</option>
-            {reference?.talukas.map((item) => (
+            {!allowedAreas && <option value="ALL">All areas</option>}
+            {reference?.talukas.filter(item => !allowedAreas || allowedAreas.includes(item.taluka_id)).map((item) => (
               <option key={item.taluka_id} value={item.taluka_id}>
                 {item.taluka_name}
               </option>
             ))}
           </select>
-          <small>Select specific areas or All areas.</small>
+          <small>{allowedAreas ? "Select the areas covered by this notice." : "Select specific areas or All areas."}</small>
         </label>
       )}
     </>
   );
 }
 
-export default function OfficialNotices({
-  departmentDesk = false,
-}: {
-  departmentDesk?: boolean;
-}) {
+export default function OfficialNotices() {
   const { session } = useAuth();
   const token = session?.token;
+  const departmentDesk = session?.role === "OFFICER";
   const [data, setData] = useState<Workspace>();
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState<Notice>();
@@ -449,7 +449,7 @@ export default function OfficialNotices({
   return (
     <>
       <header className="desk-workspace-heading">
-        <h1>Official notices</h1>
+        <h1>{departmentDesk ? "Department notices" : "Official notices"}</h1>
       </header>
       {error && (
         <p className="desk-notice" role="alert">
@@ -488,10 +488,10 @@ export default function OfficialNotices({
             {departmentDesk &&
             data?.department_publication_available === false ? (
               <section className="desk-card">
-                <h2>No official source registered</h2>
+                <h2>Publish a department notice</h2>
                 <p>
-                  A verified official source for your department and area is
-                  needed before a notice can be published.
+                  Publishing is unavailable. Ask the administrator to register
+                  an official source for your department and area.
                 </p>
                 <button onClick={() => setRevision((value) => value + 1)}>
                   Check again
@@ -534,13 +534,14 @@ export default function OfficialNotices({
                   <ScopeFields
                     reference={reference}
                     department={session?.department_id}
-                    area={session?.taluka_scope}
+                    area={session?.taluka_scope ?? (data?.department_publication_areas?.length === 1 ? data.department_publication_areas[0] : undefined)}
+                    allowedAreas={data?.department_publication_areas}
                   />
                   <label className="desk-field">
                     Matching phrases, separated by commas
                     <input
                       name="terms"
-                      placeholder="water rationing schedule, पाणी वाटप वेळापत्रक"
+                      placeholder="planned power cut, power restoration time"
                       required
                     />
                   </label>
@@ -662,7 +663,7 @@ export default function OfficialNotices({
               </section>
             )}
             <section className="desk-card">
-              <h2>Notices</h2>
+              <h2>{departmentDesk ? "Published notices for your department" : "Notices"}</h2>
               {data?.notices.length === 0 && <p>No notices yet.</p>}
               {data?.notices.map((item) => (
                 <article className="desk-small-row" key={item.notice_id}>
@@ -674,6 +675,8 @@ export default function OfficialNotices({
                         ? " · Can answer matching enquiries"
                         : ""}
                     </p>
+                    {departmentDesk && item.summary_en && <p>{item.summary_en}</p>}
+                    {departmentDesk && item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noreferrer">View official notice</a>}
                   </div>
                   {!departmentDesk &&
                     [

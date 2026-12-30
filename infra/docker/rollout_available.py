@@ -101,7 +101,8 @@ from pathlib import Path
 dsn=os.environ['DATABASE_URL'].replace('postgresql+psycopg://','postgresql://')
 with psycopg.connect(dsn) as db:
  db.execute("SET LOCAL lock_timeout='3s'")
- for name in ('98l-sla-notification-delivery.sql','98m-intake-source-channels.sql'):
+ for name in ('98l-sla-notification-delivery.sql','98m-intake-source-channels.sql',
+              '98q-department-publication-sources.sql'):
   db.execute((Path('/migrations')/name).read_text())
  if db.execute("SELECT 1 FROM pg_roles WHERE rolname='nivaran_readonly'").fetchone():
   db.execute('GRANT SELECT ON sla_notifications TO nivaran_readonly')
