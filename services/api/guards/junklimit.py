@@ -2,14 +2,15 @@
 
 After JUNK_STRIKE_LIMIT unwanted turns from one client IP, start/reply/analyze
 are refused for JUNK_BLOCK_MINUTES. The client is told the limit is exhausted
-and to try later — no countdown is returned.
+and to try again when the cooldown ends.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from nivaran_contracts.validation import validate_complaint_text
 
@@ -25,7 +26,7 @@ class JunkLimiter:
         self.strikes = strikes if strikes is not None else int(os.environ.get("JUNK_STRIKE_LIMIT", "6"))
         minutes = int(os.environ.get("JUNK_BLOCK_MINUTES", "15"))
         self.block_seconds = block_seconds if block_seconds is not None else minutes * 60
-        self._junk: dict[str, int] = defaultdict(int)
+        self._junk: dict[str, deque[float]] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
 
     def is_blocked(self, ip: str) -> bool:
@@ -37,13 +38,20 @@ class JunkLimiter:
             self._junk.pop(ip, None)
         return False
 
+    def retry_after(self, ip: str) -> int:
+        return max(0, math.ceil(self._blocked_until.get(ip, 0) - time.monotonic()))
+
     def record_junk(self, ip: str) -> bool:
         """Count one unwanted turn. Returns True when the client is now blocked."""
         if self.is_blocked(ip):
             return True
-        self._junk[ip] += 1
-        if self._junk[ip] >= self.strikes:
-            self._blocked_until[ip] = time.monotonic() + self.block_seconds
+        now = time.monotonic()
+        strikes = self._junk[ip]
+        while strikes and strikes[0] <= now - self.block_seconds:
+            strikes.popleft()
+        strikes.append(now)
+        if len(strikes) >= self.strikes:
+            self._blocked_until[ip] = now + self.block_seconds
             return True
         return False
 

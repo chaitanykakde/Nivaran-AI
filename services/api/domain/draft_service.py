@@ -1036,7 +1036,7 @@ class DraftService:
 
         if (draft.status != DraftStatus.NEEDS_INFO or not draft.taluka_id or not draft.category_id
             or draft.intent != "NEW_GRIEVANCE" or has_concrete_spot(draft)
-            or "location_spot" not in draft.missing_fields):
+            or not {"location_spot", "broad_location_locality"}.intersection(draft.missing_fields)):
             raise DraftServiceError("Location review is available for a local grievance missing its exact location", 409)
         draft.needs_location_triage = True
         draft.location_confidence = "LOW"

@@ -384,6 +384,8 @@ test("account signup, authenticated filing, history, verification and logout", a
     .getByRole("button", { name: "Create account", exact: true })
     .first()
     .click();
+  await page.getByLabel("Full name").fill("Sample Citizen");
+  await page.getByLabel("Mobile number").fill("9876543210");
   await page.getByLabel("Email", { exact: true }).fill("citizen@example.test");
   await page.getByLabel("Password", { exact: true }).fill("SyntheticPass123");
   await page
@@ -985,7 +987,7 @@ test("location and photo controls appear only for explicit agent actions", async
   ).toBeVisible();
 });
 
-test("send finalizes active dictation and submits the combined message once", async ({
+test("stop finishes dictation for review before the citizen sends once", async ({
   page,
 }) => {
   const state = await fixtures(page);
@@ -1015,9 +1017,12 @@ test("send finalizes active dictation and submits the combined message once", as
     "In Nanded there is a broken pipe",
   );
   const send = page.getByRole("button", { name: "Send message" });
+  await expect(send).toBeDisabled();
+  await page.getByRole("button", { name: "Stop dictation" }).click();
+  await expect(page.locator("#message")).toHaveValue("In Nanded there is a leaking water pipe");
+  expect(state.calls.filter((call) => call.url.endsWith("/session/start"))).toHaveLength(0);
   await expect(send).toBeEnabled();
   await send.click();
-  await expect(send).toBeDisabled();
   await expect(page.locator(".bubble.user")).toContainText(
     "In Nanded there is a leaking water pipe",
   );

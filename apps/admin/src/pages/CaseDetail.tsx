@@ -1,3 +1,4 @@
+import CitizenContactDetails from '../components/CitizenContactDetails'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -651,6 +652,9 @@ export default function CaseDetail() {
                     </Link>
                   }
                 />
+              )}
+              {g.citizen_contact && (
+                <MetaRow icon={UserCheck} label="Citizen contact" value={<CitizenContactDetails contact={g.citizen_contact} />} />
               )}
               <MetaRow icon={Building2} label={g.department_assignment_pending ? "Suggested department" : t.detail.department} value={deptName(g.suggested_department_id && g.department_assignment_pending ? g.suggested_department_id : g.department_id)} />
               <MetaRow

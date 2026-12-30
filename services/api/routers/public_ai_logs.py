@@ -1,10 +1,11 @@
 """Public projections of workflow decisions. Never serialize internal records."""
 import os
-import re
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from .officer import _connect
+from domain import telemetry
+from .public_telemetry import normalize_case
 from nivaran_contracts.public_explanations import approved_explanation
 from services.tools.notice_read import verified_citations
 
@@ -37,12 +38,7 @@ WHERE NOT g.is_historical
 FIELDS = ("grievance_code","incident_code","category_code","category_name","taluka_name",
           "routing_lane","status","is_privacy_shielded","total_pipeline_ms","created_at")
 
-def published_demo_cases():
-    return sorted({
-        code for value in os.getenv("NIVARAN_PUBLIC_DEMO_CASE_IDS", "").split(",")
-        if re.fullmatch(r"GRV-\d{4}-\d+", code := value.strip().upper(), flags=re.ASCII)
-    })
-
+published_demo_cases = telemetry.published_demo_cases
 
 def summary(row):
     public = {key:row[key] for key in FIELDS}
@@ -51,34 +47,57 @@ def summary(row):
     return public
 
 
+def log_summary(case):
+    return {
+        "grievance_code": case["id"], "incident_code": case["incident_id"],
+        "category_name": MASK if case["shielded"] else None, "taluka_name": case["taluka"],
+        "status": case["status"], "is_privacy_shielded": case["shielded"],
+        "created_at": case["submitted_at"], "routing_lane": "HUMAN_QUEUE" if case["shielded"] else None,
+        "total_pipeline_ms": None,
+    }
+
+
 @router.get("/recent")
 def recent(response: Response, limit: int = Query(10, ge=1, le=10)):
     response.headers["Cache-Control"] = "no-store"
-    allowed = published_demo_cases()
-    if not allowed:
-        return {"grievances": []}
     with _connect() as db:
-        db.read_only = True
-        rows=db.execute(PROJECTION+" ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT %s",
-                        (allowed,allowed,limit)).fetchall()
-        return {"grievances":[summary(row) for row in rows]}
+        rows = telemetry.recent(db, telemetry.published_cases(db), limit)["cases"]
+        return {"grievances": [log_summary(row) for row in rows]}
+
+
+def projected_trace(snapshot):
+    names = {"INTAKE": "Intake", "ENRICHMENT": "Case memory", "POLICY": "Policy router",
+             "PLANNER": "Planner / Addressal", "JUDGE": "Completion judge", "OPERATIONS": "Operations",
+             "CITIZEN": "Citizen decision"}
+    audit = [{
+        "actor_type": event["actor"], "action": event["kind"], "stage": names.get(event["stage"], event["stage"]),
+        "rationale": event["summary"], "proposed_action": event["verdict"],
+        "created_at": event["occurred_at"], "model": event["model"], "confidence": event["confidence"],
+    } for event in snapshot["events"]]
+    return {"grievance": log_summary(snapshot["case"]), "audit": audit, "stages": [],
+            "sla_alerts": [], "judge_decisions": [], "work_orders": [], "official_notices": [],
+            "advisory": "Workflow decisions are shown using the public audit projection."}
 
 
 @router.get("/{code}")
 def detail(code: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    code=code.lstrip("#")
-    allowed = published_demo_cases()
-    if not allowed or not code.upper().startswith(("INC-","GRV-")) or len(code)>64:
-        raise HTTPException(404,"Case not found")
+    code = normalize_case(code)
     with _connect() as db:
-        db.read_only = True
-        row=db.execute(PROJECTION+"""
-            AND (g.grievance_id=%s OR g.grievance_id=%s OR i.incident_code=%s OR i.incident_code=%s)
-            ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT 1""",
-            (allowed,allowed,code,code.upper(),code,code.upper())).fetchone()
-        if not row:
+        allowed = telemetry.published_cases(db)
+        snapshot = telemetry.read_case(db, allowed, code, limit=500)
+        if snapshot is None:
             raise HTTPException(404,"Case not found")
+        # Rich sections query the entire incident, so use them only when it can
+        # be shown in full. The shared event projection covers all other cases.
+        if snapshot["case"]["shielded"] or not snapshot["case"]["incident_id"]:
+            return projected_trace(snapshot)
+        row=db.execute(PROJECTION+"""
+            AND (g.grievance_id=%s OR i.incident_code=%s)
+            ORDER BY g.submitted_at DESC,g.grievance_id DESC LIMIT 1""",
+            (allowed,allowed,code,code)).fetchone()
+        if not row or row["is_privacy_shielded"]:
+            return projected_trace(snapshot)
         shield=row["is_privacy_shielded"]
         stages=[
             {"name":"Intake","language":None if shield else row["detected_language"],
@@ -198,7 +217,7 @@ def detail(code: str, response: Response):
         if shield:
             audit=[{**item,"model":None,"confidence":None,"intake_reply":None} for item in audit]
         citations = verified_citations(db,row["grievance_code"]) if not shield and os.getenv("NIVARAN_OFFICIAL_NOTICES")=="1" else []
-        return {"grievance":summary(row),"stages":stages,"sla_alerts":alerts,"judge_decisions":decisions,"audit":audit,
+        return {"grievance":{**summary(row), "status":snapshot["case"]["status"], "next_actor":snapshot["case"]["next_actor"]},"stages":stages,"sla_alerts":alerts,"judge_decisions":decisions,"audit":audit,
                 "official_notices":citations,
                 "planner_summary":planner_summary,"work_orders":work,
                 "advisory":"AI-Assisted Verification — Not Verified Fact"}

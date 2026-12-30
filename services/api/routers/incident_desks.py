@@ -6,13 +6,14 @@ import os
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
 from psycopg.types.json import Jsonb
 
 from deps import get_repo
 from domain import incident_desk as desk
 from domain.citizen_auth import optional_citizen
+from domain.officer_contacts import order_contacts
 from guards.officer_auth import OfficerPrincipal, require_officer
 from security import scrub_text
 from services.tools.proof_policy import (available_proof, proof_context, requires_proof,
@@ -57,6 +58,11 @@ class Triage(BaseModel):
 
 class Split(Reason):
     grievance_id: str
+
+
+class RelatedIncident(Reason):
+    incident_code: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True,
+                                                    pattern=r"^INC-\d{4}-(?:\d{1,10}|D\d{1,9})$")]
 
 
 class Accept(BaseModel):
@@ -136,6 +142,7 @@ def queue_or_detail(
     queue: str, p: P, department_id: str | None = None, priority: str | None = None,
     status: str | None = None, unmapped_only: bool = False, search: str = Query("", max_length=100),
     limit: int = Query(100, ge=1, le=200), sort: Literal["newest", "deadline"] | None = None,
+    review_summary: bool = False,
 ):
     desk.central(p)
     scopes = {
@@ -148,10 +155,17 @@ def queue_or_detail(
     }
     with _connect() as db:
         if queue not in scopes:
+            if review_summary and not p.can_view_sensitive:
+                i = desk.incident(db, queue)
+                if desk.protected(db, i):
+                    safe = db.execute("SELECT * FROM (" + _INCIDENTS + ") q WHERE incident_id=%s",
+                                      (i["incident_id"],)).fetchone()
+                    return {"incident": protected_summary(safe), "members": [], "attachments": [],
+                            "precedents": [], "orders": [], "audit": [], "restricted_review": True}
             i = desk.central_incident(db, queue, p)
             return detail(db, i)
         filters = [scopes[queue], "(%s OR NOT protected)"]
-        params = [p.can_view_sensitive]
+        params = [p.can_view_sensitive or queue == "sensitive-disputes"]
         for column, value in (("department_id", department_id), ("priority", priority), ("status", status)):
             if value:
                 filters.append(f"{column}=%s")
@@ -166,7 +180,13 @@ def queue_or_detail(
                   AND (g.grievance_id ILIKE %s OR t.taluka_name ILIKE %s
                        OR g.broad_location_locality ILIKE %s OR g.nearby_landmark ILIKE %s)
             ))""")
-            params.extend([f"%{needle}%"] * 5)
+            if not p.can_view_sensitive:
+                filters[-1] = """(incident_code ILIKE %s OR EXISTS (
+                    SELECT 1 FROM grievances g WHERE g.incident_id=queue.incident_id
+                    AND NOT g.is_historical AND g.grievance_id ILIKE %s))"""
+                params.extend([f"%{needle}%"] * 2)
+            else:
+                params.extend([f"%{needle}%"] * 5)
         order = "latest_submitted_at DESC NULLS LAST,incident_code DESC"
         if sort == "deadline" or (sort is None and queue == "sla-watchlist"):
             order = "sla_deadline NULLS LAST," + order
@@ -184,7 +204,15 @@ def queue_or_detail(
                 ).fetchall()
             if queue == "joint-orders":
                 row["work_orders"] = desk.work_orders(db, row["incident_id"], row["work_round"])
-        return {"incidents": rows}
+        return {"incidents": [protected_summary(row) if row["protected"] and not p.can_view_sensitive
+                              else row for row in rows]}
+
+
+def protected_summary(row):
+    fields = ("incident_code", "status", "sla_deadline", "remaining_hours", "sla_risk", "receipts",
+              "protected", "disputed", "routing_lane", "priority", "latest_submitted_at", "handoff_stage",
+              "handoff_since", "handoff_delayed")
+    return {**{key: row[key] for key in fields}, "category": "Protected complaint"}
 
 
 def audit_items(db, incident_id, *, ai_only=False):
@@ -205,9 +233,15 @@ def detail(db, i, *, order=None):
     members = db.execute(
         """SELECT grievance_id, status, scrubbed_summary, category_id, latitude, longitude, address,
                   nearby_landmark, detected_language, intake_confidence, precedent_ids, dispute_reason,
+                  cluster_decision, best_active_cosine, threshold_used,
+                  (SELECT candidate.incident_code FROM incidents candidate
+                   WHERE candidate.incident_id::text=g.candidate_incident_id
+                     AND NOT candidate.is_private_isolated
+                     AND NOT EXISTS (SELECT 1 FROM grievances cm WHERE cm.incident_id=candidate.incident_id
+                                     AND (cm.sensitive OR cm.identity_hiding))) AS candidate_code,
                   disputed_at, anon_relay_token, routing_reason_code, langfuse_trace_url,
                   ext_metadata->>'clean_summary' AS ai_draft
-           FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY submitted_at""", (iid,),
+           FROM grievances g WHERE incident_id=%s AND NOT is_historical ORDER BY submitted_at""", (iid,),
     ).fetchall() if not redacted else []
     attachments = db.execute(
         """SELECT a.id,a.grievance_id,a.work_order_id,a.kind,a.caption,a.uploaded_at,a.mime_type
@@ -278,11 +312,21 @@ def detail(db, i, *, order=None):
                    "attachments": [item for item in attachments if item["work_order_id"] in work_ids]}
     from services.tools.escalation import snapshot
     escalations = {member["grievance_id"]:snapshot(db,member["grievance_id"]) for member in members} if not redacted else {}
+    related = [] if order else db.execute(
+        """SELECT other.incident_code, other.status, other.category_id, link.reason_code
+           FROM incident_links link JOIN incidents other ON other.incident_id =
+                CASE WHEN link.src_incident_id=%s THEN link.dst_incident_id ELSE link.src_incident_id END
+           WHERE (link.src_incident_id=%s OR link.dst_incident_id=%s)
+             AND NOT other.is_private_isolated
+             AND NOT EXISTS (SELECT 1 FROM grievances g WHERE g.incident_id=other.incident_id
+                             AND (g.sensitive OR g.identity_hiding))
+           ORDER BY link.created_at DESC LIMIT 50""", (iid, iid, iid),
+    ).fetchall()
     direct = not order and desk.can_resolve_directly(i, orders)
     return {"incident":row,"escalations":escalations,"members":members,"attachments":attachments,"precedents":precedents,
             "orders":orders,"verification_brief":brief, "returned_work":handoff,
             "direct_resolution":{"proof_required":desk.direct_proof_required(db, i, prior_orders)} if direct else None,
-            "audit":audits, "advisory_label":ADVISORY}
+            "audit":audits, "related_incidents":related, "advisory_label":ADVISORY}
 
 
 
@@ -333,6 +377,17 @@ def triage(code: str, req: Triage, p: P):
 @router.post("/api/officer/incidents/{code}/dispatch")
 def dispatch(code: str, req: Dispatch, p: P):
     with _connect() as db:
+        if not p.can_view_sensitive and req.department_id == "D020":
+            desk.central(p, write=True)
+            from nivaran_catalog.live_policy import current
+            current(db,lock=True)
+            candidate = desk.incident(db, code, lock=True)
+            if desk.protected(db, candidate):
+                orders = desk.add_orders(db, candidate, p, ["D020"],
+                                         "Review this protected complaint through the coordination desk.",
+                                         True)
+                return {"orders": [{"id": order["id"], "status": order["status"],
+                                    "department_id": order["department_id"]} for order in orders]}
         i=desk.central_incident(db,code,p,write=True)
         return {"orders":desk.add_orders(db,i,p,[req.department_id],req.instructions,req.is_redacted)}
 
@@ -419,6 +474,36 @@ def reopen_resolution(code: str, req: Reason, p: P):
     with _connect() as db:
         row = desk.central_incident(db, code, p, write=True)
         return desk.reopen_resolution(db, row, p, req.reason)
+
+
+@router.post("/api/officer/incidents/{code}/related-incidents")
+def link_related(code: str, req: RelatedIncident, p: P):
+    desk.central(p, write=True)
+    if not code.startswith("INC-") or code == req.incident_code:
+        raise HTTPException(422, "Choose a different incident")
+    with _connect() as db:
+        # Lock in the same order for both directions to serialize duplicate requests.
+        rows = {key: desk.incident(db, key, lock=True) for key in sorted((code, req.incident_code))}
+        source, target = rows[code], rows[req.incident_code]
+        if any(desk.protected(db, row) or row["provisional"] for row in rows.values()):
+            raise HTTPException(409, "Only filed, unprotected incidents can be linked")
+        if source["category_id"] != target["category_id"] or source["taluka_id"] != target["taluka_id"]:
+            raise HTTPException(422, "Related incidents must have the same category and taluka")
+        left, right = (row["incident_id"] for row in rows.values())
+        if not db.execute(
+            """SELECT 1 FROM incident_links WHERE
+               (src_incident_id=%s AND dst_incident_id=%s) OR (src_incident_id=%s AND dst_incident_id=%s)
+               LIMIT 1""", (left, right, right, left),
+        ).fetchone():
+            db.execute(
+                """INSERT INTO incident_links (src_incident_id,dst_incident_id,link_type,reason_code)
+                   VALUES (%s,%s,'CANDIDATE_RELATED','ADDRESSAL_CONFIRMED_RELATED')""", (left,right),
+            )
+            desk.audit(db, source, p, "incident_related_link",
+                       related_incident=req.incident_code, reason=scrub_text(req.reason))
+            desk.audit(db, target, p, "incident_related_link",
+                       related_incident=code, reason=scrub_text(req.reason))
+        return {"incident_code": code, "related_incident": req.incident_code}
 
 
 @router.post("/api/officer/incidents/{code}/split-grievance")
@@ -605,7 +690,8 @@ def inbox(
 
 
 @router.get("/api/officer/work-orders/{order_id}")
-def work_detail(order_id: UUID, p: P):
+def work_detail(order_id: UUID, p: P, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
     with _connect() as db:
         w=desk.order(db,order_id,p)
         i=desk.incident(db,w["incident_code"])
@@ -618,7 +704,10 @@ def work_detail(order_id: UUID, p: P):
             brief = memory["verification_brief"] if memory else None
             projection["checklist"] = brief["department_checklists"].get(w["department_id"], []) if brief else []
             projection["brief_version"] = memory["brief_version"] if memory else None
-            projection["planner_photo_required"] = requires_visual_checklist(brief, w["department_id"])
+            projection["planner_photo_required"] = (
+                context.get("evidence_mode") != "officer_note"
+                and requires_visual_checklist(brief, w["department_id"])
+            )
             projection["proof_required"] |= projection["planner_photo_required"]
             verdict = db.execute(
                 """SELECT judge_verdict,completion_note AS submitted_note FROM work_order_submissions WHERE work_order_id=%s
@@ -631,7 +720,9 @@ def work_detail(order_id: UUID, p: P):
                    AND audience_key=%s AND deadline_version=%s ORDER BY created_at DESC LIMIT 3""",
                 (order_id,p.department_id,w["due_at"]),
             ).fetchall()
-        return detail(db,i,order=projection)
+        result = detail(db,i,order=projection)
+        result["citizen_contacts"] = order_contacts(db, order_id, p)
+        return result
 
 
 def transition(db, w, p, state, column, note, allowed):

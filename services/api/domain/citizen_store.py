@@ -39,6 +39,8 @@ class CitizenAccount:
     token_version: int = 1
     created_at: datetime = field(default_factory=_now)
     updated_at: datetime = field(default_factory=_now)
+    full_name: str | None = None
+    mobile_number: str | None = None
 
 
 @dataclass
@@ -63,7 +65,9 @@ class CitizenStore:
     def get_by_id(self, citizen_id: str) -> CitizenAccount | None:  # pragma: no cover
         raise NotImplementedError
 
-    def create(self, email: str, password_hash: str) -> CitizenAccount:  # pragma: no cover
+    def create(
+        self, email: str, password_hash: str, *, full_name: str | None = None, mobile_number: str | None = None,
+    ) -> CitizenAccount:  # pragma: no cover
         raise NotImplementedError
 
     def set_password(self, citizen_id: str, password_hash: str) -> None:  # pragma: no cover
@@ -103,7 +107,9 @@ class InMemoryCitizenStore(CitizenStore):
         with self._lock:
             return self._by_id.get(citizen_id)
 
-    def create(self, email: str, password_hash: str) -> CitizenAccount:
+    def create(
+        self, email: str, password_hash: str, *, full_name: str | None = None, mobile_number: str | None = None,
+    ) -> CitizenAccount:
         email = email.strip().lower()
         with self._lock:
             if email in self._by_email:
@@ -112,6 +118,8 @@ class InMemoryCitizenStore(CitizenStore):
                 citizen_id=str(uuid.uuid4()),
                 email=email,
                 password_hash=password_hash,
+                full_name=full_name,
+                mobile_number=mobile_number,
             )
             self._by_id[account.citizen_id] = account
             self._by_email[email] = account.citizen_id
@@ -200,6 +208,8 @@ class PostgresCitizenStore(CitizenStore):
             token_version=int(r["token_version"]),
             created_at=r["created_at"],
             updated_at=r["updated_at"],
+            full_name=r["full_name"],
+            mobile_number=r["mobile_number"],
         )
 
     def get_by_email(self, email: str) -> CitizenAccount | None:
@@ -212,18 +222,21 @@ class PostgresCitizenStore(CitizenStore):
             r = c.execute("SELECT * FROM citizens WHERE citizen_id=%s", (citizen_id,)).fetchone()
         return self._row(r) if r else None
 
-    def create(self, email: str, password_hash: str) -> CitizenAccount:
+    def create(
+        self, email: str, password_hash: str, *, full_name: str | None = None, mobile_number: str | None = None,
+    ) -> CitizenAccount:
         email = email.strip().lower()
-        with self._connect() as c:
-            try:
+        from psycopg.errors import UniqueViolation
+
+        try:
+            with self._connect() as c:
                 r = c.execute(
-                    "INSERT INTO citizens (email, password_hash) VALUES (%s,%s) RETURNING *",
-                    (email, password_hash),
+                    """INSERT INTO citizens (email, password_hash, full_name, mobile_number)
+                       VALUES (%s,%s,%s,%s) RETURNING *""",
+                    (email, password_hash, full_name, mobile_number),
                 ).fetchone()
-                c.commit()
-            except Exception as exc:  # unique violation -> duplicate email
-                c.rollback()
-                raise ValueError("email already registered") from exc
+        except UniqueViolation as exc:
+            raise ValueError("email already registered") from exc
         return self._row(r)
 
     def set_password(self, citizen_id: str, password_hash: str) -> None:

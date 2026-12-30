@@ -61,6 +61,7 @@ def analyze(req: AnalyzeRequest, request: Request):
     if limiter.is_blocked(ip):
         return JSONResponse(
             status_code=429,
+            headers={"Retry-After": str(limiter.retry_after(ip))},
             content={"error": "junk_limited", "detail": JUNK_LIMIT_MESSAGE},
         )
     # Completeness gate: junk/insufficient input -> ask for a description (no LLM call).
@@ -69,6 +70,7 @@ def analyze(req: AnalyzeRequest, request: Request):
         if is_unwanted_turn(req.text) and limiter.record_junk(ip):
             return JSONResponse(
                 status_code=429,
+                headers={"Retry-After": str(limiter.retry_after(ip))},
                 content={"error": "junk_limited", "detail": JUNK_LIMIT_MESSAGE},
             )
         return JSONResponse(status_code=200, content={

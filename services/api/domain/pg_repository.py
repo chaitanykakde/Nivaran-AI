@@ -269,6 +269,15 @@ class PostgresRepository(Repository):
             gid = grievance.grievance_id
             event = submission_event(grievance)
             self._insert_grievance(c, grievance)
+            if draft.channel == "WEB" and grievance.citizen_id and grievance.privacy_mode == PrivacyMode.IDENTIFIED:
+                c.execute(
+                    """INSERT INTO grievance_citizen_contacts (grievance_id, full_name, mobile_number)
+                       SELECT flags.grievance_id, citizen.full_name, citizen.mobile_number
+                       FROM grievance_contact_flags flags CROSS JOIN citizens citizen
+                       WHERE flags.grievance_id=%s AND NOT flags.withheld AND citizen.citizen_id=%s
+                         AND citizen.full_name IS NOT NULL AND citizen.mobile_number IS NOT NULL""",
+                    (gid, grievance.citizen_id),
+                )
             c.execute("""INSERT INTO submission_operations(draft_id,recovery_hash,grievance_id)
                          VALUES (%s,%s,%s)""",(draft.draft_id,hash_token(raw_receipt),gid))
             from services.tools.escalation import sync_id

@@ -1,6 +1,9 @@
 """Claim one planner job, infer outside a transaction, and fence the result."""
 import logging
 
+from nivaran_catalog.tracing import trace_url_for
+from nivaran_catalog.usage import usage_context
+
 from psycopg.rows import dict_row
 
 from agents.planner.service import plan
@@ -112,7 +115,8 @@ def run_once(*, fixture=None):
                  "official_notices":official_notices}
 
     try:
-        result,usage=plan(context,fixture=fixture)
+        with usage_context(incident_id=str(event.incident_id), trace_url=trace_url_for(str(event.incident_id))):
+            result,usage=plan(context,fixture=fixture)
     except Exception as exc:
         logger.warning("Planning failed for incident %s (%s)", event.incident_id, type(exc).__name__)
         result,usage=None,Usage("unavailable",None,None)

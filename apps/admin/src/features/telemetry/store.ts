@@ -1,4 +1,4 @@
-import { stages, type CaseContext, type Stage, type TelemetryEvent } from './types'
+import { stages, type CaseContext, type NextActor, type Stage, type TelemetryEvent } from './types'
 
 type Entry = { context: CaseContext; events: TelemetryEvent[] }
 type Store = { selectedId: string; eventsByGrievance: Record<string, Entry> }
@@ -37,10 +37,10 @@ export function reduceTelemetry(state: Store, update: Update): Store {
 }
 
 /** Pass liveStatus only for the live view; a replay must show the recorded events alone. */
-export function workflow(events: TelemetryEvent[], shielded: boolean, liveStatus?: string | null) {
+export function workflow(events: TelemetryEvent[], shielded: boolean, liveStatus?: string | null, nextActor?: NextActor | null) {
   let activeStage: Stage | null = null
   let flag = shielded ? 'LOCKED' : null
-  let lane: 'AI' | 'HUMAN' | null = null
+  let lane: 'AI' | 'HUMAN' | null = shielded ? 'HUMAN' : null
   let revision = false
   let reopened = false
   let addressalReview = false
@@ -84,7 +84,12 @@ export function workflow(events: TelemetryEvent[], shielded: boolean, liveStatus
         event.transition !== 'WAITING_ON_DEPT') continue
     if (event.kind === 'comp3.routed') {
       if (event.verdict === 'AI_LANE') lane = 'AI'
-      if (event.verdict === 'HUMAN_QUEUE') lane = 'HUMAN'
+      if (event.verdict === 'HUMAN_QUEUE') {
+        lane = 'HUMAN'
+        if (!activeStage || stages.indexOf(activeStage) <= stages.indexOf('POLICY')) {
+          activeStage = 'PLANNER'
+        }
+      }
     }
     if (event.kind === 'INCIDENT_PLANNER_REQUESTED' || event.kind === 'planner.apply' ||
         event.kind === 'planner.notice_resolution' || event.kind === 'planner.degraded') lane = 'AI'
@@ -111,16 +116,35 @@ export function workflow(events: TelemetryEvent[], shielded: boolean, liveStatus
   // Policy updates add routing events after the last work event. The recorded
   // case status decides who holds the case when those events lag behind it.
   const before = (stage: Stage) => !activeStage || stages.indexOf(activeStage) < stages.indexOf(stage)
-  if (!shielded && (liveStatus === 'WAITING_ON_DEPT' || liveStatus === 'PARTIALLY_RESOLVED') && before('OPERATIONS')) {
+  if (nextActor === 'ADDRESSAL' && liveStatus !== 'READY_FOR_CENTRAL_APPROVAL' && liveStatus !== 'WORK_COMPLETED') {
+    activeStage = 'PLANNER'
+    lane = 'HUMAN'
+    visited.add('POLICY')
+    reopened = false
+  } else if (nextActor === 'AGENT_1') {
+    activeStage = 'PLANNER'
+    lane = 'AI'
+    visited.add('POLICY')
+  } else if (nextActor === 'DEPARTMENT') {
+    activeStage = 'OPERATIONS'
+    reopened = false
+    addressalReview = false
+  } else if (nextActor === 'JUDGE') {
+    activeStage = 'JUDGE'
+    visited.add('OPERATIONS')
+  } else if (nextActor === 'CITIZEN') {
+    activeStage = 'CITIZEN'
+    addressalReview = false
+  } else if ((liveStatus === 'WAITING_ON_DEPT' || liveStatus === 'PARTIALLY_RESOLVED') && before('OPERATIONS')) {
     activeStage = 'OPERATIONS'
     visited.add(activeStage)
     reopened = false
-  } else if (!shielded && ['IN_REVIEW', 'DISPUTED', 'REOPENED'].includes(liveStatus ?? '') && before('OPERATIONS')) {
+  } else if (['IN_REVIEW', 'DISPUTED', 'REOPENED'].includes(liveStatus ?? '') && before('OPERATIONS')) {
     // The backend always sends a disputed or reopened case to the human queue.
     activeStage = 'PLANNER'
     visited.add(activeStage)
     lane = 'HUMAN'
     if (liveStatus === 'IN_REVIEW') reopened = false
   }
-  return { activeStage, visited, flag, lane: shielded ? null : lane, revision, reopened, addressalReview, noticeResolution, humanApproved }
+  return { activeStage, visited, flag, lane, revision, reopened, addressalReview, noticeResolution, humanApproved }
 }

@@ -2,6 +2,7 @@
 import os
 
 import httpx
+from nivaran_catalog.usage import observe_provider
 
 from gemini import Usage
 from research import canonical_url
@@ -24,13 +25,13 @@ def generate(prompt, schema):
                     "matching this schema: ")
     import json
     try:
-        result = httpx.post(
+        result = observe_provider("NOTICE_COLLECTOR", "deepseek", model, lambda: httpx.post(
             "https://api.deepseek.com/v1/responses",
             headers={"Authorization": f"Bearer {key}"},
             json={"model": model, "tools": [{"type": "web_search"}],
                   "input": instructions + json.dumps(schema.model_json_schema()) + "\n" + prompt},
             timeout=httpx.Timeout(80, connect=10),
-        )
+        ))
     except httpx.HTTPError as error:
         raise DeepSeekSearchError(f"DeepSeek request failed ({type(error).__name__})") from None
     if not result.is_success:

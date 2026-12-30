@@ -153,7 +153,7 @@ def test_joint_scope_approval_repeat_disputes_and_blind_thread(lab):
 
 
 def test_transfer_limit_and_protected_public_projection(lab):
-    _,_,req,member=lab
+    _,db,req,member=lab
     normal=member()
     base=f"/api/officer/incidents/{normal['code']}"
     task=req("POST",base+"/dispatch","central",json={"department_id":"D002","instructions":"Synthetic area inspection."}).json()["orders"][0]["id"]
@@ -167,6 +167,17 @@ def test_transfer_limit_and_protected_public_projection(lab):
     path=f"/api/officer/incidents/{protected['code']}"
     req("GET",path,"central",403)
     req("GET",path,"protected_central")
+    queue = req("GET", "/api/officer/incidents/sensitive-disputes", "central",
+                params={"search": protected["gid"]}).json()["incidents"]
+    assert queue[0]["incident_code"] == protected["code"] and "trace_url" not in queue[0]
+    restricted = req("GET", path, "central", params={"review_summary": "true"}).json()
+    assert restricted["restricted_review"] and not restricted["members"] and not restricted["attachments"]
+    req("POST", path+"/dispatch", "central", 403,
+        json={"department_id":"D002","instructions":"Should not be sent."})
+    assigned = req("POST", path+"/dispatch", "central",
+                   json={"department_id":"D020","instructions":"Redacted coordination."}).json()["orders"][0]
+    assert assigned["department_id"] == "D020"
+    assert db.execute("SELECT is_redacted FROM incident_work_orders WHERE id=%s", (assigned["id"],)).fetchone()["is_redacted"]
     public=req("GET",f"/api/grievances/{protected['gid']}").json()
     assert public["category_id"] is None and public["scrubbed_summary"] is None and public["resolution_photos"]==[]
     private=req("POST",f"/api/grievances/{protected['gid']}/private-status",json={"receipt_token":protected["receipt"]}).json()
@@ -360,10 +371,12 @@ def test_demo_publish_never_exposes_unapproved_incident_members(lab, monkeypatch
     with TestClient(app) as client:
         root = "/api/public/ai-logs/"
         rows = client.get(root + "recent").json()["grievances"]
-        assert [row["grievance_code"] for row in rows] == [published["gid"]]
+        assert {row["grievance_code"] for row in rows} == {published["gid"],mixed["gid"]}
         assert client.get(root + published["code"]).status_code == 200
         assert client.get(root + private["gid"]).status_code == 404
-        assert client.get(root + mixed["gid"]).status_code == 404
+        mixed_log = client.get(root + mixed["gid"])
+        assert mixed_log.status_code == 200
+        assert mixed_log.json()["grievance"]["incident_code"] is None
     req("GET", f"/api/officer/incidents/{private['code']}", "central")
     req("GET", f"/api/officer/incidents/{private['code']}", "water", 403)
 
@@ -495,7 +508,7 @@ def test_citizen_can_send_uncertain_location_to_addressal(lab):
     }).json()
     path = f"/api/intake/session/{draft['draft_id']}"
     params = {"stream_token": draft["stream_token"]}
-    assert "location_spot" in draft["missing_required_fields"]
+    assert {"location_spot", "broad_location_locality"} & set(draft["missing_required_fields"])
     req("POST", path + "/confirm", code=409, params=params)
     review = req("POST", path + "/location-review", params=params).json()
     assert review["status"] == "AWAITING_CONFIRM" and review["needs_location_triage"]
@@ -549,3 +562,135 @@ def test_overdue_verification_can_move_to_manually_approved_work(lab):
     assert detail["incident"]["status"] == "READY_FOR_CENTRAL_APPROVAL"
     req("POST", incident + "/approve-resolve", "central", json=note)
     assert req("GET", f"/api/grievances/{case['gid']}").json()["status"] == "RESOLVED_PENDING_ACK"
+
+
+def test_related_incident_link_is_audited_and_leaves_receipts_in_place(lab):
+    _, db, req, member = lab
+    first, second, protected = member(), member(), member(sensitive=True)
+    route = f"/api/officer/incidents/{first['code']}/related-incidents"
+    payload = {"incident_code": second["code"], "reason": "Reports were confirmed to describe the same field location."}
+    req("POST", route, "water", 403, json=payload)
+    req("POST", route, "central", json=payload)
+    req("POST", f"/api/officer/incidents/{second['code']}/related-incidents", "central",
+        json={**payload, "incident_code": first["code"]})
+    req("POST", route, "protected_central", 409, json={**payload, "incident_code": protected["code"]})
+    detail = req("GET", f"/api/officer/incidents/{first['code']}", "central").json()
+    assert [item["incident_code"] for item in detail["related_incidents"]] == [second["code"]]
+    assert [item["grievance_id"] for item in detail["members"]] == [first["gid"]]
+    assert sum(item["action"] == "officer.incident_related_link" for item in detail["audit"]) == 1
+
+
+def test_protected_completion_requires_designated_reviewer(lab):
+    _, db, req, member = lab
+    case = member(sensitive=True)
+    incident = f"/api/officer/incidents/{case['code']}"
+    assigned = req("POST", incident + "/dispatch", "central", json={
+        "department_id": "D020", "instructions": "Synthetic confidential review.",
+    }).json()["orders"][0]
+    # Stand in for the coordination team's completed work. This test exercises
+    # the central authorization and citizen acknowledgement boundaries.
+    db.execute("UPDATE incident_work_orders SET status='WORK_COMPLETED' WHERE id=%s", (assigned["id"],))
+    db.commit()
+    note = {"completion_note": "The designated reviewer confirmed the synthetic outcome."}
+    req("POST", incident + "/approve-resolve", "central", 403, json=note)
+    req("POST", incident + "/approve-resolve", "protected_central", json=note)
+    state = req("POST", f"/api/grievances/{case['gid']}/private-status",
+                json={"receipt_token": case["receipt"]}).json()
+    assert state["status"] == "RESOLVED_PENDING_ACK"
+    closed = req("POST", f"/api/grievances/{case['gid']}/feedback",
+                 json={"decision": "CONFIRM", "receipt_token": case["receipt"]}).json()
+    assert closed["status"] == "CLOSED"
+
+
+def test_website_contact_snapshot_only_reaches_the_assigned_officer(lab):
+    api, db, req, _ = lab
+    email = f"contact-{uuid.uuid4().hex}@example.test"
+    password = "LocalTesting123"
+    name, mobile = "Contact Fixture", "+919810123456"
+    req("POST", "/api/citizen/signup/web", json={
+        "email": email, "password": password, "full_name": name, "mobile_number": mobile,
+    })
+    signed_in = req("POST", "/api/citizen/login", json={"email": email, "password": password}).json()["token"]
+
+    def file_case(*, authenticated, confidential=False):
+        headers = {"Authorization": f"Bearer {signed_in}"} if authenticated else {}
+        draft = api.post("/api/intake/session/start", headers=headers, json={
+            "channel": "WEB", "message_id": str(uuid.uuid4()),
+            "text": "Water pipe leaking near the central bus stand in Nanded taluka for 2 days.",
+            "privacy_requested": confidential,
+        }).json()
+        path = f"/api/intake/session/{draft['draft_id']}"
+        params = {"stream_token": draft["stream_token"]}
+        if draft["status"] != "AWAITING_CONFIRM":
+            req("POST", path + "/attachments/skip", params=params)
+        return req("POST", path + "/confirm", params=params).json()["grievance_id"]
+
+    normal, masked, guest = file_case(authenticated=True), file_case(authenticated=True, confidential=True), file_case(authenticated=False)
+    contacts = db.execute(
+        "SELECT * FROM grievance_citizen_contacts WHERE grievance_id=ANY(%s)", ([normal, masked, guest],),
+    ).fetchall()
+    assert contacts == [{"grievance_id": normal, "full_name": name, "mobile_number": mobile}]
+    for gid in (normal, masked, guest):
+        public = req("GET", f"/api/grievances/{gid}").text
+        assert name not in public and mobile not in public
+        assert not db.execute(
+            """SELECT 1 FROM outbox_events WHERE aggregate_id=%s
+               AND (position(%s in payload::text)>0 OR position(%s in payload::text)>0)""",
+            (gid, name, mobile),
+        ).fetchone()
+    # Exercise the genuine assignment route while keeping this test independent
+    # of enrichment/model configuration and the background work queue.
+    incident = db.execute(
+        """UPDATE incidents SET status='IN_REVIEW',routing_lane='HUMAN_QUEUE'
+           WHERE incident_id=(SELECT incident_id FROM grievances WHERE grievance_id=%s)
+           RETURNING incident_code,incident_id""", (normal,),
+    ).fetchone()
+    db.commit()
+    detail_url = f"/api/officer/incidents/{incident['incident_code']}"
+    assert name not in req("GET", detail_url, "central").text
+    work = req("POST", detail_url + "/dispatch", "central", json={
+        "department_id": "D002", "instructions": "Check the leak by the bus stand.",
+    }).json()["orders"][0]["id"]
+    work_url = f"/api/officer/work-orders/{work}"
+    assigned = req("GET", work_url, "water")
+    assert assigned.headers["Cache-Control"] == "private, no-store"
+    assert assigned.json()["citizen_contacts"] == [{
+        "grievance_id": normal, "state": "AVAILABLE", "full_name": name, "mobile_number": mobile,
+    }]
+    req("GET", work_url, "roads", 403)
+    # Later policy or triage protection must hide previously captured contacts.
+    db.execute("UPDATE grievances SET identity_hiding=true WHERE grievance_id=%s", (normal,))
+    db.commit()
+    protected = req("GET", work_url, "water")
+    assert protected.json()["citizen_contacts"][0]["state"] == "WITHHELD"
+    assert name not in protected.text and mobile not in protected.text
+
+
+def test_grouped_policy_handoff_updates_new_member_without_enqueuing_planner(lab, monkeypatch):
+    from nivaran_catalog import live_policy
+    from services.tools import policy, policy_runtime
+
+    _, db, _, member = lab
+    parent = member()
+    incoming = member(parent=parent["id"])
+    monkeypatch.setattr(live_policy, "enabled", lambda: True)
+    monkeypatch.setattr(policy_runtime, "assert_incident_current", lambda *_: False)
+
+    db.execute("UPDATE grievances SET status='SUBMITTED',routing_reason_code=NULL WHERE grievance_id=%s",
+               (incoming["gid"],))
+    row = db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE", (parent["id"],)).fetchone()
+    assert policy.route(db, row)
+    state = db.execute("""
+        SELECT status,routing_lane,routing_reason_code FROM grievances WHERE grievance_id=%s
+    """, (incoming["gid"],)).fetchone()
+    assert state == {"status": "IN_REVIEW", "routing_lane": "HUMAN_QUEUE", "routing_reason_code": "INCIDENT_POLICY_REVIEW"}
+    assert not db.execute(
+        "SELECT 1 FROM outbox_events WHERE aggregate_id=%s AND event_type='INCIDENT_PLANNER_REQUESTED'",
+        (str(parent["id"]),),
+    ).fetchone()
+    assert policy.route(db, row)
+    audits = db.execute(
+        """SELECT reason_code FROM audit_logs WHERE grievance_id=%s AND action='comp3.routed'""",
+        (incoming["gid"],),
+    ).fetchall()
+    assert audits == [{"reason_code": "INCIDENT_POLICY_REVIEW"}]

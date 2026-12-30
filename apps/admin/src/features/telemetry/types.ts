@@ -21,7 +21,10 @@ export interface TelemetryEvent {
   dispatch_status: string | null
 }
 
+export type NextActor = "ADDRESSAL" | "AGENT_1" | "DEPARTMENT" | "JUDGE" | "CITIZEN"
+
 export interface CaseContext {
+  next_actor?: NextActor | null
   id: string
   incident_id: string | null
   status: string

@@ -25,6 +25,8 @@ HUMAN_REASONS: dict[str, str] = {
     "LLM_TIMEOUT": "the AI service did not answer in time, so it was passed to an officer to avoid delay",
     "LOW_CONFIDENCE": "the AI was not confident enough to act on it alone",
     "DEGRADED_VECTOR": "similar past cases could not be checked, so AI may not act alone",
+    "INCIDENT_POLICY_REVIEW": "one or more complaints in the shared incident require Addressal review",
+    "INCIDENT_HUMAN_REVIEW": "the shared incident is already with Addressal",
     "DEGRADED_POLICY": "the policy for this category could not be checked, so AI may not act alone",
     "DISPUTE_REOPEN": "the citizen said the problem was not fixed",
     "PARTIAL_SATISFACTION": "the citizen said the problem was only partly fixed",

@@ -94,13 +94,19 @@ def _route_rows(conn, rows) -> int:
                 record = dict(zip(cols, record))
         if incident_mode and record.get("incident_id") and os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
             from psycopg.rows import dict_row
-            from services.tools.policy import route
+            from services.tools.policy import inherit_work_stage, route
 
             with conn.cursor(row_factory=dict_row) as cursor:
                 parent = cursor.execute(
                     "SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE", (record["incident_id"],),
                 ).fetchone()
-                if not parent or parent["status"] not in ("OPEN", "IN_REVIEW", "REOPENED") or route(cursor, parent):
+                routed = True
+                if parent:
+                    if parent["status"] in ("OPEN", "IN_REVIEW", "REOPENED"):
+                        routed = route(cursor, parent)
+                    else:
+                        inherit_work_stage(cursor, parent)
+                if routed:
                     cursor.execute("UPDATE outbox_events SET status='SENT',sent_at=now() WHERE event_id=%s", (event_id,))
                     processed += 1
             continue

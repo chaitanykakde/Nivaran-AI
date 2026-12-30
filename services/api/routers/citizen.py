@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request
@@ -78,6 +79,11 @@ class SignupRequest(BaseModel):
     password: str
 
 
+class WebsiteSignupRequest(SignupRequest):
+    full_name: str = Field(max_length=120)
+    mobile_number: str = Field(max_length=32)
+
+
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str
@@ -111,11 +117,37 @@ class ClaimRequest(BaseModel):
 @router.post("/signup")
 def signup(req: SignupRequest, request: Request) -> dict:
     enforce_rate_limit("signup", request)
+    return _create_account(req)
+
+
+@router.post("/signup/web")
+def signup_web(req: WebsiteSignupRequest, request: Request) -> dict:
+    enforce_rate_limit("signup", request)
+    full_name = " ".join(req.full_name.split())
+    if not any(char.isalpha() for char in full_name) or any(
+        unicodedata.category(char).startswith("C") for char in full_name
+    ):
+        raise DraftServiceError("Enter your full name", 422)
+    mobile = re.sub(r"[ ().-]", "", req.mobile_number.strip())
+    if re.fullmatch(r"[6-9][0-9]{9}", mobile):
+        mobile = "+91" + mobile
+    elif re.fullmatch(r"91[6-9][0-9]{9}", mobile):
+        mobile = "+" + mobile
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", mobile) or (
+        mobile.startswith("+91") and not re.fullmatch(r"\+91[6-9][0-9]{9}", mobile)
+    ):
+        raise DraftServiceError("Enter a valid mobile number with its country code if needed", 422)
+    return _create_account(req, full_name=full_name, mobile_number=mobile)
+
+
+def _create_account(
+    req: SignupRequest, *, full_name: str | None = None, mobile_number: str | None = None,
+) -> dict:
     email = _validate_email(req.email)
     _validate_password(req.password)
     store = get_citizen_store()
     try:
-        account = store.create(email, hash_password(req.password))
+        account = store.create(email, hash_password(req.password), full_name=full_name, mobile_number=mobile_number)
     except ValueError:
         # Explicit for signup so the client can prompt "log in instead".
         raise DraftServiceError("An account with that email already exists", 409)

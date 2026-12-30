@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from time import monotonic
+from urllib.parse import parse_qs, urlsplit
+
+from nivaran_catalog.usage import error_status, record_usage_event
 
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
@@ -67,9 +72,14 @@ async def speech_to_text_live(ws: WebSocket):
         return
 
     language_hint = ws.query_params.get("language_hint")
+    endpoint = live_listen_url(language_hint, container_audio=ws.query_params.get("format") == "container")
+    model = parse_qs(urlsplit(endpoint).query).get("model", ["UNKNOWN_MODEL"])[0]
+    started = monotonic()
+    duration = None
+    outcome = "SUCCESS"
     try:
         async with websockets.connect(
-            live_listen_url(language_hint, container_audio=ws.query_params.get("format") == "container"),
+            endpoint,
             additional_headers={"Authorization": f"Token {api_key()}"},
             max_size=2_000_000,
             ping_interval=20,
@@ -103,7 +113,16 @@ async def speech_to_text_live(ws: WebSocket):
                         pass
 
             async def deepgram_to_client() -> None:
+                nonlocal duration, outcome
                 async for raw in dg:
+                    try:
+                        payload = json.loads(raw)
+                        if payload.get("type") == "Metadata":
+                            duration = payload.get("duration")
+                        elif payload.get("type") == "Error":
+                            outcome = "ERROR"
+                    except (ValueError, TypeError, AttributeError):
+                        pass
                     event = parse_live_event(raw, language_hint)
                     if event is None:
                         continue
@@ -115,6 +134,7 @@ async def speech_to_text_live(ws: WebSocket):
                 await asyncio.wait({client_task, dg_task}, return_when=asyncio.FIRST_COMPLETED)
                 if not finishing.is_set() and not client_task.done():
                     # An upstream disconnect ends the live attempt. The browser retains the recording for retry.
+                    outcome = "ERROR"
                     await dg_task
                     await ws.send_json({"type": "error", "detail": "Live speech disconnected."})
                 else:
@@ -127,12 +147,14 @@ async def speech_to_text_live(ws: WebSocket):
                         task.cancel()
                 await asyncio.gather(client_task, dg_task, return_exceptions=True)
 
-    except Exception:
+    except Exception as exc:
+        outcome = error_status(exc)
         try:
             await ws.send_json({"type": "error", "detail": "Could not start live speech."})
         except Exception:
             pass
     finally:
+        record_usage_event("STT", "deepgram", model, started, seconds=duration, status=outcome)
         try:
             await ws.close()
         except Exception:

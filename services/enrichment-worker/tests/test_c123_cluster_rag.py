@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+
+import pytest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -205,3 +207,41 @@ def test_routing_sibling_does_not_inherit_dispute_reopen():
     spec.loader.exec_module(mod)
     assert "DISPUTE_REOPEN" in mod._NON_INHERITABLE_REASONS
     assert "PROOF_REQUIRED" in mod._NON_INHERITABLE_REASONS
+
+
+@pytest.mark.parametrize(("old_place", "cosine", "isolated", "expected"), [
+    ("Shivaji statue", 0.96, False, "POST_CLOSURE_SPIKE"),
+    ("Shivaji statue", 0.68, False, "CREATED_NEW"),
+    ("Civil Hospital", 0.96, False, "CREATED_NEW"),
+    ("Shivaji statue", 0.96, True, "CREATED_NEW"),
+])
+def test_repeat_pothole_after_closure(old_place, cosine, isolated, expected):
+    now = datetime.now(timezone.utc)
+    old = IncidentCandidate(
+        incident_id="previous", incident_code="INC-2026-000094", taluka_id="T015",
+        category_id="C001", status="CLOSED", centroid=_unit_at_cosine(cosine),
+        created_at=now, resolved_at=now, locality=old_place, is_private_isolated=isolated,
+    )
+    result = decide_cluster(
+        taluka_id="T015", category_id="C001", vector=[1.0, 0.0], occurred_at=now,
+        active=[], recently_resolved=[old], sensitive=False, identity_hiding=False,
+        locality="Shivaji statue",
+    )
+    assert result.reason_code == expected
+
+
+def test_close_repeat_prefers_the_right_ward_over_near_identical_active_text():
+    now = datetime.now(timezone.utc)
+    props = dict(taluka_id="T015", category_id="C001", created_at=now)
+    active = IncidentCandidate("active", "INC-2026-000200", status="OPEN", centroid=[1., 0.],
+                               locality="Vishnupuri Ward 4", **props)
+    closed = IncidentCandidate("closed", "INC-2026-000199", status="CLOSED", centroid=_unit_at_cosine(.91),
+                               resolved_at=now, locality="Vishnupuri Ward 6", **props)
+    decision = decide_cluster(
+        taluka_id="T015", category_id="C001", vector=[1., 0.], occurred_at=now,
+        active=[active], recently_resolved=[closed], locality="Vishnupuri प्रभाग ६",
+        sensitive=False, identity_hiding=False,
+    )
+    assert places_conflict(active.locality, "Vishnupuri प्रभाग ६")
+    assert not places_conflict(closed.locality, "Vishnupuri प्रभाग ६")
+    assert (decision.action, decision.incident_id) == ("POST_CLOSURE_SPIKE", "closed")

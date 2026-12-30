@@ -42,8 +42,13 @@ export default function EvaluatorTelemetry() {
   const cursor = currentReplay?.cursor
   const visible = useMemo(() => (events ?? []).slice(0, cursor), [events, cursor])
   const lastResponse = [...visible].reverse().find(event => event.kind.startsWith('grievance.feedback.') || event.kind === 'officer.incident_resolution_reopened')
-  const flow = useMemo(() => workflow(visible, entry?.context.shielded ?? false, currentReplay ? null : entry?.context.status),
-    [visible, entry?.context.shielded, entry?.context.status, currentReplay])
+  const confirmed = selected.startsWith('INC-')
+    ? currentReplay
+      ? entry?.context.status === 'CLOSED' && cursor === count
+      : entry?.context.status === 'CLOSED'
+    : lastResponse?.kind === 'grievance.feedback.confirm'
+  const flow = useMemo(() => workflow(visible, entry?.context.shielded ?? false, currentReplay ? null : entry?.context.status, currentReplay ? null : entry?.context.next_actor),
+    [visible, entry?.context.shielded, entry?.context.status, entry?.context.next_actor, currentReplay])
   function select(value: string) {
     setFollowing(false)
     setReplay(undefined)
@@ -71,7 +76,7 @@ export default function EvaluatorTelemetry() {
     <form className="telemetry-search" aria-label="Find a workflow" onSubmit={event => {
       event.preventDefault()
       const value = query.trim().replace(/^#/, '').toUpperCase()
-      if (!/^(?:(?:GRV|INC)-\d{4}-\d{1,10}|ANON-[A-F0-9]{32})$/.test(value)) {
+      if (!/^(?:GRV-\d{4}-\d{1,10}|INC-\d{4}-(?:\d{1,10}|D\d{1,9})|ANON-[A-F0-9]{32})$/.test(value)) {
         setSearchError('Enter a complaint or incident number, such as GRV-2026-000076.')
         return
       }
@@ -108,7 +113,7 @@ export default function EvaluatorTelemetry() {
         {currentReplay && <button type="button" onClick={() => setReplay(undefined)}>Jump to live</button>}
       </div>}
       <div className="telemetry-hud">
-        <WorkflowGraph {...flow} addressalReview={flow.addressalReview || (!currentReplay && entry.context.status === 'READY_FOR_CENTRAL_APPROVAL')} confirmed={lastResponse?.kind === 'grievance.feedback.confirm'} filterStage={filterStage}
+        <WorkflowGraph {...flow} addressalReview={flow.addressalReview || (!currentReplay && ['READY_FOR_CENTRAL_APPROVAL', 'WORK_COMPLETED'].includes(entry.context.status))} confirmed={confirmed} filterStage={filterStage}
           onFilter={stage => filterByStage(filterStage === stage ? '' : stage)} />
         <OperationsFeed key={selected} events={visible} replay={!!currentReplay}
           stage={filterStage} onStage={filterByStage} />

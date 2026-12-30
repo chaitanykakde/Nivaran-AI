@@ -218,8 +218,8 @@ export class CitizenApi {
       { auth: true },
     );
   }
-  async login(email: string, password: string, create = false) {
-    if (create) await this.request("/api/citizen/signup", { email, password });
+  async login(email: string, password: string, contact?: { full_name: string; mobile_number: string }) {
+    if (contact) await this.request("/api/citizen/signup/web", { email, password, ...contact }, { auth: false });
     const account = await this.request<Account>("/api/citizen/login", {
       email,
       password,

@@ -21,7 +21,6 @@ import {
   ArrowUp,
   Mic,
   Square,
-  LoaderCircle,
   MapPin,
   ImagePlus,
   ShieldCheck,
@@ -46,6 +45,7 @@ import { Lang, translator, local } from "./i18n";
 import { Notice, useTask, readStore, saveStore, readable } from "./shared";
 import ReplyPlayback from "./ReplyPlayback";
 import { useDictation } from "./useDictation";
+import { AIActionCard, AIAttachment, AIChatComposer, AIMessage, AISendButton, AIThinkingIndicator, VoiceWave } from "./components/ui/AIChat";
 import { clearSavedDraft, readSavedDraft, saveDraft, Turn } from "./savedDraft";
 type PhotoUpload = {
   file: File;
@@ -72,7 +72,7 @@ function PendingPhoto({
     return () => URL.revokeObjectURL(url);
   }, [file]);
   return (
-    <figure>
+    <AIAttachment>
       {preview && <img src={preview} alt={file.name} />}
       {state === "uploading" ? (
         <figcaption role="status">
@@ -108,7 +108,7 @@ function PendingPhoto({
           </figcaption>
         </>
       )}
-    </figure>
+    </AIAttachment>
   );
 }
 type LocationFailure =
@@ -116,6 +116,10 @@ type LocationFailure =
   | "locationUnsupported"
   | "locationUnavailable"
   | "locationTimeout";
+
+function needsExactLocation(fields?: string[] | null) {
+  return fields?.some(field => field === "location_spot" || field === "broad_location_locality") ?? false;
+}
 
 export default function Report({
   lang,
@@ -163,9 +167,7 @@ export default function Report({
   const [stage, setStage] = useState("");
   const stopLocating = useRef<(() => void) | null>(null);
   const chatRequest = useRef<AbortController | null>(null);
-  const [sendingVoice, setSendingVoice] = useState(false);
-  const sendAfterCapture = useRef(false);
-  const resumeAfterVoice = useRef(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const source = useRef<{
     language: Lang;
     source: "server_stt" | "client_stt";
@@ -185,9 +187,7 @@ export default function Report({
   useEffect(() => {
     if (!visible) {
       chatRequest.current?.abort();
-      sendAfterCapture.current = false;
       if (listening) voice.cancel();
-      setSendingVoice(false);
     }
   }, [visible]);
   useEffect(
@@ -245,7 +245,7 @@ export default function Report({
           : shown,
       );
       if (current.google_address_suggestion) {
-        if (current.missing_required_fields?.includes("location_spot"))
+        if (needsExactLocation(current.missing_required_fields))
           setShowLocation(true);
         else setConfirmedMapAddress(current.google_address_suggestion);
       }
@@ -286,7 +286,7 @@ export default function Report({
       updated.draft_card.latitude !== draft?.draft_card.latitude ||
       updated.draft_card.longitude !== draft?.draft_card.longitude ||
       updated.draft_card.address ||
-      updated.missing_required_fields?.includes("location_spot")
+      needsExactLocation(updated.missing_required_fields)
     ) {
       setConfirmedMapAddress(null);
     }
@@ -428,19 +428,10 @@ export default function Report({
     });
   }
   function submitComposer() {
-    if (task.busy || sendAfterCapture.current || voice.phase === "starting")
-      return;
-    if (voice.phase === "recording" || voice.phase === "transcribing") {
-      sendAfterCapture.current = true;
-      setSendingVoice(true);
-      if (voice.phase === "recording") voice.stop();
-      return;
-    }
+    if (task.busy || voice.phase !== "idle") return;
     void send(text);
   }
   function cancelDictation() {
-    sendAfterCapture.current = false;
-    setSendingVoice(false);
     voice.cancel();
     composer.current?.focus();
   }
@@ -520,20 +511,9 @@ export default function Report({
         const combined = [original.trim(), transcript.trim()]
           .filter(Boolean)
           .join(" ");
-        if (sendAfterCapture.current) {
-          resumeAfterVoice.current = true;
-          void send(combined);
-        } else {
-          setText(combined);
-        }
+        setText(combined);
       },
-      () => {
-        sendAfterCapture.current = false;
-        setSendingVoice(false);
-        if (resumeAfterVoice.current) voice.clearNotice();
-        else requestAnimationFrame(() => composer.current?.focus());
-        resumeAfterVoice.current = false;
-      },
+      () => requestAnimationFrame(() => composer.current?.focus()),
     );
   }
   function locate() {
@@ -585,7 +565,7 @@ export default function Report({
         });
         apply(result);
         if (
-          result.missing_required_fields?.includes("location_spot") &&
+          needsExactLocation(result.missing_required_fields) &&
           result.draft_card.broad_location_taluka &&
           result.ui_actions?.some(
             (action) =>
@@ -825,7 +805,7 @@ export default function Report({
             aria-relevant="additions text"
           >
             {turns.map((turn, i) => (
-              <div key={i} className={`bubble ${turn.user ? "user" : "agent"}`}>
+              <AIMessage key={i} className={`bubble ${turn.user ? "user" : "agent"}`}>
                 <div className="bubble-caption">
                   {turn.user ? (
                     <UserRound size={14} />
@@ -845,20 +825,14 @@ export default function Report({
                 </div>
                 <p>{turn.text}</p>
                 {!turn.user && <ReplyPlayback text={turn.text} lang={lang} />}
-              </div>
+              </AIMessage>
             ))}
             {sending && (
               <div role="status" className="bubble agent pending">
                 {streamedReply ? (
                   <p>{streamedReply}</p>
                 ) : (
-                  <p>
-                    <span className="typing-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>{" "}
-                    <span>
+                  <AIThinkingIndicator>
                       {stage === "checking"
                         ? local(
                             lang,
@@ -886,8 +860,7 @@ export default function Report({
                                 "आपका संदेश पढ़ा जा रहा है…",
                                 "तुमचा संदेश वाचत आहे…",
                               )}
-                    </span>
-                  </p>
+                    </AIThinkingIndicator>
                 )}
               </div>
             )}
@@ -917,9 +890,9 @@ export default function Report({
           {draft && !receipt && (
             <>
               {locationAction && (
-                <section
+                <AIActionCard
                   className="intake-action"
-                  aria-label="Location requested"
+                  label="Location requested"
                 >
                   <div className="intake-action-heading">
                     <MapPin size={18} />
@@ -958,9 +931,7 @@ export default function Report({
                       </button>
                     )}
                     {draft.draft_card.broad_location_taluka &&
-                      draft.missing_required_fields?.includes(
-                        "location_spot",
-                      ) && (
+                      needsExactLocation(draft.missing_required_fields) && (
                         <button
                           type="button"
                           className="text-button"
@@ -1041,12 +1012,12 @@ export default function Report({
                       onSave={saveLocation}
                     />
                   )}
-                </section>
+                </AIActionCard>
               )}
               {draft.attachments?.length ? (
                 <div className="attachments">
                   {draft.attachments.map((a, i) => (
-                    <figure key={a.attachment_id || a.id || i}>
+                    <AIAttachment key={a.attachment_id || a.id || i}>
                       <img
                         src={api.attachment(
                           a.preview_url || a.preview_path || "",
@@ -1073,12 +1044,12 @@ export default function Report({
                       >
                         <X size={16} />
                       </button>
-                    </figure>
+                    </AIAttachment>
                   ))}
                 </div>
               ) : null}
               {photoAction && (
-                <section className="intake-action" aria-label="Optional photos">
+                <AIActionCard className="intake-action" label="Optional photos">
                   <div className="intake-action-heading">
                     <ImagePlus size={18} />
                     <h2>
@@ -1148,12 +1119,12 @@ export default function Report({
                       </button>
                     )}
                   </div>
-                </section>
+                </AIActionCard>
               )}
             </>
           )}
           {reviewing && !receipt && draft && (
-            <section className="review-card">
+            <AIActionCard className="review-card">
               <div className="section-heading">
                 <h2>{t("review")}</h2>
                 <span className="badge">
@@ -1269,10 +1240,10 @@ export default function Report({
                   {t("edit")}
                 </button>
               </div>
-            </section>
+            </AIActionCard>
           )}
           {receipt && (
-            <section className="receipt-card" role="status">
+            <AIActionCard className="receipt-card" role="status">
               <div className="receipt-header">
                 <div className="receipt-badge" aria-hidden="true">
                   <Check size={20} strokeWidth={2.5} />
@@ -1299,12 +1270,13 @@ export default function Report({
                   onClick={() =>
                     void task.run(async () => {
                       await navigator.clipboard.writeText(receipt.grievance_id);
+                      setCopiedId(receipt.grievance_id);
                       setMessage("Reference number copied.");
                     })
                   }
                 >
-                  <Copy size={16} />
-                  Copy ID
+                  {copiedId === receipt.grievance_id ? <Check size={16} className="ai-copy-check"/> : <Copy size={16}/>}
+                  {copiedId === receipt.grievance_id ? "Copied" : "Copy ID"}
                 </button>
                 <button className="button secondary" onClick={saveReceipt}>
                   <Download size={16} />
@@ -1315,7 +1287,7 @@ export default function Report({
                   {t("newReport")}
                 </button>
               </div>
-            </section>
+            </AIActionCard>
           )}
           {task.error && (
             <Notice>
@@ -1331,8 +1303,7 @@ export default function Report({
           <div ref={thread} />
         </div>
         {!receipt && (
-          <form
-            className="composer"
+          <AIChatComposer
             onDragOver={(event) => {
               if (event.dataTransfer.types.includes("Files"))
                 event.preventDefault();
@@ -1476,69 +1447,18 @@ export default function Report({
                     {t("cancel")}
                   </button>
                 )}
-                {voice.phase === "recording" && (
-                  <span className="voice-meter" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                )}
+                {voice.phase === "recording" && <VoiceWave level={voice.audioLevel}/>}
               </div>
-              <button
-                className="button primary composer-send"
-                aria-label={t("send")}
-                title={
-                  listening
-                    ? local(
-                        lang,
-                        "Finish recording and send",
-                        "रिकॉर्डिंग पूरी करके भेजें",
-                        "रेकॉर्डिंग पूर्ण करून पाठवा",
-                      )
-                    : t("send")
-                }
-                disabled={
-                  task.busy ||
-                  sendingVoice ||
-                  voice.phase === "starting" ||
-                  (!listening && !text.trim())
-                }
-              >
-                {sendingVoice ? (
-                  <LoaderCircle className="voice-spinner" size={17} />
-                ) : (
-                  <ArrowUp size={17} />
-                )}
-                <span>
-                  {listening
-                    ? local(lang, "Finish & send", "पूरा कर भेजें", "पूर्ण करून पाठवा")
-                    : local(lang, "Send", "भेजें", "पाठवा")}
-                </span>
-              </button>
+              <AISendButton className="button primary composer-send" aria-label={t("send")} title={t("send")}
+                disabled={task.busy || listening || !text.trim()}>
+                <ArrowUp size={17}/>
+                <span>{local(lang, "Send", "भेजें", "पाठवा")}</span>
+              </AISendButton>
             </div>
-            {(voice.notice || sendingVoice) && (
-              <p role="status" className="voice-status">
-                {sendingVoice
-                  ? local(
-                      lang,
-                      "Finishing your recording…",
-                      "रिकॉर्डिंग पूरी हो रही है…",
-                      "रेकॉर्डिंग पूर्ण होत आहे…",
-                    )
-                  : voice.notice}
-                {voice.phase === "recording" &&
-                  !sendingVoice &&
-                  ` ${local(
-                    lang,
-                    "Send when ready, or stop to review.",
-                    "तैयार होने पर भेजें, या जाँचने के लिए रोकें।",
-                    "तयार झाल्यावर पाठवा किंवा तपासण्यासाठी थांबा.",
-                  )}`}
-              </p>
-            )}
-          </form>
+            {voice.notice && <p role="status" className="voice-status">{voice.notice}
+              {voice.phase === "recording" && ` ${local(lang, "Stop to review your message.", "संदेश जाँचने के लिए रोकें।", "संदेश तपासण्यासाठी थांबा.")}`}
+            </p>}
+          </AIChatComposer>
         )}
       </section>
       {editing && draft && (

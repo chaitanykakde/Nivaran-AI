@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+from time import monotonic
 from dataclasses import dataclass
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
@@ -23,13 +24,14 @@ for extra in (
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-from incident_cluster import IncidentCandidate, decide_cluster, make_incident_code, update_centroid  # noqa: E402
+from incident_cluster import IncidentCandidate, decide_cluster, grouping_location, make_incident_code, update_centroid  # noqa: E402
 from embeddings import get_embedding_provider  # noqa: E402
 from nivaran_catalog.safety_tripwire import alleges_misconduct  # noqa: E402
 from nivaran_catalog.category_canonicalize import canonical_category_id  # noqa: E402
 from nivaran_catalog.pii_scrubber import embedding_text, scrub_text  # noqa: E402
 from nivaran_catalog.provider import CatalogProvider, load_catalog_from_db  # noqa: E402
 from nivaran_catalog.tracing import record_span  # noqa: E402
+from nivaran_catalog.usage import record_usage_event, usage_context
 from nivaran_db.locks import advisory_xact_lock  # noqa: E402
 from routing_policy import evaluate  # noqa: E402
 from tiered_rag import retrieve_tiered, to_pgvector_literal  # noqa: E402
@@ -143,19 +145,30 @@ class EnrichmentPipeline:
             and record.get("content_hash") == digest
             and record.get("embedding_version") == EMBEDDING_VERSION
         )
-        if skip_embed:
-            vector = _parse_vector(record.get("embedding"))
-        else:
-            try:
-                vector = (list(self._embed_cached(EMBEDDING_VERSION, embed_input))
-                          if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1" else self.embeddings.embed(embed_input))
-            except Exception:
-                logger.exception("embedding failed grievance_id=%s", gid)
-                conn.execute(
-                    "DELETE FROM processed_messages WHERE idempotency_key = %s",
-                    (idem,),
-                )
-                raise
+        with usage_context(grievance_id=gid, policy_version=(record.get("ext_metadata") or {}).get("policy_version")):
+            started = monotonic()
+            if skip_embed:
+                record_usage_event("EMBEDDING", "gemini", getattr(self.embeddings, "model", ""),
+                                   started, cache_hit=True)
+                vector = _parse_vector(record.get("embedding"))
+            else:
+                try:
+                    if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+                        # The LRU only calls the provider on cache misses.
+                        previous = self._embed_cached.cache_info().hits
+                        vector = list(self._embed_cached(EMBEDDING_VERSION, embed_input))
+                        if self._embed_cached.cache_info().hits > previous:
+                            record_usage_event("EMBEDDING", "gemini", getattr(self.embeddings, "model", ""),
+                                               started, cache_hit=True)
+                    else:
+                        vector = self.embeddings.embed(embed_input)
+                except Exception:
+                    logger.exception("embedding failed grievance_id=%s", gid)
+                    conn.execute(
+                        "DELETE FROM processed_messages WHERE idempotency_key = %s",
+                        (idem,),
+                    )
+                    raise
 
         metrics = None
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
@@ -208,7 +221,7 @@ class EnrichmentPipeline:
             sla_deadline=sla_deadline,
             sensitive=decision.sensitive,
             identity_hiding=decision.identity_hiding,
-            locality=record.get("nearby_landmark") or record.get("broad_location_locality"),
+            locality=grouping_location(record.get("nearby_landmark"), record.get("broad_location_locality"), record.get("address")),
             complaint_text=scrubbed,
             unmapped=unmapped,
             joint_work_order=bool(record.get("joint_work_order") or is_compound),
@@ -389,17 +402,19 @@ class EnrichmentPipeline:
             SELECT i.incident_id, i.incident_code, i.taluka_id, i.category_id, i.status,
                    i.centroid_embedding, i.created_at, i.resolved_at, i.is_private_isolated, i.member_count,
                    (
-                     SELECT COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''))
+                     SELECT COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''), NULLIF(TRIM(g.address), ''))
                      FROM grievances g
                      WHERE g.incident_id = i.incident_id
-                       AND COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), '')) IS NOT NULL
+                       AND COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''), NULLIF(TRIM(g.address), '')) IS NOT NULL
                      ORDER BY g.submitted_at ASC LIMIT 1
                    ) AS locality,
                    (
                      SELECT g.complaint_text FROM grievances g
                      WHERE g.incident_id = i.incident_id
                      ORDER BY g.submitted_at ASC LIMIT 1
-                   ) AS complaint_text
+                   ) AS complaint_text,
+                   (SELECT g.address FROM grievances g WHERE g.incident_id=i.incident_id
+                    ORDER BY g.submitted_at ASC LIMIT 1) AS grouping_address
             FROM incidents i
             WHERE i.taluka_id = %s AND i.category_id = %s
               AND NOT i.provisional AND i.ai_taken_over_at IS NULL
@@ -411,10 +426,19 @@ class EnrichmentPipeline:
         ).fetchall()
         resolved_rows = [] if unmapped else conn.execute(
             """
-            SELECT incident_id, incident_code, taluka_id, category_id, status,
-                   centroid_embedding, created_at, resolved_at, is_private_isolated, member_count
-            FROM incidents
-            WHERE taluka_id = %s AND category_id = %s
+            SELECT i.incident_id, i.incident_code, i.taluka_id, i.category_id, i.status,
+                   i.centroid_embedding, i.created_at, i.resolved_at, i.is_private_isolated, i.member_count,
+                   (
+                     SELECT COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''), NULLIF(TRIM(g.address), ''))
+                     FROM grievances g
+                     WHERE g.incident_id = i.incident_id
+                       AND COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''), NULLIF(TRIM(g.address), '')) IS NOT NULL
+                     ORDER BY g.submitted_at ASC LIMIT 1
+                   ) AS locality, NULL AS complaint_text,
+                   (SELECT g.address FROM grievances g WHERE g.incident_id=i.incident_id
+                    ORDER BY g.submitted_at ASC LIMIT 1) AS grouping_address
+            FROM incidents i
+            WHERE i.taluka_id = %s AND i.category_id = %s AND NOT i.is_private_isolated
               AND status IN ('RESOLVED', 'CLOSED') AND resolved_at IS NOT NULL
             ORDER BY resolved_at DESC
             LIMIT 20
@@ -430,6 +454,7 @@ class EnrichmentPipeline:
                 "member_count": row[9],
                 "locality": row[10] if len(row) > 10 else None,
                 "complaint_text": row[11] if len(row) > 11 else None,
+                "grouping_address": row[12] if len(row) > 12 else None,
             }
             return IncidentCandidate(
                 incident_id=str(data["incident_id"]),
@@ -441,7 +466,7 @@ class EnrichmentPipeline:
                 created_at=data["created_at"],
                 resolved_at=data["resolved_at"],
                 is_private_isolated=bool(data["is_private_isolated"]),
-                locality=data.get("locality"),
+                locality=grouping_location(data.get("locality"), None, data.get("grouping_address")),
                 complaint_text=data.get("complaint_text"),
             )
 
@@ -466,13 +491,17 @@ class EnrichmentPipeline:
         if decision.action == "ATTACH_ACTIVE" and decision.incident_id:
             row = conn.execute(
                 """SELECT i.member_count, i.centroid_embedding FROM incidents i
-                   WHERE i.incident_id=%s AND i.status IN ('OPEN','IN_REVIEW','PARTIALLY_RESOLVED','REOPENED')
-                     AND i.ai_taken_over_at IS NULL AND NOT EXISTS (
-                         SELECT 1 FROM incident_work_orders w WHERE w.incident_id=i.incident_id AND w.work_round=i.work_round
-                     ) FOR UPDATE""",
-                (decision.incident_id,),
+                   WHERE i.incident_id=%s AND i.taluka_id=%s AND i.category_id=%s
+                     AND i.status IN ('OPEN','IN_REVIEW','PARTIALLY_RESOLVED','REOPENED')
+                     AND NOT i.provisional AND NOT i.is_private_isolated
+                     AND i.ai_taken_over_at IS NULL FOR UPDATE""",
+                (decision.incident_id, taluka_id, category_id),
             ).fetchone()
-            if row:
+            if row and not conn.execute(
+                """SELECT 1 FROM incident_work_orders w JOIN incidents i USING (incident_id)
+                   WHERE i.incident_id=%s AND w.work_round=i.work_round LIMIT 1""",
+                (decision.incident_id,),
+            ).fetchone():
                 count = row[0] if not isinstance(row, dict) else row["member_count"]
                 centroid = _parse_vector(row[1] if not isinstance(row, dict) else row["centroid_embedding"])
                 new_centroid = update_centroid(centroid, vector, count) if vector else centroid
@@ -492,6 +521,7 @@ class EnrichmentPipeline:
                         (decision.incident_id,),
                     )
                 return decision.incident_code or "", decision.reason_code, decision.incident_id, meta
+            meta["cluster_decision"] = "CREATED_AFTER_CANDIDATE_CHANGED"
 
         seq_row = conn.execute("SELECT nextval('incident_code_seq') AS seq").fetchone()
         seq = seq_row["seq"] if isinstance(seq_row, dict) else seq_row[0]
@@ -518,7 +548,7 @@ class EnrichmentPipeline:
             ),
         ).fetchone()
         new_id = str(inserted[0] if not isinstance(inserted, dict) else inserted["incident_id"])
-        link_type = decision.reason_code
+        link_type = meta["cluster_decision"]
         if decision.action == "POST_CLOSURE_SPIKE" and decision.incident_id:
             conn.execute(
                 """

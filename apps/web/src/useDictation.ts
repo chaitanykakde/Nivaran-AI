@@ -34,6 +34,7 @@ export function useDictation() {
   const [phase, setPhase] = useState<
     "idle" | "starting" | "recording" | "transcribing"
   >("idle");
+  const [audioLevel, setAudioLevel] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [liveText, setLiveText] = useState("");
   const active = useRef(false);
@@ -98,13 +99,37 @@ export function useDictation() {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
         });
-        const release = () =>
-          stream.getTracks().forEach((track) => track.stop());
+        let stopMeter = () => {};
+        const release = () => {
+          stopMeter();
+          stream.getTracks().forEach(track => track.stop());
+        };
         if (!current()) {
           release();
           return;
         }
         try {
+          if (typeof AudioContext !== "undefined") {
+            try {
+              const meter = new AudioContext();
+              const analyser = meter.createAnalyser();
+              analyser.fftSize = 256;
+              meter.createMediaStreamSource(stream).connect(analyser);
+              const samples = new Float32Array(analyser.fftSize);
+              const timer = window.setInterval(() => {
+                analyser.getFloatTimeDomainData(samples);
+                const peak = samples.reduce((level, sample) => Math.max(level, Math.abs(sample)), 0);
+                if (current()) setAudioLevel(Math.min(1, peak * 2.5));
+              }, 90);
+              stopMeter = () => {
+                window.clearInterval(timer);
+                if (meter.state !== "closed") void meter.close().catch(() => {});
+                if (current()) setAudioLevel(null);
+              };
+            } catch {
+              // Metering is optional. Continue recording without amplitude data.
+            }
+          }
           const recorder = new MediaRecorder(stream, { mimeType: mime });
           const chunks: Blob[] = [];
           const live =
@@ -246,6 +271,7 @@ export function useDictation() {
     phase,
     notice,
     liveText,
+    audioLevel,
     clearNotice: () => setNotice(""),
     start,
     cancel,

@@ -15,6 +15,7 @@ from nivaran_contracts.telemetry import TelemetryEvent
 ACTIONS = {
     "draft.started": ("INTAKE", "Intake opened a draft."),
     "draft.clarified": ("INTAKE", "Intake evaluated the citizen's latest answer."),
+    "draft.location_review_requested": ("INTAKE", "The citizen requested help locating the incident."),
     "draft.location": ("INTAKE", "Intake recorded a location update."),
     "draft.attachments.done": ("INTAKE", "The citizen completed the evidence step."),
     "draft.attachments.skipped": ("INTAKE", "The citizen skipped optional evidence."),
@@ -26,6 +27,7 @@ ACTIONS = {
     "planner.degraded": ("PLANNER", "The Planner requires officer review."),
     "resolution.demo_directory_verified": ("OPERATIONS", "The authorized directory change passed read-back verification."),
     "officer.incident_transfer": ("PLANNER", "An Addressal Officer transferred the incident to a department for review."),
+    "officer.incident_related_link": ("ENRICHMENT", "Addressal linked two related incidents after review."),
     "officer.incident_dispatch": ("PLANNER", "An Addressal Officer selected a department and issued a work order."),
     "planner.notice_resolution": ("PLANNER", "The Planner applied a verified official notice."),
     "judge.evidence_precheck": ("JUDGE", "Evidence checks requested a revised submission."),
@@ -63,7 +65,7 @@ POLICY_RULES = set("""
     OFFICER_REQUIRED SAFETY_CRITICAL HUMAN_REVIEW DEGRADED_POLICY D020_FALLBACK
     AUTO_RESOLUTION_DISALLOWED POLICY_LOCK_IDENTITY_HIDING DISPUTE_REOPEN
     UNMAPPED_LOCATION_TRIAGE LLM_UNAVAILABLE MULTI_DEPT_COORDINATION MISCONDUCT_ALLEGATION
-    HUMAN_ACTION_REQUIRED PROOF_REQUIRED HUMAN_QUEUE_ROUTED
+    HUMAN_ACTION_REQUIRED PROOF_REQUIRED HUMAN_QUEUE_ROUTED INCIDENT_POLICY_REVIEW INCIDENT_HUMAN_REVIEW INCIDENT_STAGE_INHERITED
 """.split())
 VERDICTS = set("""
     AI_RESOLVER AI_AUTO HUMAN_OFFICER HUMAN_REVIEW AI_ELIGIBLE HUMAN_QUEUE AI_LANE
@@ -96,10 +98,33 @@ def reviewed_landmark(public_id):
     return None
 
 
-def unmasked_test_mode():
-    # Testing only. Both switches are required so protection stays the default.
-    return (os.getenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES") == "1"
-            and os.getenv("NIVARAN_TELEMETRY_UNMASK_TEST_CASES") == "1")
+def synthetic_ids():
+    if os.getenv("NIVARAN_TELEMETRY_UNMASK_TEST_CASES") != "1":
+        return set()
+    return {code for value in os.getenv("NIVARAN_TELEMETRY_UNMASK_SYNTHETIC_IDS", "").split(",")
+            if CODE.fullmatch(code := value.strip().upper()) and code.startswith("GRV-")}
+
+
+def published_demo_cases():
+    return {code for value in os.getenv("NIVARAN_PUBLIC_DEMO_CASE_IDS", "").split(",")
+            if CODE.fullmatch(code := value.strip().upper()) and code.startswith("GRV-")}
+
+
+def published_cases(db):
+    # Only the hackathon deployment opts into publishing every filed test case.
+    # The same safe projection and explicit revocations apply in both modes.
+    if os.getenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES") == "1":
+        allowed = {row["grievance_id"] for row in db.execute(
+            "SELECT grievance_id FROM grievances WHERE NOT is_historical"
+        ).fetchall()}
+    else:
+        allowed = set(published_demo_cases())
+    for row in db.execute("SELECT grievance_id, revoked_at FROM telemetry_publications").fetchall():
+        if row["revoked_at"] is None:
+            allowed.add(row["grievance_id"])
+        else:
+            allowed.discard(row["grievance_id"])
+    return sorted(allowed)
 
 
 def public_cases(db, allowed, case_id=None):
@@ -109,6 +134,10 @@ def public_cases(db, allowed, case_id=None):
         SELECT g.grievance_id,g.draft_id,g.incident_id,g.status AS grievance_status,
                g.submitted_at,g.updated_at,g.context_health,g.precedent_ids,
                i.incident_code,i.status AS incident_status,i.sla_deadline,
+               i.routing_lane,g.routing_lane AS grievance_lane,g.routing_reason_code,i.updated_at AS incident_updated_at,
+               EXISTS (SELECT 1 FROM incident_work_orders w WHERE w.incident_id=i.incident_id
+                       AND w.work_round=i.work_round AND w.status='PENDING_VERIFICATION') AS judge_pending,
+               COALESCE(i.is_private_isolated,false) AS isolated,
                t.taluka_name,
                (g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding
                 OR g.anon_relay_token IS NOT NULL OR COALESCE(i.is_private_isolated,false)
@@ -136,9 +165,9 @@ def public_cases(db, allowed, case_id=None):
                ))
         ORDER BY g.submitted_at DESC,g.grievance_id DESC
     """, (allowed, allowed, case_id, case_id, case_id, case_id, allowed, case_id, case_id)).fetchall()
-    unmasked = unmasked_test_mode()
+    unmasked = synthetic_ids()
     for row in rows:
-        if unmasked:
+        if row["grievance_id"] in unmasked:
             row["shield"] = False
             row["public_id"] = row["grievance_id"]
             continue
@@ -160,15 +189,41 @@ def public_cases(db, allowed, case_id=None):
     return rows
 
 
+def workflow_status(row, *, incident_visible):
+    status = row["grievance_status"]
+    if not incident_visible or status in {"CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK", "DISPUTED", "REOPENED"}:
+        return status
+    return row["incident_status"] or status
+
+
+def next_actor(status, lane, *, judge_pending=False):
+    if status in {"RESOLVED", "CLOSED"}:
+        return None
+    if status == "RESOLVED_PENDING_ACK":
+        return "CITIZEN"
+    if status in {"WAITING_ON_DEPT", "PARTIALLY_RESOLVED"}:
+        return "JUDGE" if judge_pending else "DEPARTMENT"
+    if status in {"READY_FOR_CENTRAL_APPROVAL", "WORK_COMPLETED", "DISPUTED", "REOPENED"}:
+        return "ADDRESSAL"
+    if lane == "HUMAN_QUEUE":
+        return "ADDRESSAL"
+    if lane == "AI_LANE":
+        return "AGENT_1"
+    return None
+
+
 def case_summary(row, rows):
     shield = row["shield"]
     members = sum(r["incident_id"] == row["incident_id"] for r in rows) if row["show_incident"] else None
-    status = ("READY_FOR_CENTRAL_APPROVAL" if row["show_incident"] and
-              row["incident_status"] == "READY_FOR_CENTRAL_APPROVAL" else row["grievance_status"])
+    status = workflow_status(row, incident_visible=row["show_incident"] or shield and row["isolated"])
+    lane = row["routing_lane"] if row["show_incident"] else row["grievance_lane"]
+    if shield and not lane:
+        lane = "HUMAN_QUEUE"
     return {
         "id": row["public_id"],
         "incident_id": row["incident_code"] if row["show_incident"] else None,
-        "status": "LOCKED" if shield else status,
+        "status": status,
+        "next_actor": next_actor(status, lane, judge_pending=row["judge_pending"] and row["show_incident"]),
         "shielded": shield,
         "taluka": None if shield else row["taluka_name"],
         "landmark": None if shield else reviewed_landmark(row["public_id"]),
@@ -214,7 +269,13 @@ def safe_audit(row, shield, precedents):
     elif action == "judge.addressal_review":
         result["transition"] = "READY_FOR_CENTRAL_APPROVAL"
     if shield:
-        return {**result, "transition": "LOCKED"}
+        if action == "comp3.routed":
+            result.update(verdict="HUMAN_QUEUE", policy_rule="PROTECTED_REVIEW")
+        if action == "judge.apply":
+            verdict = (row["metadata"] or {}).get("decision")
+            if verdict in ("PASS", "REVISION_REQUESTED", "DEGRADED_JUDGE"):
+                result["verdict"] = verdict
+        return result
     metadata, model_meta = row["metadata"] or {}, row["model_meta"] or {}
     audit = metadata.get("ai_audit") or {}
     explanation_stage = EXPLANATION_STAGES.get(stage)
@@ -272,18 +333,28 @@ def collect(db, members, root, incident):
                          for r in members}
     events = [(f"audit:{a['id']}", a["created_at"],
                safe_audit(a, root["shield"], precedent_by_case.get(a["grievance_id"], []))) for a in audits]
-    status = (root["incident_status"] if len(members) > 1 or
-              (incident and root["incident_status"] == "READY_FOR_CENTRAL_APPROVAL") else root["grievance_status"])
-    if status in STATUS_STAGES and root["updated_at"]:
+    status = workflow_status(root, incident_visible=bool(incident))
+    lane = root["routing_lane"] if incident else root["grievance_lane"]
+    if root["shield"] and not lane:
+        lane = "HUMAN_QUEUE"
+    state_at = max(stamp for stamp in (root["updated_at"], root["incident_updated_at"] if incident else None)
+                   if stamp is not None)
+    if status in STATUS_STAGES:
         stage = STATUS_STAGES[status]
-        transition = ("LOCKED" if root["shield"] else
-                      "DISPUTE_REOPEN" if status in {"DISPUTED","REOPENED"} else status)
-        events.append((f"portal:{status}:{root['updated_at'].isoformat()}", root["updated_at"],
+        transition = ("DISPUTE_REOPEN" if status in {"DISPUTED","REOPENED"} else status)
+        events.append((f"portal:{status}:{state_at.isoformat()}", state_at,
                        dict(stage=stage,kind="portal.status",actor="SYSTEM",summary=(
-                           "A protected workflow state was recorded." if root["shield"] else
                            f"Citizen portal status: {status.replace('_', ' ').lower()}."),
-                           transition=transition,channel=None if root["shield"] else "PORTAL",
-                           dispatch_status=None if root["shield"] else "RECORDED")))
+                           transition=transition,channel="PORTAL",dispatch_status="RECORDED")))
+    # Older incidents did not emit a routed audit when their policy gate sent
+    # an attached report to Addressal. Give those replays a recorded handoff.
+    if lane == "HUMAN_QUEUE" and status in {"OPEN", "IN_REVIEW"} and not any(
+        a["action"] == "comp3.routed" and (a["metadata"] or {}).get("lane") == lane for a in audits
+    ):
+        events.append((f"addressal:{state_at.isoformat()}", state_at, dict(
+            stage="POLICY", kind="comp3.routed", actor="SYSTEM", verdict=lane,
+            summary="The incident is with Addressal for review and department assignment.",
+        )))
     aggregate_ids = grievance_ids + ([str(incident)] if incident else [])
     policy_events = {"ROUTE_READY", "INCIDENT_PLANNER_REQUESTED"}
     types = policy_events if root["shield"] else policy_events | CHANNELS.keys()
@@ -296,17 +367,21 @@ def collect(db, members, root, incident):
     for row in outbox:
         kind = row["event_type"]
         if kind in policy_events:
+            if not incident and kind == "INCIDENT_PLANNER_REQUESTED":
+                continue
             payload = dict(stage="POLICY", kind=kind, actor="SYSTEM",
                            summary=("Enrichment recorded a proposed handling lane for the policy handoff."
                                     if kind == "ROUTE_READY" else
                                     "The workflow admitted the incident to AI planning and queued the Planner."))
             if root["shield"]:
-                payload["transition"] = "LOCKED"
+                if kind == "ROUTE_READY":
+                    payload.update(verdict="HUMAN_QUEUE", policy_rule="PROTECTED_REVIEW")
             elif kind == "INCIDENT_PLANNER_REQUESTED":
                 payload.update(policy_rule="PLANNER_ADMITTED", verdict="AI_LANE")
             else:
                 if row["route_rule"] in POLICY_RULES:
                     payload["policy_rule"] = row["route_rule"]
+                # Keep the proposal in the feed. The graph uses the routed audit and live owner.
                 if row["route_lane"] in {"AI_LANE","HUMAN_QUEUE"}:
                     payload["verdict"] = row["route_lane"]
             events.append((f"policy:{row['event_id']}",row["created_at"],payload))
@@ -320,7 +395,7 @@ def collect(db, members, root, incident):
                                 summary=("The outbox processed this dispatch." if channel == "OUTBOX" and status == "SENT"
                                          else f"{channel.title()} dispatch {status.lower()}."),
                                 channel=channel,dispatch_status=status)))
-    if incident and not root["shield"]:
+    if incident:
         orders = db.execute("""
             SELECT id,created_at FROM incident_work_orders
             WHERE incident_id=%s AND NOT is_redacted
@@ -349,19 +424,23 @@ def collect(db, members, root, incident):
 def read_case(db, allowed, case_id, *, after=0, limit=250, history=False):
     rows = public_cases(db, allowed, case_id)
     matching = [r for r in rows if r["public_id"] == case_id or
-                (unmasked_test_mode() and r["alias"] == case_id) or
                 (r["show_incident"] and r["incident_code"] == case_id)]
     if not matching:
         return None
     root = matching[0]
     incident_view = case_id.startswith("INC-")
-    incident = root["incident_id"] if root["show_incident"] else None
+    incident = root["incident_id"] if root["show_incident"] or (
+        root["shield"] and root["whole_incident"] and root["isolated"]
+    ) else None
     # Scope and privacy changes start a different ledger. A stale cursor cannot
     # skip initial events from the new scope.
     members = matching if incident_view else [root]
-    scope = f"{case_id}:{incident or 'case'}:" + ",".join(sorted(r["public_id"] for r in members))
+    scope = f"workflow-v3:{case_id}:{incident or 'case'}:" + ",".join(sorted(r["public_id"] for r in members))
     db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (scope,))
     source = collect(db, members, root, incident)
+    if not incident_view:
+        source = [(key, stamp, event) for key, stamp, event in source
+                  if stamp >= root["submitted_at"] or event["stage"] == "INTAKE"]
     ordered = sorted({key:(stamp,event) for key,stamp,event in source}.items(), key=lambda item:item[1][0])
     known = {row["source_key"] for row in db.execute(
         "SELECT source_key FROM telemetry_events WHERE scope_id=%s", (scope,)).fetchall()}
@@ -385,6 +464,7 @@ def read_case(db, allowed, case_id, *, after=0, limit=250, history=False):
     context["id"] = case_id
     if incident_view:
         context["status"] = root["incident_status"]
+        context["next_actor"] = next_actor(root["incident_status"], root["routing_lane"], judge_pending=root["judge_pending"])
         context["trace_url"] = None
     batch = [TelemetryEvent(event_id=str(row["event_id"]),case_id=case_id,
                             occurred_at=row["occurred_at"],**row["event"]).model_dump(mode="json")

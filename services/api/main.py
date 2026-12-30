@@ -27,7 +27,7 @@ prepare_live_policy()
 from domain.draft_service import DraftServiceError
 from guards.ratelimit import RateLimitMiddleware
 from routers import admin, agent, attachments, citizen, grievances, incident_desks, intake, officer, official_notices, reference, speech, public_ai_logs, public_telemetry
-from routers import policies, escalations, recovery
+from routers import policies, escalations, recovery, superadmin_telemetry
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
 
@@ -41,6 +41,7 @@ _cors_origins = [o.strip() for o in os.environ.get("CORS_ALLOW_ORIGINS", "*").sp
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    expose_headers=["Retry-After"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -75,3 +76,4 @@ app.include_router(reference.router)
 app.include_router(speech.router)
 app.include_router(public_ai_logs.router)
 app.include_router(public_telemetry.router)
+app.include_router(superadmin_telemetry.router)
