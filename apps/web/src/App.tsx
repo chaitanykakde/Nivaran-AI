@@ -173,13 +173,12 @@ export default function App() {
             height="44"
           />
           <span>
-            {local(lang, "Nanded", "नांदेड़", "नांदेड")}
-            <br />
+            <strong>{local(lang, "Nanded", "नांदेड़", "नांदेड")}</strong>
             {local(
               lang,
-              "City Municipal Corporation",
-              "शहर महानगरपालिका",
-              "शहर महानगरपालिका",
+              " City Municipal Corporation",
+              " शहर महानगरपालिका",
+              " शहर महानगरपालिका",
             )}
           </span>
         </Link>

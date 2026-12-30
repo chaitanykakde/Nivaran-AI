@@ -20,8 +20,15 @@ h3 {
   border-bottom: 1px solid var(--ui-line);
 }
 .site-header .brand {
-  font-weight: 600;
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 400;
+  color: #344b3e;
+  white-space: nowrap;
+  gap: 10px;
+}
+.site-header .brand strong {
+  font-weight: 700;
+  color: #0f3129;
 }
 .site-header .header-controls {
   margin-left: auto;
