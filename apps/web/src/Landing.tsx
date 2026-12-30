@@ -5,7 +5,6 @@ import {
   ShieldCheck,
   MapPin,
   Search,
-  MoveHorizontal,
   MessageSquare,
   Mail,
   Send,
@@ -79,7 +78,6 @@ export function Image({
   );
 }
 export function Comparison({ id, lang }: { id: string; lang: Lang }) {
-  const [reveal, setReveal] = useState(50);
   const [imageFailed, setImageFailed] = useState(false);
   const { ref: box, near } = useNearViewport();
   const story = content.stories.find((s) => s.id === id)!;
@@ -87,93 +85,40 @@ export function Comparison({ id, lang }: { id: string; lang: Lang }) {
     id === "water" ? "/images/impact-water-v2.png" : `/images/impact-${id}.jpg`;
   const t = (key: keyof typeof content.words) =>
     content.words[key]?.[lang] || "";
-  function drag(x: number) {
-    const bounds = box.current?.getBoundingClientRect();
-    if (bounds)
-      setReveal(
-        Math.max(0, Math.min(100, ((x - bounds.left) / bounds.width) * 100)),
-      );
-  }
   return (
-    <article className="impact-card">
-      <div
-        className="comparison"
-        ref={box}
-        onPointerDown={(e) => {
-          if ((e.target as HTMLElement).closest("input")) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          drag(e.clientX);
-        }}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e.clientX);
-        }}
-      >
-        <div className="comparison-plane after">
-          {near && (
-            <img
-              {...imageProps(
-                comparisonImage,
-                "(max-width: 700px) 200vw, 1100px",
+    <article
+      className={`impact-card ${id === "water" ? "impact-featured" : ""}`}
+    >
+      <div className="comparison-pair" ref={box}>
+        {(["before", "after"] as const).map((side) => (
+          <figure key={side}>
+            <div className={`comparison-half ${side}`}>
+              {near && !imageFailed && (
+                <img
+                  {...imageProps(
+                    comparisonImage,
+                    "(max-width: 700px) 100vw, 1200px",
+                  )}
+                  alt={story[side][lang]}
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setImageFailed(true)}
+                />
               )}
-              alt={story.after[lang]}
-              loading="lazy"
-              decoding="async"
-              onError={() => setImageFailed(true)}
-            />
-          )}
-        </div>
-        <div
-          className="before-mask"
-          style={{ clipPath: `inset(0 ${100 - reveal}% 0 0)` }}
-        >
-          <div className="comparison-plane before">
-            {near && (
-              <img
-                {...imageProps(
-                  comparisonImage,
-                  "(max-width: 700px) 200vw, 1100px",
-                )}
-                alt={story.before[lang]}
-                loading="lazy"
-                decoding="async"
-                onError={() => setImageFailed(true)}
-              />
-            )}
-          </div>
-        </div>
-        {imageFailed && (
-          <p className="comparison-fallback" role="status">
-            {local(
-              lang,
-              "This illustration could not load. Refresh the page to try again.",
-              "यह उदाहरण लोड नहीं हो सका। फिर कोशिश करने के लिए पेज रीफ़्रेश करें।",
-              "हे उदाहरण लोड होऊ शकले नाही. पुन्हा प्रयत्न करण्यासाठी पृष्ठ रिफ्रेश करा.",
-            )}
-          </p>
-        )}
-        <span className="image-label before-label">{t("before")}</span>
-        <span className="image-label after-label">{t("after")}</span>
-        <div className="reveal-line" style={{ left: `${reveal}%` }}>
-          <span>
-            <MoveHorizontal size={20} />
-          </span>
-        </div>
-        <div className="comparison-controls">
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={reveal}
-            disabled={imageFailed}
-            onChange={(e) => setReveal(Number(e.target.value))}
-            aria-label={`${story.title[lang]} — ${t("slider")}`}
-            aria-valuetext={`${reveal}% ${t("before")}`}
-          />
-          <div>
-            <span>{t("demo")}</span>
-            <b>{t("drag")}</b>
-          </div>
-        </div>
+              {imageFailed && (
+                <p className="image-fallback">
+                  {local(
+                    lang,
+                    "Illustration unavailable",
+                    "उदाहरण उपलब्ध नहीं",
+                    "उदाहरण उपलब्ध नाही",
+                  )}
+                </p>
+              )}
+            </div>
+            <figcaption>{t(side)}</figcaption>
+          </figure>
+        ))}
       </div>
       <div className="impact-copy">
         <p className="eyebrow">{story.team[lang]}</p>
@@ -255,30 +200,34 @@ export default function Landing({
           </Link>
         </div>
         <div className="hero-photo">
-          <Image
-            priority
-            src="/images/civic-before-after-overview.png"
-            alt={c(
-              "Illustration of the same neighbourhood before and after a leaking water pipe is repaired",
-              "पानी की पाइप की मरम्मत से पहले और बाद में एक ही मोहल्ले का उदाहरण",
-              "पाण्याच्या नळाची दुरुस्ती करण्यापूर्वी आणि नंतरच्या एकाच परिसराचे उदाहरण",
-            )}
-          />
+          <div className="hero-city-images">
+            <Image
+              priority
+              src="/images/nanded-official-landmarks.jpg"
+              alt={c(
+                "Nanded landmarks published by the municipal corporation",
+                "नगर निगम द्वारा प्रकाशित नांदेड़ के प्रमुख स्थल",
+                "महानगरपालिकेने प्रकाशित केलेली नांदेडची प्रमुख स्थळे",
+              )}
+            />
+            <Image
+              priority
+              src="/images/nwcmc-official-building.jpg"
+              alt={c(
+                "Nanded municipal office and cleanliness campaign",
+                "नांदेड़ महानगरपालिका कार्यालय और स्वच्छता अभियान",
+                "नांदेड महानगरपालिका कार्यालय व स्वच्छता अभियान",
+              )}
+            />
+          </div>
           <div className="photo-caption">
             <Landmark />
-            <h2>
-              {c(
-                "An everyday issue. A visible improvement.",
-                "रोज़ की समस्या। दिखने वाला सुधार।",
-                "रोजची समस्या. दिसणारी सुधारणा.",
-              )}
-            </h2>
+            <h2>{w("nandedTitle")}</h2>
             <small className="illustration-credit">
-              {c(
-                "AI-generated illustration · Before / after, not a completed project",
-                "AI-निर्मित उदाहरण · पहले / बाद में, पूर्ण परियोजना का प्रमाण नहीं",
-                "AI-निर्मित उदाहरण · आधी / नंतर, पूर्ण झालेल्या प्रकल्पाचा पुरावा नाही",
-              )}
+              {w("source")}{" "}
+              <a href="https://nwcmc.gov.in/" target="_blank" rel="noreferrer">
+                nwcmc.gov.in
+              </a>
             </small>
             <p>
               {c(
@@ -393,10 +342,9 @@ export default function Landing({
           );
         })}
       </section>
-      <details className="landing-detail section">
-        <summary>{w("title")}</summary>
+      <section className="landing-detail section">
         <p className="eyebrow">{w("eyebrow")}</p>
-        <h2 className="large-title">{w("title")}</h2>
+        <h2>{w("title")}</h2>
         <p>{w("intro")}</p>
         <div className="role-grid">
           {["notice", "care", "verify"].map((key, i) => (
@@ -408,31 +356,23 @@ export default function Landing({
             </article>
           ))}
         </div>
-      </details>
-      <details className="landing-detail section">
-        <summary>{w("examples")}</summary>
+      </section>
+      <section className="landing-detail section">
         <h2>{w("examples")}</h2>
         <p className="caption">{w("illustration")}</p>
         <div className="impact-grid">
-          {content.stories.map((s) => (
-            <Comparison key={s.id} id={s.id} lang={lang} />
-          ))}
+          {[...content.stories]
+            .sort((a, b) => Number(b.id === "water") - Number(a.id === "water"))
+            .map((s) => (
+              <Comparison key={s.id} id={s.id} lang={lang} />
+            ))}
         </div>
-      </details>
-      <details className="landing-detail section">
-        <summary>{w("roleTitle")}</summary>
+      </section>
+      <section className="landing-detail section">
         <section className="municipal">
-          <Image
-            src="/images/nwcmc-official-building.jpg"
-            alt="Municipal office and cleanliness campaign"
-          />
           <div className="municipal-copy">
             <h2>{w("roleTitle")}</h2>
             <p>{w("roleBody")}</p>
-            <Image
-              src="/images/nanded-official-landmarks.jpg"
-              alt="Nanded landmarks published by the municipal corporation"
-            />
             <h2>{w("nandedTitle")}</h2>
             <p>{w("nandedBody")}</p>
             {["river", "heritage", "local"].map((key) => (
@@ -458,7 +398,7 @@ export default function Landing({
             </p>
           </div>
         </section>
-      </details>
+      </section>
       <section className="closing">
         <Users />
         <h2>{w("residents")}</h2>

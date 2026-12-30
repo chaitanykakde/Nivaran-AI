@@ -253,26 +253,23 @@ for (const width of [320, 390, 1440])
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBeTruthy();
-    await expect(page.locator("input[type=range]")).toHaveCount(5);
-    await page.locator(".landing-detail").nth(1).locator("summary").click();
-    const range = page.locator("input[type=range]").first();
-    await range.scrollIntoViewIfNeeded();
-    await range.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(range).toHaveValue("51");
-    const bounds = await page.locator(".comparison").first().boundingBox();
-    if (!bounds) throw new Error("Comparison bounds unavailable");
-    await page.mouse.move(
-      bounds.x + bounds.width * 0.5,
-      bounds.y + bounds.height * 0.4,
+    await expect(page.locator(".landing details")).toHaveCount(0);
+    await expect(page.locator("input[type=range]")).toHaveCount(0);
+    await expect(page.locator(".comparison-pair")).toHaveCount(5);
+    await expect(page.locator(".comparison-pair figure")).toHaveCount(10);
+    await expect(page.locator(".hero-city-images img")).toHaveCount(2);
+    await expect(page.locator(".hero-city-images img").first()).toHaveAttribute(
+      "src",
+      /nanded-official-landmarks/,
     );
-    await page.mouse.down();
-    await page.mouse.move(
-      bounds.x + bounds.width * 0.75,
-      bounds.y + bounds.height * 0.4,
+    const featured = page.locator(".impact-featured");
+    await featured.scrollIntoViewIfNeeded();
+    await expect(featured.locator(".before img")).toBeVisible();
+    await expect(featured.locator(".after img")).toBeVisible();
+    await expect(featured.locator(".before img")).toHaveAttribute(
+      "src",
+      /impact-water-v2/,
     );
-    await page.mouse.up();
-    expect(Number(await range.inputValue())).toBeGreaterThan(65);
     await page.goto("/report");
     await expect(
       page.getByRole("heading", { name: "Sign in", exact: true }),
@@ -331,9 +328,13 @@ test("anonymous creation, dictation draft, location, photos, correction, receipt
   await page.getByRole("button", { name: "Remove photo 1" }).click();
   await page.getByRole("button", { name: "Continue without photos" }).click();
   await page.getByRole("button", { name: "Edit details", exact: true }).click();
-  const urgency = page.getByRole("dialog").getByRole("combobox", {name:"Urgency",exact:true});
+  const urgency = page
+    .getByRole("dialog")
+    .getByRole("combobox", { name: "Urgency", exact: true });
   await expect(urgency).toHaveCSS("border-radius", "10px");
-  await expect(urgency.getByRole("option", {name:"Normal",exact:true})).toHaveAttribute("value","MEDIUM");
+  await expect(
+    urgency.getByRole("option", { name: "Normal", exact: true }),
+  ).toHaveAttribute("value", "MEDIUM");
   await page
     .getByRole("textbox", { name: "Exact address / place", exact: true })
     .fill("Ward 4 school gate");
@@ -453,8 +454,7 @@ test("comparison images wait until they approach the viewport", async ({
   await page.goto("/");
   await expect(page.locator(".hero h1")).toBeVisible();
   expect(images).toHaveLength(0);
-  await page.locator(".landing-detail").nth(1).locator("summary").click();
-  await page.locator(".comparison").first().scrollIntoViewIfNeeded();
+  await page.locator(".comparison-pair").first().scrollIntoViewIfNeeded();
   await expect.poll(() => images.length).toBeGreaterThan(0);
   expect(new Set(images).size).toBeLessThan(5);
 });
@@ -723,9 +723,17 @@ test("mobile loads responsive WebP images and can scroll with hidden scrollbars"
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await expect(page.locator(".hero-photo")).toBeVisible();
-  await expect.poll(() => page.locator(".hero-photo img").evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
-  await page.locator(".landing-detail").last().locator("summary").click();
-  const hero = page.locator(".municipal img").first();
+  await expect
+    .poll(() =>
+      page
+        .locator(".hero-photo img")
+        .first()
+        .evaluate(
+          (image: HTMLImageElement) => image.complete && image.naturalWidth > 0,
+        ),
+    )
+    .toBe(true);
+  const hero = page.locator(".hero-city-images img").last();
   await hero.scrollIntoViewIfNeeded();
   await expect(hero).toBeVisible();
   await expect
@@ -1020,8 +1028,12 @@ test("stop finishes dictation for review before the citizen sends once", async (
   const send = page.getByRole("button", { name: "Send message" });
   await expect(send).toBeDisabled();
   await page.getByRole("button", { name: "Stop dictation" }).click();
-  await expect(page.locator("#message")).toHaveValue("In Nanded there is a leaking water pipe");
-  expect(state.calls.filter((call) => call.url.endsWith("/session/start"))).toHaveLength(0);
+  await expect(page.locator("#message")).toHaveValue(
+    "In Nanded there is a leaking water pipe",
+  );
+  expect(
+    state.calls.filter((call) => call.url.endsWith("/session/start")),
+  ).toHaveLength(0);
   await expect(send).toBeEnabled();
   await send.click();
   await expect(page.locator(".bubble.user")).toContainText(
