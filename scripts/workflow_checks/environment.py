@@ -22,7 +22,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class LocalWorkflowLab:
     def __init__(self, dsn, output, *, remote_schema=False, browser=True):
-        info = conninfo_to_dict(dsn)
+        dsn = dsn.replace("postgresql+psycopg://", "postgresql://")
+        try:
+            info = conninfo_to_dict(dsn)
+        except psycopg.ProgrammingError:
+            raise ValueError("Invalid database connection configuration") from None
         if remote_schema and os.getenv("NIVARAN_ALLOW_REMOTE_ACCEPTANCE") != "1":
             raise ValueError("Explicit remote-schema acceptance flag required")
         if not remote_schema and (

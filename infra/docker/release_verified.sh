@@ -2,6 +2,7 @@
 # Run on the existing EC2 host from an exact, tested release archive.
 # Never reseed an existing catalog. The deployed source/secrets stay intact.
 set -euo pipefail
+umask 077
 RELEASE_DIR=$(cd "$(dirname "$0")/../.." && pwd)
 : "${RELEASE_SHA:?Set the exact tested commit}"
 IMAGE="nivaran-backend:release-${RELEASE_SHA:0:12}"
@@ -25,16 +26,37 @@ flags['NIVARAN_RELEASE_SHA']=os.environ['RELEASE_SHA']
 Path(os.environ['OVERRIDE']).write_text(json.dumps({'services':{name:{'image':os.environ['IMAGE'],'environment':flags} for name in services}}))
 PY
 
+# Keep complete diagnostics on the host and print bounded, credential-redacted failures.
+checked() {
+  local label="$1" logfile="$2"
+  shift 2
+  if "$@" > "$logfile" 2>&1; then
+    return 0
+  fi
+  echo "$label failed; live services have not been changed." >&2
+  python3 - "$logfile" <<'SAFELOG'
+import re,sys
+from pathlib import Path
+text='\n'.join(Path(sys.argv[1]).read_text(errors='replace').splitlines()[-45:])
+text=re.sub(r"postgresql(?:\+psycopg)?://[^@\s]+@",'postgresql://[redacted]@',text)
+text=re.sub(r"(?i)(password\s*=\s*)(?:'[^']*'|\"[^\"]*\"|[^\s]+)",r'\1[redacted]',text)
+print(text)
+SAFELOG
+  return 1
+}
+
 echo 'Building exact release image; current services remain running.'
-docker build --label "org.opencontainers.image.revision=$RELEASE_SHA" -t "$IMAGE" "$RELEASE_DIR"
+checked "Image build" "$RELEASE_DIR/build.log" docker build --label "org.opencontainers.image.revision=$RELEASE_SHA" -t "$IMAGE" "$RELEASE_DIR"
 echo 'Checking image in a disposable database schema.'
-docker run --rm --env-file "$ROOT/.env" -e PGBOUNCER=0 -e NIVARAN_ALLOW_RELEASE_VERIFY=1 \
+checked "Image database verification" "$RELEASE_DIR/image-check.log" docker run --rm --env-file "$ROOT/.env" -e PGBOUNCER=0 -e NIVARAN_ALLOW_RELEASE_VERIFY=1 \
   "$IMAGE" python scripts/verify_release_image.py
+cat "$RELEASE_DIR/image-check.log"
 
 echo 'Checking HTTP policy shifts and real worker workflows in a disposable schema; live models disabled.'
-docker run --rm --env-file "$ROOT/.env" -e PGBOUNCER=0 -e NIVARAN_ALLOW_REMOTE_ACCEPTANCE=1 \
+checked "Workflow acceptance" "$RELEASE_DIR/workflow-check.log" docker run --rm --env-file "$ROOT/.env" -e PGBOUNCER=0 -e NIVARAN_ALLOW_REMOTE_ACCEPTANCE=1 \
   "$IMAGE" python scripts/verify_policy_workflows.py --remote-disposable-schema --skip-browser \
   --output /tmp/nivaran-release-acceptance
+cat "$RELEASE_DIR/workflow-check.log"
 
 COMPOSE=(docker compose -f "$BASE" -f "$OVERRIDE" --profile incident-agents)
 echo 'Pausing application workers for the schema and policy transition.'
