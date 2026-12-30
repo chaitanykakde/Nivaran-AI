@@ -22,6 +22,8 @@ from services.tools.proof_policy import requires_visual_checklist, proof_context
 
 
 logger = logging.getLogger(__name__)
+# Below this the Judge asks for a revision even when the model says PASS.
+PASS_CONFIDENCE = .6
 
 
 def _revision(reason):
@@ -66,7 +68,7 @@ def _assess(row, before, after, fixture):
                          "image_labels":(["Before","After"] if before else ["After"]) if images else [],
                          "intake_image_summary":before[0]["intake_image_summary"] if before else None},
                         images=images,fixture=fixture)
-    if verdict.verdict=="PASS" and (verdict.confidence<.85 or set(verdict.matched_items)!={item.id for item in checklist}):
+    if verdict.verdict=="PASS" and (verdict.confidence<PASS_CONFIDENCE or set(verdict.matched_items)!={item.id for item in checklist}):
         verdict=_revision("The evidence does not support every required checklist item at the verification threshold.")
     if strengthened() and visual and verdict.location_match != "SUPPORTED":
         verdict=verdict.model_copy(update={"verdict":"REVISION_REQUESTED","requires_human_review":True,

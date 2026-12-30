@@ -96,6 +96,12 @@ def reviewed_landmark(public_id):
     return None
 
 
+def unmasked_test_mode():
+    # Testing only. Both switches are required so protection stays the default.
+    return (os.getenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES") == "1"
+            and os.getenv("NIVARAN_TELEMETRY_UNMASK_TEST_CASES") == "1")
+
+
 def public_cases(db, allowed, case_id=None):
     if not allowed:
         return []
@@ -130,7 +136,12 @@ def public_cases(db, allowed, case_id=None):
                ))
         ORDER BY g.submitted_at DESC,g.grievance_id DESC
     """, (allowed, allowed, case_id, case_id, case_id, case_id, allowed, case_id, case_id)).fetchall()
+    unmasked = unmasked_test_mode()
     for row in rows:
+        if unmasked:
+            row["shield"] = False
+            row["public_id"] = row["grievance_id"]
+            continue
         if row["shield"] and not row["alias"]:
             row["alias"] = db.execute("""
                 INSERT INTO telemetry_aliases (grievance_id) VALUES (%s)
@@ -338,6 +349,7 @@ def collect(db, members, root, incident):
 def read_case(db, allowed, case_id, *, after=0, limit=250, history=False):
     rows = public_cases(db, allowed, case_id)
     matching = [r for r in rows if r["public_id"] == case_id or
+                (unmasked_test_mode() and r["alias"] == case_id) or
                 (r["show_incident"] and r["incident_code"] == case_id)]
     if not matching:
         return None

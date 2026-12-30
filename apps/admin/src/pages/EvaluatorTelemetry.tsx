@@ -42,7 +42,8 @@ export default function EvaluatorTelemetry() {
   const cursor = currentReplay?.cursor
   const visible = useMemo(() => (events ?? []).slice(0, cursor), [events, cursor])
   const lastResponse = [...visible].reverse().find(event => event.kind.startsWith('grievance.feedback.') || event.kind === 'officer.incident_resolution_reopened')
-  const flow = useMemo(() => workflow(visible, entry?.context.shielded ?? false), [visible, entry?.context.shielded])
+  const flow = useMemo(() => workflow(visible, entry?.context.shielded ?? false, currentReplay ? null : entry?.context.status),
+    [visible, entry?.context.shielded, entry?.context.status, currentReplay])
   function select(value: string) {
     setFollowing(false)
     setReplay(undefined)

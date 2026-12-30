@@ -8,6 +8,9 @@ import {
   Download,
   ArrowRight,
   MapPin,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { api, ApiError, CaseMessage, CaseStatus, Receipt, caseId } from "./api";
 import GrievanceTimeline from "./GrievanceTimeline";
@@ -165,6 +168,7 @@ export default function Track({ lang }: { lang: Lang }) {
     receipts.find((r) => r.grievance_id === initial)?.receipt_token || "",
   );
   const [loadedReceipt, setLoadedReceipt] = useState("");
+  const [showReceipt, setShowReceipt] = useState(false);
   const [result, setResult] = useState<CaseStatus | null>(null);
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
@@ -174,14 +178,24 @@ export default function Track({ lang }: { lang: Lang }) {
   const currentRoute = useRef(initial);
   const handledRoute = useRef<string>();
   currentRoute.current = initial;
-  async function load(raw = id, proof = receipt) {
+  async function load(raw = id, proof = receipt.trim()) {
     if (task.busy) return;
     const startedFrom = currentRoute.current;
     setMessage("");
     setResult(null);
     await task.run(async () => {
       const normalized = caseId(raw);
-      const response = await api.status(normalized, proof);
+      const response = await api.status(normalized, proof).catch((error) => {
+        if (proof && error instanceof ApiError && [403, 422].includes(error.status))
+          throw new Error(
+            c(
+              "This receipt token does not match this grievance ID. Check it, or clear it to see the public status.",
+              "यह रसीद टोकन इस शिकायत क्रमांक से मेल नहीं खाता। इसे जाँचें, या सार्वजनिक स्थिति देखने के लिए हटाएँ।",
+              "हे पावती टोकन या तक्रार क्रमांकाशी जुळत नाही. ते तपासा, किंवा सार्वजनिक स्थिती पाहण्यासाठी काढून टाका.",
+            ),
+          );
+        throw error;
+      });
       if (!mounted.current || currentRoute.current !== startedFrom) return;
       handledRoute.current = normalized;
       setId(normalized);
@@ -334,29 +348,81 @@ export default function Track({ lang }: { lang: Lang }) {
           }}
           className="tracking-form"
         >
-          <label>
-            Grievance ID
-            <input
-              required
-              placeholder="GRV-2026-000123"
-              value={id}
-              onChange={(e) => setId(e.target.value)}
-            />
-          </label>
-          <label>
-            {t("receipt")} <small>(optional for public status)</small>
-            <input
-              type="password"
-              autoComplete="off"
-              value={receipt}
-              onChange={(e) => setReceipt(e.target.value)}
-              placeholder="For protected details and feedback"
-            />
-          </label>
-          <button className="button primary" disabled={task.busy}>
-            <Search size={18} />
-            {t("lookup")}
-          </button>
+          <div className="tracking-row">
+            <label>
+              Grievance ID
+              <input
+                required
+                placeholder="GRV-2026-000123"
+                value={id}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const saved = receipts.find(
+                    (r) => r.grievance_id === next.trim().toUpperCase(),
+                  );
+                  setId(next);
+                  // A saved token belongs to one case; never carry it to another.
+                  if (saved) setReceipt(saved.receipt_token || "");
+                  else if (receipts.some((r) => r.receipt_token === receipt))
+                    setReceipt("");
+                }}
+              />
+            </label>
+            <button className="button primary" disabled={task.busy}>
+              <Search size={18} />
+              {t("lookup")}
+            </button>
+          </div>
+          <div className="token-box">
+            <span className="token-icon" aria-hidden="true">
+              <KeyRound size={18} />
+            </span>
+            <div className="token-body">
+              <div className="token-heading">
+                <label htmlFor="track-receipt">{t("receipt")}</label>
+                <span className="token-tag">
+                  {c("Optional", "वैकल्पिक", "ऐच्छिक")}
+                </span>
+                {result && loadedReceipt && loadedReceipt === receipt.trim() && (
+                  <span className="token-tag token-verified" role="status">
+                    <ShieldCheck size={13} />
+                    {c("Verified", "सत्यापित", "पडताळले")}
+                  </span>
+                )}
+              </div>
+              <p id="track-receipt-hint">
+                {c(
+                  "Add it to see protected details, read officer messages and give feedback.",
+                  "सुरक्षित विवरण, अधिकारी के संदेश और प्रतिक्रिया के लिए इसे भरें।",
+                  "सुरक्षित तपशील, अधिकाऱ्यांचे संदेश आणि प्रतिसादासाठी हे भरा.",
+                )}
+              </p>
+              <div className="token-input">
+                <input
+                  id="track-receipt"
+                  aria-describedby="track-receipt-hint"
+                  type={showReceipt ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={receipt}
+                  onChange={(e) => setReceipt(e.target.value)}
+                  placeholder={c(
+                    "Paste your receipt token",
+                    "अपना रसीद टोकन पेस्ट करें",
+                    "आपले पावती टोकन पेस्ट करा",
+                  )}
+                />
+                <button
+                  type="button"
+                  aria-pressed={showReceipt}
+                  aria-label={c("Show token", "टोकन दिखाएँ", "टोकन दाखवा")}
+                  onClick={() => setShowReceipt((shown) => !shown)}
+                >
+                  {showReceipt ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+          </div>
         </form>
         <p className="tracking-security">
           <ShieldCheck size={16} />
