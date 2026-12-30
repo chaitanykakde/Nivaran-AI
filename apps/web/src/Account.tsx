@@ -300,6 +300,7 @@ export default function MyCases({ lang }: { lang: Lang }) {
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [drafts, setDrafts] = useState<Awaited<ReturnType<typeof api.accountDrafts>>["drafts"]>([]);
+  const [draftError, setDraftError] = useState(false);
   const [verified, setVerified] = useState(false);
   const [message, setMessage] = useState("");
   const task = useTask();
@@ -308,13 +309,14 @@ export default function MyCases({ lang }: { lang: Lang }) {
   function load() {
     return task.run(async () => {
       const [cases, me, saved] = await Promise.all([
-        api.cases(pageSize), api.me(), api.accountDrafts().catch(() => ({ drafts: [] })),
+        api.cases(pageSize), api.me(), api.accountDrafts().catch(() => null),
       ]);
       setItems(cases.grievances);
       setOffset(cases.grievances.length);
       setTotal(cases.total);
       setVerified(me.is_verified);
-      setDrafts(saved.drafts);
+      setDraftError(saved === null);
+      if (saved) setDrafts(saved.drafts);
     });
   }
   function loadMore() {
@@ -373,12 +375,14 @@ export default function MyCases({ lang }: { lang: Lang }) {
       {task.error && <Notice>{task.error}</Notice>}
       {action.error && <Notice>{action.error}</Notice>}
       {message && <p role="status">{message}</p>}
+      {draftError && <Notice>Could not load saved reports. Refresh to try again.</Notice>}
       {!!drafts.length && <section className="case-list" aria-label="Unfinished reports">
         <h2>Unfinished reports</h2>
         {drafts.map(draft => <Link className="case-row" key={draft.draft_id}
           to={`/report?draft=${encodeURIComponent(draft.draft_id)}`}>
           <div><strong>{draft.category_label || "Grievance draft"}</strong><p>
             Updated {new Date(draft.updated_at).toLocaleString()}
+            {draft.reply_requested && " · Your reply is needed"}
           </p></div><span>Resume draft</span><ArrowRight size={19} />
         </Link>)}
       </section>}

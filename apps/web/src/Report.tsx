@@ -153,6 +153,7 @@ export default function Report({
   const [reportParams, setReportParams] = useSearchParams();
   const accountDraftId = visible && account && !anonymous ? reportParams.get("draft") : null;
   const owner = anonymous || !account ? "guest" : account.email;
+  const [resumeAttempt, setResumeAttempt] = useState(0);
   const [saved] = useState(() => readSavedDraft(owner));
   const pendingTurn = useRef(saved?.pending ?? null);
   const [draft, setDraft] = useState<Draft | null>(saved?.draft ?? null);
@@ -278,6 +279,7 @@ export default function Report({
   }, [turns.length, draft?.status, receipt, visible]);
   function showReceipt(result: Receipt) {
     clearPendingSubmission(owner);
+    setMessage("");
     setReceipt(result);
     setDraft(null);
     onFiled(result);
@@ -368,7 +370,16 @@ export default function Report({
   }, [owner]);
   useEffect(() => {
     if (!accountDraftId) return;
+    // Submission recovery owns its stream token until the filing outcome is known.
+    if (pendingSubmission(owner)) return;
     let current = true;
+    function clearDraftLink() {
+      if (current) setReportParams(previous => {
+        const next = new URLSearchParams(previous);
+        next.delete("draft");
+        return next;
+      }, { replace: true });
+    }
     void task.run(async () => {
       try {
         const draft = await api.reopenAccountDraft(accountDraftId);
@@ -378,16 +389,15 @@ export default function Report({
         setText("");
         pendingTurn.current = null;
         apply(draft);
-      } finally {
-        if (current) setReportParams(previous => {
-          const next = new URLSearchParams(previous);
-          next.delete("draft");
-          return next;
-        }, { replace: true });
+        clearDraftLink();
+      } catch (error) {
+        if (error instanceof ApiError && [403, 404, 410].includes(error.status))
+          clearDraftLink();
+        throw error;
       }
     });
     return () => { current = false; };
-  }, [accountDraftId]);
+  }, [accountDraftId, owner, resumeAttempt]);
   async function send(value: string) {
     if (!value.trim() || task.busy || receipt) return;
     await task.run(async () => {
@@ -695,6 +705,10 @@ export default function Report({
   const reviewing = draft?.status === "AWAITING_CONFIRM";
   const currentStep = receipt ? 2 : reviewing ? 1 : 0;
   function newReport() {
+    if (pendingSubmission(owner)) {
+      setMessage("Your submission is pending. Reconnect to recover the receipt before starting another report.");
+      return false;
+    }
     if (task.busy && !chatRequest.current) return false;
     if (
       !receipt &&
@@ -1304,6 +1318,10 @@ export default function Report({
                           clearPendingSubmission(owner);
                         if (error instanceof ApiError && error.status === 409)
                           apply(await api.resume(draft));
+                        if (pendingSubmission(owner)) {
+                          setMessage("Submission pending. Keep this browser’s saved data. We’ll retry when you reconnect.");
+                          return;
+                        }
                         throw error;
                       }
                     })
@@ -1380,6 +1398,11 @@ export default function Report({
             <Notice>
               {task.error} Your draft has been retained. Please try the action
               again.
+              {accountDraftId && !pendingSubmission(owner) && (
+                <button className="text-button" type="button" onClick={() => setResumeAttempt(attempt => attempt + 1)}>
+                  {t("retry")}
+                </button>
+              )}
             </Notice>
           )}
           {message && (

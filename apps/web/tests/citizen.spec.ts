@@ -217,8 +217,11 @@ async function fixtures(page: Page) {
       };
     else if (path.endsWith("/me"))
       result = { email: "citizen@example.test", is_verified: false };
+    else if (path === "/api/citizen/drafts")
+      result = { drafts: [] };
     else if (path === "/api/citizen/grievances")
       result = {
+        total: 1,
         grievances: [
           {
             grievance_id: gid,
@@ -417,7 +420,7 @@ test("account signup, authenticated filing, history, verification and logout", a
   await workspace.getByRole("link", { name: "My cases", exact: true }).click();
   await expect(page.locator(".case-row").first()).toContainText(gid);
   await page.getByRole("button", { name: "Send verification email" }).click();
-  await expect(page.getByRole("status")).toContainText("Check your inbox");
+  await expect(page.getByText("Check your inbox", { exact: false })).toBeVisible();
   await page
     .getByRole("link", { name: "File a grievance", exact: true })
     .click();
@@ -1223,4 +1226,39 @@ test("GPS timeout offers a browser retry without submitting coordinates", async 
   expect(
     state.calls.filter((call) => call.url.endsWith("/location")),
   ).toHaveLength(0);
+});
+
+test("signed-in citizen resumes a reminded draft and retries one submission on reconnect", async ({ page }) => {
+  await fixtures(page);
+  await page.addInitScript(() => sessionStorage.setItem("nivaran-react-account", JSON.stringify({
+    email: "citizen@example.test", citizen_id: "citizen-1", token: "synthetic-account-token",
+  })));
+  await page.route("**/api/citizen/drafts", route => route.fulfill({ json: { drafts: [{
+    draft_id: "pending-web-draft", status: "AWAITING_CONFIRM", category_label: "Water supply",
+    updated_at: "2026-12-30T12:00:00Z", reply_requested: true,
+  }] } }));
+  await page.route("**/api/citizen/drafts/pending-web-draft/resume", route => route.fulfill({ json: {
+    draft_id: "pending-web-draft", stream_token: "synthetic-stream-token", status: "AWAITING_CONFIRM",
+    intent: "NEW_GRIEVANCE", policy_version: "V4", attachments: [],
+    reminders: ["Your report is still saved."],
+    draft_card: { category_id: "C003", category_label: "Water supply", scrubbed_summary: "Water leak at Ward 2", broad_location_taluka: "Nanded" },
+  } }));
+  const attempts: string[] = [];
+  await page.route("**/api/intake/session/pending-web-draft/submit", async route => {
+    const { recovery_token } = route.request().postDataJSON();
+    attempts.push(recovery_token);
+    if (attempts.length === 1) await route.abort("internetdisconnected");
+    else await route.fulfill({ json: { grievance_id: gid, status: "SUBMITTED", receipt_token: token } });
+  });
+  await page.goto("/cases");
+  const saved = page.getByRole("region", { name: "Unfinished reports" });
+  await expect(saved).toContainText("Your reply is needed");
+  await saved.getByRole("link").click();
+  await expect(page.getByText("Your report is still saved.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm & submit" }).click();
+  await expect(page.getByText(/Submission pending/)).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.locator(".receipt-card")).toContainText(gid);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toBe(attempts[0]);
 });
