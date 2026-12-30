@@ -56,6 +56,8 @@ def main():
         else:
             run_live_workflows(lab)
         notice_workflows(lab)
+        from workflow_checks.source_scenarios import source_workflows
+        source_workflows(lab, live=True)
         lab.report()
     print(
         "Live workflows passed; isolated schema removed. No live citizen cases created."

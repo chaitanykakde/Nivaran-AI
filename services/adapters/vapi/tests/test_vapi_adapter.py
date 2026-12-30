@@ -85,7 +85,7 @@ def test_full_flow_strict_payloads_server_only_tokens_and_artifacts_off(h, caplo
         start = result(h.tool(client, call, args={"text": "Missed garbage pickup; call 9876543210", "language_code": "en"}))
         sent = json.loads(h.requests[0].content)
         assert set(sent) == {"channel", "message_id", "text", "transcript_source", "language_code", "privacy_requested"}
-        assert sent["channel"] == "APP" and sent["transcript_source"] == "server_stt"
+        assert sent["channel"] == "VOICE" and sent["transcript_source"] == "server_stt"
         assert "9876543210" not in sent["text"]
         assert result(h.tool(client, call, "nivaran_reply", {"text": "Yes, submit my grievance"}))["error"] == "use_edit_or_review_and_confirm"
         assert len(h.requests) == 1

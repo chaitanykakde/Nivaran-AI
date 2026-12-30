@@ -71,7 +71,7 @@ IMAP_HOST = os.environ.get("EMAIL_IMAP_HOST", "imap.gmail.com")
 SMTP_HOST = os.environ.get("EMAIL_SMTP_HOST", "smtp.gmail.com")
 API_BASE = os.environ.get("NIVARAN_API_BASE", "https://dq8boqvd8dkmu.cloudfront.net").rstrip("/")
 SITE_URL = os.environ.get("CITIZEN_PUBLIC_URL", "https://dq8boqvd8dkmu.cloudfront.net").rstrip("/")
-CHANNEL = os.environ.get("NIVARAN_CHANNEL", "APP").strip() or "APP"
+CHANNEL = "EMAIL"
 STATE_FILE = Path(os.environ.get("EMAIL_STATE_FILE", str(ROOT / "state.json")))
 POLL_SECONDS = max(10, int(os.environ.get("EMAIL_POLL_SECONDS", "20")))
 

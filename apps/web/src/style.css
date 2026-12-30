@@ -1504,6 +1504,8 @@ textarea {
   font-weight: 400;
   color: #182923;
 }
+.policy-reply-preference { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 14px; margin: 14px 0; background: #f2f6f0; border: 1px solid #dce7de; border-radius: 10px; }
+.policy-reply-preference p { margin: 0; font-size: 14px; }
 .location-details .actions {
   margin-top: 20px;
 }

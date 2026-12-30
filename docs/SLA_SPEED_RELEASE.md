@@ -66,7 +66,12 @@ warning remains). Three additional rollout-order tests passed. Database tests
 cover idempotent delivery, rollback/retry, exhausted retry, malformed audience,
 stale deadlines/rounds/workflow, completion and scoped portal access.
 
-Cloud rollout, real-model timings and final backlog counts will be appended
-once verified. Passing a small synthetic sample is not an accuracy percentage
+Cloud release `d4ee8d8bc567c3377f0873d72371ae1ca7151f12` passed both exact-image gates and the full real-model workflow batch. All 12 model calls succeeded in that batch, including Agent 1 repair/notice decisions and Judge revision/pass. The uploaded-notice intake used one model call of about 2.79 seconds, compared with three calls totaling about 11.8 seconds in the earlier matching fixture run. This is an observed sample, not a latency guarantee; another intake call still took about 11.38 seconds.
+
+The actual 35 legacy SLA events were all for returned work orders from earlier rounds. All were acknowledged with explicit SUPERSEDED receipts; none was falsely reported as a current reminder or external message. A separate current-work-order cloud scenario verified actual inbox delivery.
+
+The public monitor sampled 384 requests over about 924 seconds through the parallel API/worker rollout and recorded zero failures. This samples availability rather than proving continuous uptime. The public intake draft returned in about 4.10 seconds with C001, the V4 fields and no fallback; it was never confirmed/filed. The original API remained available throughout CloudFront propagation and request draining.
+
+Subsequent source-channel and public-UI changes have their own acceptance and activation notes in SOURCE_CHANNELS_AND_PUBLIC_UI.md. Passing a small synthetic sample is not an accuracy percentage
 or government production certification. Remaining actual missing-answer and
 service-overdue work must be handled through citizen/officer workflows.

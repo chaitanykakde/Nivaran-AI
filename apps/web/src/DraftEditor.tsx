@@ -28,6 +28,12 @@ export default function DraftEditor({
   const card = draft.draft_card;
   const t = translator(lang);
   const c = (en: string, hi: string, mr: string) => local(lang, en, hi, mr);
+  const urgencyLabels: Record<string, string> = {
+    LOW: c("Low", "कम", "कमी"),
+    MEDIUM: c("Normal", "सामान्य", "सामान्य"),
+    HIGH: c("High", "अधिक", "जास्त"),
+    CRITICAL: c("Emergency", "आपातकालीन", "आपत्कालीन"),
+  };
   const { items } = useTalukas();
   const original = useRef<DraftChanges>({
     summary: card.scrubbed_summary || "",
@@ -205,6 +211,19 @@ export default function DraftEditor({
             "landmark",
             c("Nearby landmark", "पास की पहचान", "जवळची खूण"),
           )}
+          <label className="wide-field">
+            {c("Urgency", "तात्कालिकता", "तातडी")}
+            <select
+              value={value.urgency}
+              disabled={busy || Boolean(field)}
+              onChange={(event) => update("urgency", event.target.value)}
+            >
+              {!value.urgency && <option value="">{c("Select urgency", "तात्कालिकता चुनें", "तातडी निवडा")}</option>}
+              {Object.entries(urgencyLabels).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <p className="caption">
           <ShieldCheck size={14} />
@@ -214,19 +233,6 @@ export default function DraftEditor({
             "प्राधान्य, प्रकार आणि विभाग सेवा ठरवते.",
           )}
         </p>
-        <label>
-          {c("Urgency", "तात्कालिकता", "तातडी")}
-          <select
-            value={value.urgency}
-            disabled={busy || Boolean(field)}
-            onChange={(event) => update("urgency", event.target.value)}
-          >
-            {!value.urgency && <option value="">Select urgency</option>}
-            {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
-        </label>
         {(notice || field) && (
           <div role="status" className="notice">
             {notice}

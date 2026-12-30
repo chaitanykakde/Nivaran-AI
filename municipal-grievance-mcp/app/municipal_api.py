@@ -7,7 +7,7 @@ class MunicipalError(ValueError):
 
 
 class MunicipalAPI:
-    def __init__(self, base_url: str, timeout: float = 20, transport=None):
+    def __init__(self, base_url: str, timeout: float = 50, transport=None):
         self.base_url = base_url.rstrip('/')
         self.timeout = timeout
         self.transport = transport

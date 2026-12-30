@@ -1129,6 +1129,8 @@ class DraftService:
             # None (anonymous) otherwise. Reachable by tracking number regardless.
             citizen_id=getattr(draft, "citizen_id", None),
             ext_metadata={
+                "submission_channel": draft.channel,
+                "policy_answer_defaults": dict(draft.ext_metadata.get("policy_answer_defaults") or {}),
                 **({"policy_version":engine.version,"policy_answers":dict(draft.ext_metadata.get("policy_answers") or {})} if engine else {}),
                 "department_assignment_pending": True,
                 "suggested_department_id": draft.responsible_department_id or "D020",

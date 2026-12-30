@@ -32,11 +32,15 @@ DEPARTMENT_CODES: frozenset[str] = frozenset(d.value for d in DepartmentCode)
 
 
 class Channel(StrEnum):
-    """Client surface the grievance arrived on (WhatsApp reserved for Part 2+)."""
+    """Transport supplied by the client/adapter; never a citizen question."""
 
     WEB = "WEB"
     APP = "APP"
     WHATSAPP = "WHATSAPP"
+    EMAIL = "EMAIL"
+    TELEGRAM = "TELEGRAM"
+    MCP = "MCP"
+    VOICE = "VOICE"
 
 
 class TranscriptSource(StrEnum):

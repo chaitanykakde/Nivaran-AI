@@ -8,6 +8,7 @@ The private manifest retains the previous containers for rollback/draining.
 import argparse
 import json
 import os
+import socket
 import subprocess
 import time
 import urllib.request
@@ -76,26 +77,25 @@ def main():
     if args.phase == "stage":
         if manifest.exists():
             raise ValueError("Release already staged; inspect its private manifest")
+        # Fail before any migration/container creation if a local adapter owns it.
+        with socket.socket() as probe:
+            probe.bind(("0.0.0.0", args.port))
         old = inspect("nivaran-api")
         candidate = "nivaran-api-" + args.sha[:12]
-        # Only this release's additive table. Do not replay legacy DDL, seed data
+        # Only these reviewed additive changes. Do not replay legacy DDL, seed data
         # or apply snapshots while the old API is serving requests.
-        migration = (
-            args.root
-            / "releases"
-            / args.sha
-            / "packages/seed-data/sql/98l-sla-notification-delivery.sql"
-        )
+        migration = args.root / "releases" / args.sha / "packages/seed-data/sql"
         env_path = args.root / ".env"
         command = """import os,psycopg
 from pathlib import Path
 dsn=os.environ['DATABASE_URL'].replace('postgresql+psycopg://','postgresql://')
 with psycopg.connect(dsn) as db:
  db.execute("SET LOCAL lock_timeout='3s'")
- db.execute(Path('/migration.sql').read_text())
+ for name in ('98l-sla-notification-delivery.sql','98m-intake-source-channels.sql'):
+  db.execute((Path('/migrations')/name).read_text())
  if db.execute("SELECT 1 FROM pg_roles WHERE rolname='nivaran_readonly'").fetchone():
   db.execute('GRANT SELECT ON sla_notifications TO nivaran_readonly')
-print('Additive SLA inbox migration committed')
+print('Additive inbox/source migrations committed')
 """
         docker(
             "run",
@@ -103,7 +103,7 @@ print('Additive SLA inbox migration committed')
             "--env-file",
             str(env_path),
             "-v",
-            str(migration) + ":/migration.sql:ro",
+            str(migration) + ":/migrations:ro",
             args.image,
             "python",
             "-c",

@@ -34,7 +34,7 @@ Guidance for AI agents (Claude Code) working in this repository. Read before eac
 
 ## Canonical enum values (do not drift)
 
-- `Channel`: `WEB | APP | WHATSAPP`
+- `Channel`: `WEB | APP | WHATSAPP | EMAIL | TELEGRAM | MCP | VOICE` (supplied by the transport, never asked of the citizen)
 - `DraftStatus`: `DRAFT | NEEDS_INFO | AWAITING_CONFIRM | SUBMITTED | EXPIRED`
 - `GrievanceStatus`: `SUBMITTED | IN_REVIEW | RESOLVED | DISPUTED | CLOSED`
 - `PrivacyMode`: `ANONYMOUS | MASKED_RELAY | IDENTIFIED`

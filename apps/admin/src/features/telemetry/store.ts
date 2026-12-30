@@ -43,6 +43,8 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
   let revision = false
   let reopened = false
   let addressalReview = false
+  let noticeResolution = false
+  let humanApproved = false
   const visited = new Set<Stage>()
   for (const event of events) {
     if (event.channel === 'OUTBOX' || event.channel === 'EMAIL' || event.kind === 'sla.warning') continue
@@ -60,6 +62,8 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
       if (!shielded) flag = 'DISPUTE_REOPEN'
       reopened = true
       addressalReview = false
+      noticeResolution = false
+      humanApproved = false
       lane = null
       revision = false
       continue
@@ -75,6 +79,9 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
     if (event.kind === 'INCIDENT_PLANNER_REQUESTED' || event.kind === 'planner.apply' ||
         event.kind === 'planner.notice_resolution' || event.kind === 'planner.degraded') lane = 'AI'
     if (event.kind === 'officer.incident_dispatch' || event.kind === 'officer.incident_takeover') lane = 'HUMAN'
+    if (event.kind === 'planner.notice_resolution') noticeResolution = true
+    if (event.kind === 'officer.incident_dispatch' || event.kind === 'planner.apply') noticeResolution = false
+    if (event.kind === 'officer.incident_approve_resolution') humanApproved = true
     if (event.stage === 'JUDGE' && event.verdict === 'PASS') revision = false
     if (event.stage === 'JUDGE' && event.verdict === 'REVISION_REQUESTED') {
       revision = true
@@ -90,5 +97,5 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
     if (!shielded && event.transition === 'DEGRADED') flag = 'DEGRADED'
     if (!shielded && flag === 'DISPUTE_REOPEN' && event.stage === 'PLANNER') flag = null
   }
-  return { activeStage, visited, flag, lane: shielded ? null : lane, revision, reopened, addressalReview }
+  return { activeStage, visited, flag, lane: shielded ? null : lane, revision, reopened, addressalReview, noticeResolution, humanApproved }
 }

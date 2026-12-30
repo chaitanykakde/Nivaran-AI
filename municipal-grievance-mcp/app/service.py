@@ -18,7 +18,7 @@ class GrievanceService:
 
     async def prepare(self, complaint: Complaint, principal):
         data = complaint.model_dump(mode='json')
-        data.update(channel='WEB')
+        data.update(channel='MCP')
         # Namespace idempotency by authenticated actor; never accept a citizen ID.
         data['message_id'] = 'mcp:' + subject_key(principal.subject or principal.token) + ':' + data['message_id']
         token = (principal.claims or {}).get('backend_token')

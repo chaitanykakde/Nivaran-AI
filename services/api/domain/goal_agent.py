@@ -482,6 +482,7 @@ class GoalIntakeAgent:
         engine=current()
         effective=apply(draft,engine) if engine else None
         state = {
+            "submission_channel": draft.channel,
             # Suggestions only: no category/location decision is made here.
             "prefetched_category_search": toolbox.search_category_catalog(scrubbed_turn, limit=5)
                 if not draft.category_id else None,
@@ -518,7 +519,7 @@ class GoalIntakeAgent:
             "recent_dialogue": list(draft.ext_metadata.get("dialogue") or [])[-8:],
             "tool_results": toolbox.log[-8:],
         }
-        return _system_prompt() + "\nUse STATE.effective_policy for the responsible department, required details and privacy. It includes active local rules and takes precedence over a category default. Never invent categories outside the current search tool results. STATE.prefetched_category_search and STATE.prefetched_taluka are fresh read-tool results for latest_turn: use matching results directly without repeating that same search. If they are ambiguous or unsuitable, ask for clarification or search again. Suggestions never confirm a draft or authorize filing.\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
+        return _system_prompt() + "\nSTATE.submission_channel is already supplied by the app or adapter. Never ask where or through which channel the citizen is submitting. This is separate from the location of the problem, which must still be collected. A preferred reply channel is separate and existing policy answers take precedence.\nUse STATE.effective_policy for the responsible department, required details and privacy. It includes active local rules and takes precedence over a category default. Never invent categories outside the current search tool results. STATE.prefetched_category_search and STATE.prefetched_taluka are fresh read-tool results for latest_turn: use matching results directly without repeating that same search. If they are ambiguous or unsuitable, ask for clarification or search again. Suggestions never confirm a draft or authorize filing.\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
 
     def _last_card(self, toolbox: IntakeToolbox) -> dict[str, Any] | None:
         for entry in reversed(toolbox.log):

@@ -29,4 +29,4 @@ Default API: `https://dq8boqvd8dkmu.cloudfront.net`
 
 The live intake API now returns `citizen_message`, `detected_language`, and statuses such as `WAITING_ON_DEPT`. The bot shows `citizen_message` to the citizen.
 
-The current API channel enum is `WEB | APP | WHATSAPP`, so this bot sends `APP` until `TELEGRAM` is added.
+The adapter supplies `TELEGRAM` automatically. Deploy the source-channel API migration before restarting this adapter.

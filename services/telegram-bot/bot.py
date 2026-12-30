@@ -6,8 +6,7 @@ voice note, convert it to text, send that text to intake, speak the reply,
 then wait for the citizen to talk again.
 
 Audio stays in memory only for transcription and is never stored. Secrets stay
-in the environment. The current API accepts WEB | APP | WHATSAPP, so this bot
-sends channel APP until TELEGRAM is added.
+in the environment. This adapter supplies TELEGRAM without asking the citizen.
 """
 
 from __future__ import annotations
@@ -238,7 +237,7 @@ BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 DEEPGRAM_API_KEY = os.environ.get("DEEPGRAM_API_KEY", "").strip()
 NIVARAN_API = os.environ.get("NIVARAN_API_BASE", DEFAULT_API).rstrip("/")
 NIVARAN_API_FALLBACK = os.environ.get("NIVARAN_API_FALLBACK", DEFAULT_API_FALLBACK).rstrip("/")
-CHANNEL = os.environ.get("NIVARAN_CHANNEL", "APP").strip() or "APP"
+CHANNEL = "TELEGRAM"
 TELEGRAM_API = "https://api.telegram.org/bot{0}".format(BOT_TOKEN)
 
 

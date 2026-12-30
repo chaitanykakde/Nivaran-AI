@@ -330,6 +330,9 @@ test("anonymous creation, dictation draft, location, photos, correction, receipt
   await page.getByRole("button", { name: "Remove photo 1" }).click();
   await page.getByRole("button", { name: "Continue without photos" }).click();
   await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  const urgency = page.getByRole("dialog").getByRole("combobox", {name:"Urgency",exact:true});
+  await expect(urgency).toHaveCSS("border-radius", "10px");
+  await expect(urgency.getByRole("option", {name:"Normal",exact:true})).toHaveAttribute("value","MEDIUM");
   await page
     .getByRole("textbox", { name: "Exact address / place", exact: true })
     .fill("Ward 4 school gate");

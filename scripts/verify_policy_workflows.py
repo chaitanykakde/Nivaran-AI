@@ -41,6 +41,8 @@ def main():
         browser=not args.skip_browser,
     ) as lab:
         policy_transitions(lab)
+        from workflow_checks.source_scenarios import source_workflows
+        source_workflows(lab)
         agent_workflow(lab)
         informational_resolution(lab)
         addressal_escalation(lab)

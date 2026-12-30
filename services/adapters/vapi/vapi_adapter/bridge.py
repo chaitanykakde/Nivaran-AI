@@ -341,7 +341,7 @@ class Bridge:
         if name == "nivaran_start":
             if session.phase != "NEW":
                 raise ToolError("draft_already_started_use_reply_or_edit")
-            body = {"channel": "APP", "message_id": f"vapi:{call_id}", "text": scrub_text(args.text),
+            body = {"channel": "VOICE", "message_id": f"vapi:{call_id}", "text": scrub_text(args.text),
                     "transcript_source": "server_stt", "language_code": args.language_code,
                     "privacy_requested": args.privacy_requested}
             operation = "start"

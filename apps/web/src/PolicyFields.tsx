@@ -17,6 +17,7 @@ export function PolicyFields({
   const [answers, setAnswers] = useState<Record<string, PolicyAnswer | null>>(
     policy.policy_answers ?? {},
   );
+  const [changeReply, setChangeReply] = useState(false);
   const fields = policy.field_definitions ?? [];
   if (!fields.length) return null;
   return (
@@ -41,6 +42,12 @@ export function PolicyFields({
         const change = (value: PolicyAnswer | null) =>
           setAnswers((previous) => ({ ...previous, [field.field_id]: value }));
         const id = `policy-${field.field_id}`;
+        if (field.field_id === "channel" && field.constraint.split("|").every(option => ["portal", "email", "sms"].includes(option)) && value && !error && !changeReply) {
+          return <div key={id} className="policy-reply-preference">
+            <p><strong>Preferred replies:</strong> {({portal:"Citizen portal",email:"Email",sms:"Text message"} as Record<string,string>)[String(value)] || String(value)}</p>
+            <button type="button" className="text-button" disabled={busy} onClick={() => setChangeReply(true)}>Change reply preference</button>
+          </div>;
+        }
         return (
           <label
             key={id}
@@ -51,6 +58,7 @@ export function PolicyFields({
             {field.type === "boolean" || field.type === "enum" ? (
               <select
                 id={id}
+                disabled={busy}
                 value={value == null ? "" : String(value)}
                 onChange={(e) =>
                   change(
@@ -79,6 +87,7 @@ export function PolicyFields({
             ) : (
               <input
                 id={id}
+                disabled={busy}
                 type={field.type === "integer" ? "number" : "text"}
                 step={field.type === "integer" ? 1 : undefined}
                 min={

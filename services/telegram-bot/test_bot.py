@@ -385,3 +385,13 @@ class TelegramBotHelpersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_telegram_source_is_set_by_adapter(monkeypatch):
+    sent = []
+    def request(method, path, **kwargs):
+        sent.append(kwargs['payload'])
+        return 200, {}
+    monkeypatch.setattr(bot, 'nivaran_json', request)
+    bot.nivaran_start('Synthetic water report', 'en', 'source-fixture')
+    assert sent[0]['channel'] == 'TELEGRAM'

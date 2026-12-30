@@ -73,7 +73,7 @@ def test_category_and_department_code_ranges():
 
 
 def test_enum_string_values_are_uppercase_canonical():
-    assert [c.value for c in nc.Channel] == ["WEB", "APP", "WHATSAPP"]
+    assert [c.value for c in nc.Channel] == ["WEB", "APP", "WHATSAPP", "EMAIL", "TELEGRAM", "MCP", "VOICE"]
     assert nc.PrivacyMode.MASKED_RELAY.value == "MASKED_RELAY"
     assert nc.DraftStatus.AWAITING_CONFIRM.value == "AWAITING_CONFIRM"
     assert nc.GrievanceStatus.SUBMITTED.value == "SUBMITTED"

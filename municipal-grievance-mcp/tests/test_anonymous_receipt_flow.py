@@ -29,7 +29,7 @@ async def test_anonymous_prepare_never_sends_opaque_oauth_token_as_citizen_beare
     def backend(request):
         calls.append(request)
         assert 'authorization' not in request.headers
-        assert json.loads(request.content)['channel']=='WEB'
+        assert json.loads(request.content)['channel']=='MCP'
         return httpx.Response(200,json={'draft_id':str(uuid4()),'status':'NEEDS_INFO','questions':['Where is the issue?']})
     await service(backend).prepare(Complaint(text='Water pipeline is leaking near the market.',message_id=uuid4()),principal())
     assert len(calls)==1

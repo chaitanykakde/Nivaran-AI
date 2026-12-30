@@ -325,3 +325,11 @@ class MailboxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_email_source_is_set_by_adapter(monkeypatch):
+    api = agent.IntakeApi()
+    sent = []
+    monkeypatch.setattr(api, '_call', lambda method, path, data: sent.append(data) or {})
+    api.start('Synthetic water report', 'en')
+    assert sent[0]['channel'] == 'EMAIL'
