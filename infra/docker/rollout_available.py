@@ -23,10 +23,11 @@ def inspect(name):
     return json.loads(docker("inspect", name))[0]
 
 
-def launch(old, name, image, sha, folder, *, port=None):
+def launch(old, name, image, sha, folder, *, port=None, environment=None, command=None):
     config = old["Config"]
     env = dict(item.split("=", 1) for item in config["Env"] if "=" in item)
     env["NIVARAN_RELEASE_SHA"] = sha
+    env.update(environment or {})
     env_path = folder / (name + ".env")
     fd = os.open(env_path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w") as output:
@@ -39,7 +40,7 @@ def launch(old, name, image, sha, folder, *, port=None):
     networks = list(old["NetworkSettings"]["Networks"])
     if len(networks) != 1:
         raise ValueError("Expected one reviewed application network")
-    command = [
+    arguments = [
         "run",
         "-d",
         "--name",
@@ -54,11 +55,11 @@ def launch(old, name, image, sha, folder, *, port=None):
         "org.opencontainers.image.revision=" + sha,
     ]
     for bind in old["HostConfig"].get("Binds") or []:
-        command += ["-v", bind]
+        arguments += ["-v", bind]
     if port is not None:
-        command += ["-p", f"{port}:8000"]
-    command += [image, *config["Cmd"]]
-    docker(*command)
+        arguments += ["-p", f"{port}:8000"]
+    arguments += [image, *(command if command is not None else config["Cmd"])]
+    docker(*arguments)
 
 
 def main():
@@ -68,9 +69,18 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--port", type=int, default=8003)
     parser.add_argument("--root", type=Path, default=Path("/opt/nivaran"))
+    parser.add_argument("--enable-official-notices", action="store_true")
+    parser.add_argument(
+        "--notice-database",
+        help="Explicit collector database; used only when staging notice activation",
+    )
     args = parser.parse_args()
     if len(args.sha) != 40 or any(c not in "0123456789abcdef" for c in args.sha):
         raise ValueError("Exact commit required")
+    if args.enable_official_notices != bool(args.notice_database):
+        raise ValueError("Notice activation requires an explicit collector database")
+    if args.phase != "stage" and args.enable_official_notices:
+        raise ValueError("Worker flags come from the verified staged manifest")
     folder = args.root / "private" / ("rollout-" + args.sha)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     manifest = folder / "manifest.json"
@@ -109,7 +119,50 @@ print('Additive inbox/source migrations committed')
             "-c",
             command,
         )
-        launch(old, candidate, args.image, args.sha, folder, port=args.port)
+        environment = {}
+        collector = None
+        if args.enable_official_notices:
+            environment = {"NIVARAN_OFFICIAL_NOTICES": "1"}
+            collector = "nivaran-notice-collector-" + args.sha[:12]
+            launch(
+                old,
+                collector,
+                args.image,
+                args.sha,
+                folder,
+                environment={
+                    **environment,
+                    "NIVARAN_NOTICE_TARGET_DATABASE": args.notice_database,
+                },
+                command=[
+                    "python",
+                    "services/notice-collector/worker.py",
+                    "serve",
+                    "--official",
+                    "--deployment",
+                ],
+            )
+            time.sleep(3)
+            if not inspect(collector)["State"]["Running"]:
+                raise RuntimeError("Collector failed; original API remains serving")
+            docker(
+                "exec",
+                collector,
+                "python",
+                "services/notice-collector/worker.py",
+                "registry",
+                "--official",
+                "--deployment",
+            )
+        launch(
+            old,
+            candidate,
+            args.image,
+            args.sha,
+            folder,
+            port=args.port,
+            environment=environment,
+        )
         ready = False
         for _ in range(45):
             try:
@@ -136,6 +189,8 @@ print('Additive inbox/source migrations committed')
                     "port": args.port,
                     "previous_api": old["Config"]["Image"],
                     "workers": {},
+                    "environment": environment,
+                    "notice_collector": collector,
                     "phase": "READY_FOR_ORIGIN_SWITCH",
                 },
                 indent=2,
@@ -162,7 +217,14 @@ print('Additive inbox/source migrations committed')
         old = inspect(name)
         backup = name + "-previous-" + args.sha[:12]
         candidate = name + "-next-" + args.sha[:12]
-        launch(old, candidate, args.image, args.sha, folder)
+        launch(
+            old,
+            candidate,
+            args.image,
+            args.sha,
+            folder,
+            environment=state.get("environment"),
+        )
         time.sleep(3)
         if not inspect(candidate)["State"]["Running"]:
             raise RuntimeError(

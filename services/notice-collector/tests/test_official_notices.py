@@ -348,6 +348,8 @@ def test_real_worker_citation_and_citizen_feedback(db,api,monkeypatch,decision):
         assert new_id in matching(site)
         assert new_id not in matching("What are the water hours at a different standpipe?")
         candidate=db.execute("SELECT * FROM official_dept_notices WHERE notice_id=%s",(new_id,)).fetchone()
+        assert candidate["reviewed_by"] == "officer.d002"
+        assert candidate["review_note"] == "Published by owning department"
         action=action.model_copy(update={"notice_ids":[candidate["notice_id"]]})
         context={"official_notices":[{"notice_id":new_id,"revision":candidate["revision"]}]}
     question=f"The citizen is asking for the published water supply distribution hours at {site}, Nanded taluka."
@@ -487,3 +489,101 @@ def test_officer_async_sync_upload_review_and_role(db,api):
     assert api.post(route+f"/{decline_notice['notice_id']}/review",headers=addressal,json={
         "decision":"REJECT","reason":"Synthetic circular lacks verified authority",
     }).json()["status"]=="REJECTED"
+
+
+def test_deployment_target_requires_matching_database_and_public_schema(monkeypatch):
+    from contextlib import contextmanager
+
+    queries = []
+    class Database:
+        def execute(self, query):
+            queries.append(query)
+            return self
+        def fetchone(self):
+            return ("notice_deployment_test", "public")
+    @contextmanager
+    def database():
+        yield Database()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test@db.internal/notice_deployment_test")
+    monkeypatch.setenv("NIVARAN_NOTICE_TARGET_DATABASE", "notice_deployment_test")
+    monkeypatch.setenv("NIVARAN_OFFICIAL_NOTICES", "1")
+    monkeypatch.setattr(_worker, "connect", database)
+    _worker.require_deployment()
+    assert queries == ["SELECT current_database(), current_schema()"]
+
+
+@pytest.mark.parametrize("dsn,target,enabled", [
+    ("postgresql://test@db.internal/app", "", "1"),
+    ("postgresql://test@db.internal/app", "app", "0"),
+    ("postgresql://test@db.internal/wrong", "app", "1"),
+    ("postgresql://test@db.internal/nivaran_notice_staging", "nivaran_notice_staging", "1"),
+    ("postgresql://test@db.internal/postgres", "postgres", "1"),
+    ("dbname=app", "app", "1"),
+    ("not a database URL with private values", "app", "1"),
+])
+def test_deployment_guard_rejects_implicit_or_wrong_target(monkeypatch, dsn, target, enabled):
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("NIVARAN_NOTICE_TARGET_DATABASE", target)
+    monkeypatch.setenv("NIVARAN_OFFICIAL_NOTICES", enabled)
+    def unexpected():
+        raise AssertionError("Rejected configuration must not connect")
+    monkeypatch.setattr(_worker, "connect", unexpected)
+    with pytest.raises(SystemExit) as failure:
+        _worker.require_deployment()
+    assert "private values" not in str(failure.value)
+
+
+@pytest.mark.parametrize("identity", [("other", "public"), ("app", "fixture_schema")])
+def test_deployment_guard_checks_actual_server_identity(monkeypatch, identity):
+    from contextlib import contextmanager
+
+    class Database:
+        def execute(self, query):
+            return self
+        def fetchone(self):
+            return identity
+    @contextmanager
+    def database():
+        yield Database()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test@db.internal/app")
+    monkeypatch.setenv("NIVARAN_NOTICE_TARGET_DATABASE", "app")
+    monkeypatch.setenv("NIVARAN_OFFICIAL_NOTICES", "1")
+    monkeypatch.setattr(_worker, "connect", database)
+    with pytest.raises(SystemExit, match="wrong database or schema"):
+        _worker.require_deployment()
+
+
+@pytest.mark.parametrize("options", [
+    {"fixture_mode": True, "deployment": True},
+    {"fixture_mode": True, "staging": True},
+    {"staging": True, "deployment": True},
+])
+def test_remote_collector_never_runs_fixture_mode(options):
+    with pytest.raises(SystemExit):
+        _worker.require_target(**options)
+
+
+def test_deployed_collector_rejects_queued_fixture_without_processing():
+    class Database:
+        def __init__(self):
+            self.calls = []
+        def execute(self, query, parameters):
+            self.calls.append((query, parameters))
+    database = Database()
+    result = execute_run(database, {"trigger": "FIXTURE", "run_id": "synthetic-run"}, allow_fixture_runs=False)
+    assert result["status"] == "SYNC_DEGRADED"
+    assert result["error"] == "FIXTURES_DISABLED"
+    assert len(database.calls) == 1
+    assert "UPDATE notice_sync_runs" in database.calls[0][0]
+
+
+def test_upload_does_not_fan_out_to_other_enabled_sources(db):
+    db.execute("""INSERT INTO department_notice_sources(source_id,issuer,department_ids,source_kind,enabled)
+                  VALUES ('other-upload-test','Synthetic second source',ARRAY['D001'],'UPLOAD',true)""")
+    run = db.execute("""INSERT INTO notice_sync_runs(trigger,requested_by,upload_title,upload_body)
+                        VALUES ('UPLOAD','synthetic-test','One central circular',%s) RETURNING *""",
+                     (f"Isolated manual circular {uuid4()}".encode(),)).fetchone()
+    result = execute_run(db, run, allow_fixture_runs=False)
+    assert result["status"] == "COMPLETE"
+    rows = db.execute("SELECT source_id,status FROM official_dept_notices WHERE run_id=%s", (run["run_id"],)).fetchall()
+    assert rows == [{"source_id": "officer-upload", "status": "NEEDS_MANUAL_SUMMARY"}]

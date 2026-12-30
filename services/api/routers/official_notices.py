@@ -185,13 +185,13 @@ def publish_department_notice(request, p, body=None):
             """INSERT INTO official_dept_notices
                (source_id,item_key,revision,run_id,content_sha256,source_url,title,notice_type,summary_en,
                 citizen_next_steps,department_ids,category_ids,taluka_scope,effective_from,valid_until,match_terms,
-                auto_resolve_eligible,status)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ACTIVE')
+                auto_resolve_eligible,status,reviewed_by,review_note)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ACTIVE',%s,'Published by owning department')
                RETURNING notice_id,status,auto_resolve_eligible""",
             (source["source_id"],key,latest["revision"]+1 if latest else 1,run["run_id"],digest,url,
              scrub_text(summary.title),summary.notice_type,scrub_text(summary.summary_en),
              [scrub_text(step) for step in summary.citizen_next_steps],summary.department_ids,
-             summary.category_ids,summary.taluka_scope,start,end,terms,eligible),
+             summary.category_ids,summary.taluka_scope,start,end,terms,eligible,p.username),
         ).fetchone()
         db.execute(
             """INSERT INTO audit_logs(actor,actor_type,actor_id,action,metadata)
