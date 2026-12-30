@@ -86,9 +86,11 @@ class GeminiClient(LLMClient):
         """Call the Gemini Interactions API and return the model's text output."""
         from nivaran_catalog.gemini_failover import post_gemini
         from nivaran_catalog.llm_complete import gemini_interactions_text
+        from nivaran_catalog.usage import observe_provider
 
         body = {"model": self.model, "input": prompt}
-        resp = post_gemini(GEMINI_ENDPOINT, json_body=body, timeout=self.timeout)
+        resp = observe_provider("INTAKE", "gemini", self.model, lambda: post_gemini(
+            GEMINI_ENDPOINT, json_body=body, timeout=self.timeout))
         resp.raise_for_status()
         return gemini_interactions_text(resp.json())
 
@@ -121,8 +123,10 @@ class DeepSeekClient(LLMClient):
 
     def _call(self, prompt: str) -> str:
         from nivaran_catalog.deepseek_client import deepseek_message_text, post_deepseek_chat
+        from nivaran_catalog.usage import observe_provider
 
-        resp = post_deepseek_chat(prompt, timeout=self.timeout, model=self.model)
+        resp = observe_provider("INTAKE", "deepseek", self.model, lambda: post_deepseek_chat(
+            prompt, timeout=self.timeout, model=self.model))
         return deepseek_message_text(resp.json())
 
     def extract(self, scrubbed_text: str, projection: dict[str, Any]) -> LLMExtraction:

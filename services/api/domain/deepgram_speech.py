@@ -13,6 +13,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
+from time import monotonic
 
 from nivaran_contracts.i18n import detect_lang, normalize_lang
 
@@ -203,10 +204,12 @@ def transcribe(audio: bytes, content_type: str | None = None, language_hint: str
     from nivaran_catalog.usage import observe_provider
 
     mime = normalize_audio_type(content_type)
+    params = _listen_params(language_hint)
+    meter = "nova-3:multi:recorded" + (":keyterm" if any(key == "keyterm" for key, _ in params) else "")
     try:
-        resp = observe_provider("STT", "deepgram", dict(_listen_params(language_hint))["model"], lambda: httpx.post(
+        resp = observe_provider("STT", "deepgram", meter, lambda: httpx.post(
             LISTEN_URL,
-            params=_listen_params(language_hint),
+            params=params,
             content=audio,
             headers={**_headers(), "Content-Type": mime},
             timeout=STT_TIMEOUT,
@@ -251,7 +254,10 @@ def synthesize(text: str, language: str | None = None) -> tuple[bytes, str]:
     model = TTS_VOICES.get(lang, TTS_VOICES["en"])
 
     import httpx
+    from nivaran_catalog.usage import error_status, record_usage_event
+    from domain.usage_pricing import speech_cost
 
+    started = monotonic()
     try:
         resp = httpx.post(
             SPEAK_URL,
@@ -261,9 +267,13 @@ def synthesize(text: str, language: str | None = None) -> tuple[bytes, str]:
             timeout=TTS_TIMEOUT,
         )
     except httpx.HTTPError as exc:
+        record_usage_event("TTS", "deepgram", model, started, status=error_status(exc))
         raise SpeechError("Could not reach the speech service. Please try again.", 502) from exc
 
-    if resp.status_code >= 400 or not resp.content:
+    spoken = resp.status_code < 400 and bool(resp.content)
+    record_usage_event("TTS", "deepgram", model, started, usd=speech_cost(model, cleaned) if spoken else None,
+                       status="SUCCESS" if spoken else "RATE_LIMITED_429" if resp.status_code == 429 else "ERROR")
+    if not spoken:
         raise SpeechError("Could not generate speech. Please try again.", 502)
 
     ctype = resp.headers.get("Content-Type") or "audio/mpeg"

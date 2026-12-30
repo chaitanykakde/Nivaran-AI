@@ -73,7 +73,8 @@ async def speech_to_text_live(ws: WebSocket):
 
     language_hint = ws.query_params.get("language_hint")
     endpoint = live_listen_url(language_hint, container_audio=ws.query_params.get("format") == "container")
-    model = parse_qs(urlsplit(endpoint).query).get("model", ["UNKNOWN_MODEL"])[0]
+    params = parse_qs(urlsplit(endpoint).query)
+    model = "nova-3:multi:live" + (":keyterm" if params.get("keyterm") else "")
     started = monotonic()
     duration = None
     outcome = "SUCCESS"

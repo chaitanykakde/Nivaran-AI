@@ -113,13 +113,18 @@ class GeminiEmbeddingProvider:
         }
         from nivaran_catalog.usage import error_status, observe_provider
 
+        def count_tokens():
+            # embedContent reports no usage, so ask Gemini's free token counter.
+            return post_gemini(url.replace(":embedContent", ":countTokens"), timeout=2,
+                               json_body={"contents": [body["content"]]}).json().get("totalTokens")
+
         last: Exception | None = None
         retried_429 = False
         for attempt in range(self.max_retries + 1):
             try:
                 resp = observe_provider("EMBEDDING", "gemini", self.model, lambda: post_gemini(
                     url, json_body=body, timeout=self.timeout,
-                ), recovered_429=retried_429)
+                ), recovered_429=retried_429, count_prompt=count_tokens)
                 values = resp.json()["embedding"]["values"]
                 # Fit to the pgvector column width, then L2-normalize.
                 vec = (list(values) + [0.0] * self.dim)[: self.dim]

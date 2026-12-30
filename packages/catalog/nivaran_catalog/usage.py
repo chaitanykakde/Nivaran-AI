@@ -10,7 +10,7 @@ import threading
 from time import monotonic
 from uuid import UUID, uuid4
 
-STAGES = frozenset(("INTAKE", "EMBEDDING", "STT", "POLICY_SHIELD", "AGENT_1_PLANNER",
+STAGES = frozenset(("INTAKE", "EMBEDDING", "STT", "TTS", "POLICY_SHIELD", "AGENT_1_PLANNER",
                     "PHOTO_PRECHECK", "AGENT_2_JUDGE", "SLA_WATCHDOG", "NOTICE_COLLECTOR"))
 PROVIDERS = frozenset(("deepseek", "gemini", "deepgram", "sarvam", "deterministic", "other"))
 STATUSES = frozenset(("SUCCESS", "ERROR", "TIMEOUT", "RATE_LIMITED_429", "FALLBACK", "SHORT_CIRCUIT"))
@@ -101,7 +101,7 @@ def _uuid(value):
 
 def record_usage_event(stage, provider, model, started, *, prompt=None, cached=None, completion=None,
                        seconds=None, cache_hit=False, status="SUCCESS", recovered_429=False,
-                       event_key=None, run_id=None):
+                       event_key=None, run_id=None, usd=None):
     if not (os.getenv("DATABASE_URL") and os.getenv("NIVARAN_USAGE_TELEMETRY", "1") == "1"):
         return
     if stage not in STAGES or provider not in PROVIDERS or status not in STATUSES:
@@ -109,7 +109,7 @@ def record_usage_event(stage, provider, model, started, *, prompt=None, cached=N
     context = _context.get()
     try:
         model = ("DETERMINISTIC_CODE" if provider == "deterministic" else
-                 _match(model, r"(?:deepseek|gemini|nova|whisper|saarika|saaras|sarvam|openai/|google/|deepseek-ai/)[A-Za-z0-9_./:-]{0,119}")
+                 _match(model, r"(?:deepseek|gemini|nova|flux|whisper|saarika|saaras|sarvam|openai/|google/|deepseek-ai/)[A-Za-z0-9_./:-]{0,119}")
                  or "UNKNOWN_MODEL")
         if provider == "deterministic":
             prompt = cached = completion = 0
@@ -120,7 +120,7 @@ def record_usage_event(stage, provider, model, started, *, prompt=None, cached=N
             seconds = None
         try:
             price = json.loads(os.getenv("NIVARAN_USAGE_PRICING_JSON", "{}")).get(f"{provider}/{model}")
-            usd = cost(stage, provider, price, prompt, cached, completion, seconds, cache_hit)
+            usd = usd if usd is not None else cost(stage, provider, price, prompt, cached, completion, seconds, cache_hit)
             if usd is not None and (not usd.is_finite() or usd < 0):
                 usd = None
         except (ValueError, TypeError, AttributeError, KeyError, InvalidOperation):
@@ -174,8 +174,12 @@ def provider_attempt_failed(exc):
         attempt["had_429"] |= attempt["status"] == "RATE_LIMITED_429"
 
 
-def observe_provider(stage, provider, model, call, *, fallback=False, recovered_429=False, run_id=None):
-    """Observe one actual HTTP response. Its payload remains with the caller."""
+def observe_provider(stage, provider, model, call, *, fallback=False, recovered_429=False, run_id=None,
+                     count_prompt=None):
+    """Observe one actual HTTP response. Its payload remains with the caller.
+
+    ``count_prompt`` supplies input tokens when a successful response reports none.
+    """
     started = monotonic()
     attempt = {"status": None, "had_429": False}
     token = _attempt.set(attempt)
@@ -192,10 +196,19 @@ def observe_provider(stage, provider, model, call, *, fallback=False, recovered_
                   "TIMEOUT" if response.status_code in (408, 504) else
                   "ERROR" if response.status_code >= 400 else "FALLBACK" if fallback else "SUCCESS")
         metadata = payload.get("metadata") or {}
-        record_usage_event(stage, provider, payload.get("model") or payload.get("modelVersion") or model,
+        counts = provider_counts(payload)
+        if counts["prompt"] is None and count_prompt and response.status_code < 400:
+            counting = monotonic()
+            try:
+                counts["prompt"] = count(count_prompt())
+            except Exception:
+                pass  # The call stays visibly unpriced.
+            started += monotonic() - counting
+        record_usage_event(stage, provider, model if stage == "STT" else
+                           payload.get("model") or payload.get("modelVersion") or model,
                            started, status=status, seconds=metadata.get("duration") if stage == "STT" else None,
                            recovered_429=(recovered_429 or attempt["had_429"]) and response.status_code < 400,
-                           run_id=run_id, **provider_counts(payload))
+                           run_id=run_id, **counts)
     except (ValueError, TypeError, AttributeError):
         record_usage_event(stage, provider, model, started, status="ERROR", run_id=run_id)
     return response

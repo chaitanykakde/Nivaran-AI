@@ -130,6 +130,32 @@ def test_actual_persistence_replay_aggregation_and_permissions(metrics):
         assert "citizen@example.test" not in response.text and "untrusted.test" not in response.text
 
 
+def test_free_checks_do_not_dilute_average_grievance_cost(metrics):
+    paid, free = "GRV-2026-000901", "GRV-2026-000902"
+    with metrics() as db:
+        for gid in (paid, free):
+            db.execute("INSERT INTO grievances(grievance_id,draft_id) VALUES (%s,%s)", (gid, uuid4()))
+    with usage.usage_context(grievance_id=free):
+        usage.record_usage_event("SLA_WATCHDOG", "deterministic", "", monotonic())
+    # Watchdog-only runs stay out of the default list but remain searchable.
+    assert free not in [row["id"] for row in admin.runs(25, "", None, None)["runs"]]
+    assert free in [row["id"] for row in admin.runs(25, "", "SLA_WATCHDOG", None)["runs"]]
+    data = admin.summary("1h")
+    assert data["total_grievances_processed"] == 1
+    assert data["avg_cost_inr_per_grievance"] is None and data["grievances_with_priced_usage"] == 0
+    with usage.usage_context(grievance_id=paid):
+        usage.record_usage_event("INTAKE", "deepseek", "deepseek-chat", monotonic(),
+                                 prompt=100, cached=25, completion=20)
+    data = admin.summary("1h")
+    assert data["grievances_with_priced_usage"] == 1
+    assert data["avg_cost_inr_per_grievance"] == data["total_spend_inr"] > 0
+    with usage.usage_context(grievance_id=paid):
+        usage.record_usage_event("EMBEDDING", "gemini", "gemini-embedding-001", monotonic())
+    partial = admin.summary("1h")
+    assert partial["avg_cost_inr_per_grievance"] == data["avg_cost_inr_per_grievance"]
+    assert partial["unpriced_events"] == 1
+
+
 def test_provider_hook_records_an_observed_response_and_recovered_quota(monkeypatch):
     import httpx
 
@@ -155,3 +181,58 @@ def test_provider_hook_records_an_observed_response_and_recovered_quota(monkeypa
     assert (details["prompt"], details["cached"], details["completion"]) == (40, 10, 12)
     assert details["recovered_429"] and details["status"] == "SUCCESS"
     assert "Private test response" not in str(details)
+
+
+def test_published_rates_apply_to_existing_unpriced_rows(metrics, monkeypatch):
+    monkeypatch.delenv("NIVARAN_USAGE_PRICING_JSON")
+    monkeypatch.delenv("USD_TO_INR")
+    draft_id = uuid4()
+    with usage.usage_context(run_id=draft_id):
+        usage.record_usage_event("INTAKE", "deepseek", "deepseek-ai/deepseek-v4.1-flash-1214",
+                                 monotonic(), prompt=3327, cached=2560, completion=337)
+        usage.record_usage_event("EMBEDDING", "gemini", "gemini-embedding-001", monotonic(), prompt=1000)
+        usage.record_usage_event("STT", "deepgram", "nova-3:multi:recorded:keyterm", monotonic(), seconds=30)
+        usage.record_usage_event("STT", "deepgram", "nova-3:multi:live", monotonic(), seconds=30)
+        usage.record_usage_event("STT", "deepgram", "nova-3", monotonic(), seconds=30)
+        usage.record_usage_event("EMBEDDING", "gemini", "gemini-embedding-001", monotonic())
+    result = admin.summary("all")
+    assert result["provider_calls"] == result["total_observations"] == 6
+    assert result["total_grievances_processed"] == 0
+    assert result["known_tokens"] == 4664
+    assert result["unpriced_events"] == 2
+    assert result["total_spend_usd"] == Decimal(".00650233")
+    assert result["total_spend_inr"] == Decimal(".00650233") * Decimal("92.84")
+    assert result["timeseries"][0]["cost_inr"] == result["total_spend_inr"]
+    assert result["timeseries_bucket"] == "hour"
+    totals = {row["model_id"]: row for row in result["agents_breakdown"]}
+    assert totals["gemini-embedding-001"]["total_prompt_tokens"] == 1000
+    assert totals["deepseek-ai/deepseek-v4.1-flash-1214"]["total_completion_tokens"] == 337
+    events = admin.run(str(draft_id))["events"]
+    assert len(events) == 6
+    assert events[0]["cost_usd"] == Decimal(".00020233")
+    assert events[0]["pricing_source"] == "https://deploy.com/pricing"
+    assert events[-1]["pricing_basis"] == "UNAVAILABLE"
+    assert events[-2]["cost_usd"] is None
+    with metrics() as db:
+        assert db.execute("SELECT count(*) AS n FROM ai_usage_events WHERE cost_usd IS NOT NULL").fetchone()["n"] == 0
+
+
+def test_embedding_and_speech_costs_are_measured(metrics, monkeypatch):
+    import httpx
+    from domain import deepgram_speech
+    monkeypatch.delenv("NIVARAN_USAGE_PRICING_JSON")
+    monkeypatch.delenv("USD_TO_INR")
+    embed = lambda: httpx.Response(200, json={"embedding": {"values": [1]}})
+    usage.observe_provider("EMBEDDING", "gemini", "gemini-embedding-001", embed, count_prompt=lambda: 1000)
+    assert admin.summary("1h")["total_spend_usd"] == Decimal(".00015")
+
+    def broken():
+        raise RuntimeError("counter down")
+    assert usage.observe_provider("EMBEDDING", "gemini", "gemini-embedding-001", embed, count_prompt=broken)
+    assert admin.summary("1h")["unpriced_events"] == 1
+
+    monkeypatch.setattr(deepgram_speech, "_headers", dict)
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(200, content=b"audio"))
+    deepgram_speech.synthesize("x" * 100, "en")
+    data = admin.summary("1h")
+    assert data["total_spend_usd"] == Decimal(".00465") and data["unpriced_events"] == 1
