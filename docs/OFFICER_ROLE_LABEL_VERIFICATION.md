@@ -32,3 +32,13 @@ Model verdicts in this workflow test are controlled fixtures. The human approval
 is an explicit synthetic test action; it does not assert that deliberately chosen
 demo photos establish a real repair. Live-model limitations remain recorded in
 `LIVE_MODEL_WORKFLOW_VERIFICATION.md`.
+
+## Deployment
+
+Implementation `f876e442c1a37382a3082056afce0d90b8991e03` was pushed and deployed.
+The cloud image passed the backend workflow gate before switching services.
+V4 remained active. Live health and policy/ownership/inbox/delivery read checks
+passed, and API/planner/Judge workers are running. Both React portals were
+published; the live account selector shows 28 Duty Officer choices, 28 Supervisor
+choices and 28 Senior Officer choices with no legacy role labels or page errors.
+Deployed role names changed; existing login names and permission codes did not.
