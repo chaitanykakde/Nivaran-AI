@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from guards.officer_auth import OfficerPrincipal, require_officer_write
 from security import scrub_text
-from services.tools.proof_policy import proof_context, requires_proof, requires_visual_checklist, verification_brief
+from services.tools.proof_policy import proof_context, requires_proof, verification_brief
 
 
 def enabled() -> bool:
@@ -55,7 +55,7 @@ def central_incident(db, code: str, principal: OfficerPrincipal, *, write: bool 
         from nivaran_catalog.live_policy import current
         current(db,lock=True)
     row = incident(db, code, lock=write)
-    if protected(db, row) and not principal.can_view_sensitive:
+    if protected(db, row) and not principal.can_review_protected_cases:
         raise HTTPException(403, "Protected incident access required")
     return row
 
@@ -106,50 +106,81 @@ def work_orders(db, incident_id, round_number):
     ).fetchall()
 
 
-def add_orders(db, row, principal, departments, instructions, redacted, *, automated=False):
-    if row["routing_lane"] != ("AI_LANE" if automated else "HUMAN_QUEUE") or row["status"] not in ("OPEN", "IN_REVIEW", "REOPENED"):
-        raise HTTPException(409, "Incident must be in central human review")
-    if work_orders(db, row["incident_id"], row["work_round"]):
+def add_orders(db, row, principal, departments, instructions, redacted, *, automated=False, extend_joint=False, department_instructions=None):
+    allowed_states = {"OPEN", "IN_REVIEW", "REOPENED"}
+    if extend_joint:
+        allowed_states.update(("WAITING_ON_DEPT", "PARTIALLY_RESOLVED"))
+    if row["routing_lane"] != ("AI_LANE" if automated else "HUMAN_QUEUE") or row["status"] not in allowed_states:
+        raise HTTPException(409, "This incident is not open for department assignment")
+    existing = work_orders(db, row["incident_id"], row["work_round"])
+    if existing and not extend_joint:
         raise HTTPException(409, "This incident already has work orders for this review")
+    assigned = {order["department_id"] for order in existing}
+    departments = [department for department in departments if department not in assigned]
+    if not departments:
+        return existing
+    all_departments = (assigned | set(departments)) - {"D020"}
+    if extend_joint and len(all_departments) < 2:
+        raise HTTPException(422, "A joint order requires at least two executing departments")
     found = db.execute("SELECT department_id FROM department_directory WHERE department_id=ANY(%s)", (departments,)).fetchall()
     if len(found) != len(departments):
         raise HTTPException(422, "Unknown department")
     joint_id = None
-    if len(departments) > 1:
+    if len(all_departments) > 1:
         joint_id = db.execute(
             """INSERT INTO joint_work_orders(incident_id,created_by) VALUES (%s,%s)
                ON CONFLICT (incident_id) DO UPDATE SET status='ACTIVE',updated_at=now() RETURNING id""",
             (row["incident_id"], principal.username),
         ).fetchone()["id"]
-    proof_required = requires_proof(proof_context(db, row["incident_id"]))
+    if joint_id and existing:
+        db.execute(
+            """UPDATE incident_work_orders SET joint_work_order_id=%s
+               WHERE id=ANY(%s::uuid[]) AND joint_work_order_id IS DISTINCT FROM %s""",
+            (joint_id, [order["id"] for order in existing], joint_id),
+        )
+    photo_by_department = {department: requires_proof(proof_context(db, row["incident_id"], {
+        "department_id": department, "joint_work_order_id": joint_id,
+    })) for department in departments}
+    department_instructions = department_instructions or {}
+    notes = {dept: scrub_text(department_instructions.get(dept, instructions)) for dept in departments}
     for dept in departments:
         db.execute(
             """INSERT INTO incident_work_orders(incident_id,joint_work_order_id,work_round,department_id,
                    taluka_id,instructions,is_redacted,due_at,proof_required)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (row["incident_id"], joint_id, row["work_round"], dept, row["taluka_id"],
-             scrub_text(instructions), redacted or protected(db, row), row["sla_deadline"], proof_required),
+             notes[dept], redacted or protected(db, row), row["sla_deadline"], photo_by_department[dept]),
         )
     db.execute(
-        "UPDATE incidents SET status='WAITING_ON_DEPT', department_id=%s, joint_work_order=%s, updated_at=now() WHERE incident_id=%s",
-        ("D020" if joint_id else departments[0], bool(joint_id), row["incident_id"]),
+        "UPDATE incidents SET status=%s, department_id=%s, joint_work_order=%s, updated_at=now() WHERE incident_id=%s",
+        ("PARTIALLY_RESOLVED" if row["status"] == "PARTIALLY_RESOLVED" else "WAITING_ON_DEPT",
+         "D020" if joint_id else departments[0], bool(joint_id), row["incident_id"]),
     )
-    # Keep the old assignment gate closed. Only the incident work-order scope grants access.
-    db.execute(
-        """UPDATE grievances SET status='WAITING_ON_DEPT',routing_lane=%s,
-           solver_path=%s, updated_at=now() WHERE incident_id=%s AND NOT is_historical""",
-        ("AI_LANE" if automated else "HUMAN_QUEUE", "AI" if automated else "HUMAN", row["incident_id"]),
-    )
+    if not existing:
+        db.execute(
+            """UPDATE grievances SET status='WAITING_ON_DEPT',routing_lane=%s,
+               solver_path=%s, updated_at=now() WHERE incident_id=%s AND NOT is_historical""",
+            ("AI_LANE" if automated else "HUMAN_QUEUE", "AI" if automated else "HUMAN", row["incident_id"]),
+        )
     if not automated:
-        audit(db, row, principal, "incident_dispatch", departments=departments, joint=bool(joint_id))
+        audit(db, row, principal, "incident_dispatch", departments=departments, joint=bool(joint_id),
+              added_to_existing=bool(existing))
     if not automated and os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
-        brief = {"expected_solution":scrub_text(instructions),"requires_visual_proof":proof_required,
-                 "department_checklists":{dept:[{"id":"assigned-work","requirement":scrub_text(instructions),
-                     "evidence_kind":"VISUAL" if proof_required else "DOCUMENTED"}] for dept in departments}}
+        latest = verification_brief(db, row["incident_id"], row["work_round"])
+        note = scrub_text(instructions)
+        brief = dict(latest["verification_brief"]) if latest else {
+            "expected_solution": note, "requires_visual_proof": False, "department_checklists": {},
+        }
+        brief["requires_visual_proof"] |= any(photo_by_department.values())
+        brief["department_checklists"] = {**brief["department_checklists"], **{
+            department: [{"id": "assigned-work", "requirement": notes[department],
+                          "evidence_kind": "VISUAL" if photo_by_department[department] else "DOCUMENTED"}]
+            for department in departments
+        }}
         db.execute(
             """INSERT INTO incident_agent_memory(incident_id,work_round,brief_version,verification_brief)
-               VALUES (%s,%s,1,%s) ON CONFLICT DO NOTHING""",
-            (row["incident_id"],row["work_round"],Jsonb(brief)),
+               VALUES (%s,%s,%s,%s)""",
+            (row["incident_id"], row["work_round"], latest["brief_version"] + 1 if latest else 1, Jsonb(brief)),
         )
     return work_orders(db, row["incident_id"], row["work_round"])
 
@@ -240,18 +271,13 @@ def approve(db, row, principal, note):
         w["status"] not in ("WORK_COMPLETED", "WAIVED", "VERIFIED_PASS") for w in orders
     ):
         raise HTTPException(409, "Complete or waive all current work orders before approval")
-    context = proof_context(db, row["incident_id"])
-    if context.get("evidence_mode") == "before_after" and not context["has_before"]:
-        raise HTTPException(409, "Current policy requires a before photo as well as fresh after-repair proof")
-    memory = verification_brief(db, row["incident_id"], row["work_round"])
-    brief = memory["verification_brief"] if memory else None
-    photo_policy = requires_proof(context)
     completed = [order for order in orders if order["status"] != "WAIVED"]
-    if photo_policy and not completed:
+    if not completed and requires_proof(proof_context(db, row["incident_id"])):
         raise HTTPException(409, "This incident requires after-repair proof before approval")
-    cutoff = context["disputed_at"]
     for order in completed:
-        if (photo_policy or (context.get("evidence_mode") != "officer_note" and requires_visual_checklist(brief, order["department_id"]))) and not db.execute(
+        context = proof_context(db, row["incident_id"], order)
+        cutoff = context["disputed_at"]
+        if requires_proof(context) and not db.execute(
             """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
                AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
             (order["id"], cutoff, cutoff),
@@ -271,16 +297,7 @@ def can_resolve_directly(row, orders):
 
 
 def direct_proof_required(db, row, prior_orders):
-    context = proof_context(db, row["incident_id"])
-    if requires_proof(context):
-        return True
-    if context.get("evidence_mode") == "officer_note":
-        return False
-    if not prior_orders or os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
-        return False
-    memory = verification_brief(db, row["incident_id"], prior_orders[0]["work_round"])
-    brief = memory["verification_brief"] if memory else None
-    return any(requires_visual_checklist(brief, order["department_id"]) for order in prior_orders)
+    return requires_proof(proof_context(db, row["incident_id"]))
 
 
 def previous_orders(db, row):

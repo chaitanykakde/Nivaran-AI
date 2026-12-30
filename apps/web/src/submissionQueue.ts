@@ -23,7 +23,7 @@ export function queueSubmission(
   draft: Draft,
 ): PendingSubmission {
   const previous = pendingSubmission(owner);
-  if (previous?.draft_id === draft.draft_id) return previous;
+  if (previous && previous.draft_id === draft.draft_id) return previous;
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const item = {
     owner,

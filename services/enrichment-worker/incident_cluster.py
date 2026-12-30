@@ -12,6 +12,7 @@ from nivaran_catalog.talukas import TALUKA_DEVANAGARI_ALIASES
 ACTIVE_INCIDENT_STATUSES: frozenset[str] = frozenset(
     {"OPEN", "IN_REVIEW", "PARTIALLY_RESOLVED", "REOPENED"}
 )
+REVIEW_INCIDENT_STATUSES = {"WAITING_ON_DEPT", "READY_FOR_CENTRAL_APPROVAL"}
 NEAR_MISS_FLOOR = 0.78
 ATTACH_THRESHOLD = 0.81
 
@@ -29,6 +30,7 @@ class IncidentCandidate:
     is_private_isolated: bool = False
     locality: str | None = None
     complaint_text: str | None = None
+    pin: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +206,24 @@ def locality_overlap(left: str | None, right: str | None) -> bool:
     return a == b or a in b or b in a
 
 
+def same_incident_location(left, right, left_pin=None, right_pin=None):
+    """Require precise evidence before joining work that is already underway."""
+    if places_conflict(left, right):
+        return False
+    if left_pin and right_pin:
+        latitude, longitude = left_pin
+        other_latitude, other_longitude = right_pin
+        metres = 111_320 * math.hypot(
+            latitude - other_latitude,
+            (longitude - other_longitude) * math.cos(math.radians((latitude + other_latitude) / 2)),
+        )
+        return metres <= 35
+    return bool(
+        len(specific_place_tokens(left)) >= 2
+        and _normalize_place(left) == _normalize_place(right)
+    )
+
+
 def lexical_overlap(left: str | None, right: str | None) -> bool:
     a = set(_normalize_place(left).split())
     b = set(_normalize_place(right).split())
@@ -227,6 +247,8 @@ def decide_cluster(
     grace_hours: int = 48,
     locality: str | None = None,
     complaint_text: str | None = None,
+    pin: tuple[float, float] | None = None,
+    allow_late_attach: bool = True,
 ) -> ClusterDecision:
     """Deterministic match. Sensitive cases never join a public incident."""
     if sensitive or identity_hiding:
@@ -259,12 +281,13 @@ def decide_cluster(
     near_score = 0.0
     eligible_active: IncidentCandidate | None = None
     eligible_score = 0.0
+    late_attach = False
     for cand in active:
         if cand.is_private_isolated:
             continue
         if cand.taluka_id != taluka_id or cand.category_id != category_id:
             continue
-        if cand.status not in ACTIVE_INCIDENT_STATUSES:
+        if cand.status not in ACTIVE_INCIDENT_STATUSES | REVIEW_INCIDENT_STATUSES:
             continue
         if not _within_window(occurred_at, cand.created_at, window_hours):
             continue
@@ -278,6 +301,11 @@ def decide_cluster(
             continue
         if score > best_compatible_score:
             best_compatible, best_compatible_score = cand, score
+        if cand.status in REVIEW_INCIDENT_STATUSES:
+            if (allow_late_attach and score >= similarity_threshold and score > eligible_score
+                and same_incident_location(locality, cand.locality, pin, cand.pin)):
+                eligible_active, eligible_score, late_attach = cand, score, True
+            continue
         effective_threshold = similarity_threshold
         incoming_place = specific_place_tokens(locality)
         if incoming_place and not specific_place_tokens(cand.locality) and cand.complaint_text:
@@ -289,6 +317,7 @@ def decide_cluster(
         if score >= effective_threshold and score > eligible_score:
             eligible_active = cand
             eligible_score = score
+            late_attach = False
         overlap = locality_overlap(locality, cand.locality) or lexical_overlap(
             complaint_text, cand.complaint_text
         )
@@ -303,7 +332,7 @@ def decide_cluster(
             incident_code=eligible_active.incident_code,
             link_type=None,
             score=eligible_score,
-            reason_code="ATTACHED_ACTIVE",
+            reason_code="ATTACHED_ACTIVE_WORK" if late_attach else "ATTACHED_ACTIVE",
             best_active_cosine=best_score,
             threshold_used=similarity_threshold,
             candidate_incident_id=eligible_active.incident_id,

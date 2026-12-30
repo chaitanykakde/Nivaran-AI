@@ -76,6 +76,8 @@ def test_missing_reply_reminders_deliver_once_without_filing_or_closing(runtime,
     repo,service,d,stream,client=prepare(runtime,monkeypatch)
     with runtime() as db:
         db.execute("UPDATE intake_drafts SET citizen_activity_at=now()-interval '2 hours' WHERE draft_id=%s",(d.draft_id,))
+        assert reminders.scan(db)==0
+        db.execute("UPDATE intake_drafts SET ext_metadata=jsonb_set(ext_metadata,'{citizen_id}',to_jsonb(%s::text)) WHERE draft_id=%s",(str(uuid4()),d.draft_id))
         assert reminders.scan(db)==1
         assert reminders.scan(db)==0
         assert reminders.dispatch(db)==1
@@ -99,3 +101,31 @@ def test_first_draft_response_can_be_recovered_after_process_cache_loss(runtime,
     assert recovered.json()['draft_id']==result.draft_id
     denied=client.post('/api/intake/session/recover-start',json={'channel':'WEB','message_id':message_id,'access_token':uuid4().hex+uuid4().hex})
     assert denied.status_code==404
+
+
+def test_account_draft_is_listed_and_reopened_only_by_its_owner(runtime, monkeypatch):
+    repo, service, draft, original, client = prepare(runtime, monkeypatch)
+    from domain.citizen_auth import issue_token
+    from domain.citizen_store import get_citizen_store
+    from routers import citizen
+
+    monkeypatch.setattr(citizen, "get_repo", lambda: repo)
+    monkeypatch.setattr(citizen, "get_service", lambda: service)
+    monkeypatch.setenv("CITIZEN_JWT_SECRET", "local-test-citizen-draft-key")
+    store = get_citizen_store()
+    owner = store.create("draft-owner@example.test", "test-only-hash")
+    stranger = store.create("draft-stranger@example.test", "test-only-hash")
+    with runtime() as db:
+        db.execute("UPDATE intake_drafts SET ext_metadata=jsonb_set(ext_metadata,'{citizen_id}',to_jsonb(%s::text)) WHERE draft_id=%s",
+                   (owner.citizen_id, draft.draft_id))
+    def headers(account):
+        return {"Authorization": "Bearer " + issue_token(account)[0]}
+    listing = client.get("/api/citizen/drafts", headers=headers(owner))
+    assert listing.is_success and listing.json()["drafts"][0]["draft_id"] == draft.draft_id
+    assert client.get("/api/citizen/drafts", headers=headers(stranger)).json()["drafts"] == []
+    path = f"/api/citizen/drafts/{draft.draft_id}/resume"
+    assert client.post(path, headers=headers(stranger)).status_code == 404
+    reopened = client.post(path, headers=headers(owner))
+    assert reopened.is_success, reopened.text
+    assert reopened.json()["draft_id"] == draft.draft_id
+    assert repo.get_draft(draft.draft_id).stream_token_hash != hash_token(original)

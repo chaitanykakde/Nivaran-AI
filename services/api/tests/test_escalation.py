@@ -193,10 +193,11 @@ def test_scoped_timeline_notification_and_delivery_api(lab,monkeypatch):
     assert client.get(root+'/'+gid,headers=headers(dept=initial['department_id'],taluka='wrong')).status_code==403
     assert client.get(root+'/'+gid,headers=headers(dept=initial['department_id'])).status_code==200
     central=headers('RESOLVING_OFFICER')
-    assert client.get(root+'/'+protected,headers=central).status_code==403
+    assert client.get(root+'/'+protected,headers=central).status_code==200
     result=client.get(root+'/notifications',headers=central)
     assert result.status_code==200,result.text
-    assert protected not in str(result.json())
+    assert protected in {item["grievance_id"] for item in result.json()["notifications"]}
+    assert client.get(root+"/"+protected,headers=headers("SUPER_ADMIN")).status_code==403
     delivered=client.get(root+'/delivery-status',headers=central)
     assert delivered.status_code==200,delivered.text
     assert all(row['status']=='SENT' for row in delivered.json()['deliveries'])

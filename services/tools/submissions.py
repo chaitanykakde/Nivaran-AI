@@ -6,7 +6,7 @@ from nivaran_contracts.messaging import WorkOrderSubmitted
 from security import scrub_text
 from services.tools.outbox import publish
 from services.tools.proof_policy import (available_proof, proof_context, requires_proof,
-                                         requires_visual_checklist, verification_brief)
+                                         verification_brief)
 
 
 def completion_text(note, answers, checklist):
@@ -36,9 +36,7 @@ def submit(db, order, note, *, answers=None, brief_version=None):
     ).fetchone():
         raise HTTPException(409,"A prerequisite department has outstanding work")
     iid=order["incident_id"]
-    context = proof_context(db, iid)
-    if context.get("evidence_mode") == "before_after" and not context["has_before"]:
-        raise HTTPException(409, "Current policy requires a before photo as well as a fresh after-repair photo. Ask Addressal to review the missing baseline.")
+    context = proof_context(db, iid, order)
     memory = verification_brief(db, iid, order["work_round"])
     brief = memory["verification_brief"] if memory else None
     if answers is not None and (not memory or memory["brief_version"] != brief_version):
@@ -47,7 +45,7 @@ def submit(db, order, note, *, answers=None, brief_version=None):
     safe_note = completion_text(note, answers, checklist)
     submission_key = sha256(safe_note.encode()).hexdigest()
     rows = available_proof(db, order["id"], context["disputed_at"])
-    if (requires_proof(context) or (context.get("evidence_mode") != "officer_note" and requires_visual_checklist(brief, order["department_id"]))) and not rows:
+    if requires_proof(context) and not rows:
         raise HTTPException(409, "Upload a fresh after-repair photo before submitting this work order")
     if not memory:
         # Orders created before the rollout carry officer-authored instructions.

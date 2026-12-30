@@ -81,9 +81,9 @@ def activate_snapshot(db, version: str, checksum: str, expected_active_version: 
         return {"activated": False, "already_active": True, **current_policy(db)}
     if state["version"] != expected_active_version:
         raise PolicyConflict("Active policy changed; refresh the preview before activating.")
-    predecessors = {"V2": None, "V3": "V2", "V4": "V3"}
-    if version not in predecessors or state["version"] != predecessors[version]:
-        raise PolicyConflict("Activate versions in order: legacy catalog, V2, V3, V4.")
+    from nivaran_catalog.policy_snapshots import next_policy_version
+    if version != next_policy_version(state["version"]):
+        raise PolicyConflict("Activate only the next version after the current policy.")
     activation_id = uuid4()
     generation = state["generation"] + 1
     db.execute(
@@ -108,7 +108,7 @@ def history(db, limit: int = 50) -> dict:
                   a.activation_id,a.previous_version,a.generation,a.created_at AS activated_at,
                   j.status AS application_status
            FROM policy_versions v LEFT JOIN policy_activations a ON a.version=v.version
-           LEFT JOIN policy_application_jobs j ON j.activation_id=a.activation_id ORDER BY v.version"""
+           LEFT JOIN policy_application_jobs j ON j.activation_id=a.activation_id ORDER BY substring(v.version from 2)::int"""
     ).fetchall()
     imports = db.execute("SELECT * FROM policy_import_runs ORDER BY created_at DESC,import_id LIMIT %s", (limit,)).fetchall()
     return {"versions": [dict(row) for row in versions], "imports": [dict(row) for row in imports]}

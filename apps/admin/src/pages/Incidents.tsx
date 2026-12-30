@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Layers,
@@ -17,7 +17,8 @@ import {
 import { useAuth } from '../lib/auth'
 import { useReference } from '../lib/reference'
 import { useToast } from '../lib/toast'
-import { useAuthedQuery } from '../lib/useApi'
+import LoadMore from '../components/LoadMore'
+import { LIST_PAGE_SIZE, usePagedList } from '../lib/usePagedList'
 import { getIncidents, closeIncident } from '../lib/api'
 import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState } from '../components/common'
@@ -55,82 +56,34 @@ export default function Incidents() {
   const { catLabel, catMeta, talukaName, deptName } = useReference()
   const { t } = useI18n()
   const { showToast, logActivity } = useToast()
-  const { data, loading, error, refetch } = useAuthedQuery('incidents', getIncidents)
   const [params, setParams] = useSearchParams()
-  const q = (params.get('q') ?? '').trim()
+  const q = (params.get('q') ?? '').trim().slice(0, 100)
   const lane = params.get('lane') ?? ''
+  const sort = params.get('sort') === 'deadline' ? 'deadline' : 'newest'
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [closing, setClosing] = useState<IncidentRow | null>(null)
 
-  const laneCounts = useMemo(() => {
-    const all = data?.incidents ?? []
-    return {
-      all: all.length,
-      human: all.filter((i) => i.grievances.some((m) => m.routing_lane === 'HUMAN_QUEUE')).length,
-      ai: all.filter((i) => i.grievances.some((m) => m.routing_lane === 'AI_LANE')).length,
-    }
-  }, [data])
-
-  const incidents = useMemo(() => {
-    const all = data?.incidents ?? []
-    return all.filter((inc) => {
-      if (lane === 'HUMAN_QUEUE' && !inc.grievances.some((m) => m.routing_lane === 'HUMAN_QUEUE')) {
-        return false
-      }
-      if (lane === 'AI_LANE' && !inc.grievances.some((m) => m.routing_lane === 'AI_LANE')) {
-        return false
-      }
-      if (!q) return true
-      const needle = q.toLowerCase()
-      const memberMatch = inc.grievances.some((m) =>
-        m.grievance_id.toLowerCase().includes(needle),
-      )
-      const hay = `${inc.incident_code} ${inc.category_id} ${catLabel(inc.category_id)} ${
-        inc.taluka_id ?? ''
-      } ${talukaName(inc.taluka_id)} ${deptName(inc.department_id)}`.toLowerCase()
-      return memberMatch || hay.includes(needle)
-    })
-  }, [data, q, lane, catLabel, talukaName, deptName])
-  const totalMembers = useMemo(
-    () => incidents.reduce((s, i) => s + (i.member_count || i.grievances.length), 0),
-    [incidents],
-  )
-
-  const header = (
-    <PageHeader
-      title={t.live.incidentQueue}
-      subtitle={t.live.incidentQueueSub}
-      actions={
-        <button onClick={refetch} className="btn-ghost">
-          <RefreshCw className="h-4 w-4" />
-          {t.live.refresh}
-        </button>
-      }
-    />
-  )
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-5">
-        {header}
-        <Spinner label={t.common.loading} />
-      </div>
-    )
-  }
-  if (error && !data) {
-    return (
-      <div className="space-y-5">
-        {header}
-        <ErrorState title={t.live.errorTitle} message={error} onRetry={refetch} retryLabel={t.live.retry} />
-      </div>
-    )
-  }
+  const [debounced, setDebounced] = useState(q)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(q), 300)
+    return () => window.clearTimeout(timer)
+  }, [q])
+  const paged = usePagedList(`incidents:${debounced}:${lane}:${sort}`, async (token, offset) => {
+    const query = new URLSearchParams({ limit: String(LIST_PAGE_SIZE), offset: String(offset), sort })
+    if (debounced) query.set('q', debounced)
+    if (lane) query.set('lane', lane)
+    const result = await getIncidents(token, query)
+    return { rows: result.incidents, total: result.total, meta: result }
+  }, row => row.incident_code)
+  const { rows: incidents, loading, error, refresh: refetch } = paged
+  const laneCounts = paged.meta ?? { all: 0, human: 0, ai: 0, proof: 0 }
+  const totalMembers = paged.meta?.total_members ?? 0
 
   return (
     <div className="space-y-5">
       <PageHeader
         title={t.live.incidentQueue}
-        subtitle={`${incidents.length} ${t.nav.incidents.toLowerCase()} · ${totalMembers} ${t.live.members}`}
+        subtitle={`${paged.total ?? 0} ${t.nav.incidents.toLowerCase()} · ${totalMembers} ${t.live.members}`}
         actions={
           <div className="flex items-center gap-2">
             {q && (
@@ -151,6 +104,15 @@ export default function Incidents() {
       />
 
       <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="Sort incidents" className="input" value={sort} onChange={event => {
+          const next = new URLSearchParams(params)
+          if (event.target.value === 'deadline') next.set('sort', 'deadline')
+          else next.delete('sort')
+          setParams(next, { replace: true })
+        }}>
+          <option value="newest">Newest first</option>
+          <option value="deadline">Earliest SLA</option>
+        </select>
         {(
           [
             { id: '', label: `All incidents (${laneCounts.all})` },
@@ -177,7 +139,8 @@ export default function Incidents() {
         ))}
       </div>
 
-      {incidents.length === 0 ? (
+      {error && !incidents.length ? <ErrorState title={error} onRetry={refetch}/> :
+        loading && !incidents.length ? <Spinner label={t.common.loading}/> : incidents.length === 0 ? (
         <EmptyState title={t.live.noOpenIncidents} />
       ) : (
         <div className="space-y-3">
@@ -316,6 +279,7 @@ export default function Incidents() {
         </div>
       )}
 
+      <LoadMore shown={incidents.length} total={paged.total} loading={loading} more={paged.more} error={incidents.length ? error : undefined}/>
       {closing && session && (
         <NoteModal
           title={`${t.live.closeIncidentTitle} · #${closing.incident_code}`}

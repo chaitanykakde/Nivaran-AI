@@ -368,8 +368,8 @@ def _seed_officer_accounts(cur) -> None:
         cur.execute(
             """INSERT INTO officer_accounts
                (username, password_hash, role, department_id, taluka_scope, can_view_sensitive)
-               VALUES ('resolver', %s, 'RESOLVING_OFFICER', NULL, NULL, FALSE)
-               ON CONFLICT (username) DO NOTHING""",
+               VALUES ('resolver', %s, 'RESOLVING_OFFICER', NULL, NULL, TRUE)
+               ON CONFLICT (username) DO UPDATE SET can_view_sensitive = TRUE""",
             (hash_password(resolver_password),),
         )
     if os.environ.get("DEMO_ACCOUNTS_ENABLED", "0") == "1":
@@ -378,14 +378,20 @@ def _seed_officer_accounts(cur) -> None:
 
 def _seed_demo_accounts(cur, officer_password_hash: str) -> None:
     """Testing only: give every login type a known account and password."""
-    for username, role in (("resolver", "RESOLVING_OFFICER"), ("superadmin_readonly", "SUPER_ADMIN_READONLY")):
+    for username, role, can_view_sensitive in (
+        ("resolver", "RESOLVING_OFFICER", True),
+        ("superadmin_readonly", "SUPER_ADMIN_READONLY", False),
+    ):
         cur.execute(
             """INSERT INTO officer_accounts
                (username, password_hash, role, department_id, taluka_scope, can_view_sensitive)
-               VALUES (%s, %s, %s, NULL, NULL, FALSE)
+               VALUES (%s, %s, %s, NULL, NULL, %s)
                ON CONFLICT (username) DO UPDATE SET
-                   password_hash = EXCLUDED.password_hash, role = EXCLUDED.role, is_active = TRUE""",
-            (username, officer_password_hash, role),
+                   password_hash = EXCLUDED.password_hash,
+                   role = EXCLUDED.role,
+                   can_view_sensitive = EXCLUDED.can_view_sensitive,
+                   is_active = TRUE""",
+            (username, officer_password_hash, role, can_view_sensitive),
         )
     # Left unverified on purpose: the address is not real, so no email may be sent to it.
     cur.execute(

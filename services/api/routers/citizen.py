@@ -19,15 +19,16 @@ import os
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import Query, APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import catalog_path  # noqa: F401
 from nivaran_contracts import generate_token
 from nivaran_db.passwords import hash_password, verify_password
 
-from deps import get_repo
+from deps import get_repo, get_service
 from domain.citizen_store import get_citizen_store
 from domain.draft_service import DraftServiceError
 from domain.notifier import get_notifier
@@ -259,10 +260,30 @@ def me(principal: CitizenPrincipal = Depends(require_citizen)) -> dict:
     }
 
 
+@router.get("/drafts")
+def account_drafts(principal: CitizenPrincipal = Depends(require_citizen)) -> dict:
+    list_drafts = getattr(get_repo(), "account_drafts", None)
+    return {"drafts": list_drafts(principal.citizen_id) if list_drafts else []}
+
+
+@router.post("/drafts/{draft_id}/resume")
+def reopen_account_draft(draft_id: UUID, principal: CitizenPrincipal = Depends(require_citizen)):
+    reopen = getattr(get_repo(), "reopen_account_draft", None)
+    token = generate_token()
+    draft = reopen(principal.citizen_id, str(draft_id), token) if reopen else None
+    if draft is None:
+        raise DraftServiceError("Saved draft not found or expired", 404)
+    return get_service().resume(draft).model_copy(update={"stream_token": token})
+
+
 @router.get("/grievances")
-def my_grievances(principal: CitizenPrincipal = Depends(require_citizen)) -> dict:
+def my_grievances(
+    principal: CitizenPrincipal = Depends(require_citizen),
+    limit: int | None = Query(None, ge=1, le=100), offset: int = Query(0, ge=0),
+) -> dict:
+    repo = get_repo()
     items = []
-    for g in get_repo().list_grievances_by_citizen(principal.citizen_id):
+    for g in repo.list_grievances_by_citizen(principal.citizen_id, limit=limit, offset=offset):
         items.append(
             {
                 "grievance_id": g.grievance_id,
@@ -277,8 +298,8 @@ def my_grievances(principal: CitizenPrincipal = Depends(require_citizen)) -> dic
                 "submitted_at": g.submitted_at.isoformat() if getattr(g, "submitted_at", None) else None,
             }
         )
-    items.sort(key=lambda r: r["grievance_id"], reverse=True)
-    return {"grievances": items}
+    total = repo.count_grievances_by_citizen(principal.citizen_id) if limit is not None else len(items)
+    return {"grievances": items, "total": total}
 
 
 @router.post("/grievances/{grievance_id}/claim")

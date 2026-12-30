@@ -130,3 +130,9 @@
 @media (prefers-reduced-motion: reduce) {
   .telemetry-shell *, .telemetry-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+.telemetry-directory { padding-top: .75rem; }
+.telemetry-directory ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 23rem),1fr)); gap: .45rem; list-style: none; padding: 0; margin: 0; }
+.telemetry-directory li button { width: 100%; flex-direction: column; align-items: flex-start !important; overflow-wrap: anywhere; }
+.telemetry-directory li small { color: var(--telemetry-muted); text-transform: capitalize; }
+.telemetry-directory nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .8rem; }

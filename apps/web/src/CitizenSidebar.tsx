@@ -19,8 +19,8 @@ import { readable, readStore, saveStore } from "./shared";
 
 type HistoryItem = Pick<
   CaseStatus,
-  "grievance_id" | "category_label" | "status"
->;
+  "grievance_id" | "status"
+> & Partial<Pick<CaseStatus, "category_label">>;
 const logsUrl =
   import.meta.env.VITE_PUBLIC_LOGS_URL ||
   (/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
@@ -66,9 +66,9 @@ export default function CitizenSidebar({
     setLoading(true);
     setFailed(false);
     void api
-      .cases()
+      .cases(6)
       .then(({ grievances }) => {
-        if (active) setHistory(grievances.slice(0, 6));
+        if (active) setHistory(grievances);
       })
       .catch(() => {
         if (active) setFailed(true);

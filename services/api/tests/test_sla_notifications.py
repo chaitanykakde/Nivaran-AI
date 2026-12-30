@@ -180,13 +180,13 @@ def test_sla_inbox_api_scopes_department_taluka_and_protected_cases(
     with runtime() as db:
         db.execute("UPDATE grievances SET sensitive=true WHERE grievance_id=%s", (gid,))
     assert (
-        client.get(path, headers=headers(role="RESOLVING_OFFICER")).json()["reminders"]
+        client.get(path, headers=headers(role="SUPER_ADMIN")).json()["reminders"]
         == []
     )
     assert (
         len(
             client.get(
-                path, headers=headers(role="RESOLVING_OFFICER", sensitive=True)
+                path, headers=headers(role="RESOLVING_OFFICER")
             ).json()["reminders"]
         )
         == 2

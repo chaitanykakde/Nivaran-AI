@@ -5,7 +5,8 @@ import { useAuth } from '../lib/auth'
 import { downloadAuditCsv, getAuditGroups } from '../lib/api'
 import { auditLabel, humanStatus } from '../lib/caseStatus'
 import { useReference } from '../lib/reference'
-import { useAuthedQuery } from '../lib/useApi'
+import { LIST_PAGE_SIZE, usePagedList } from '../lib/usePagedList'
+import LoadMore from '../components/LoadMore'
 import { useToast } from '../lib/toast'
 import { useI18n } from '../i18n'
 import { PageHeader, EmptyState, ErrorState, Spinner } from '../components/common'
@@ -25,19 +26,13 @@ export default function Logs() {
   const [exporting, setExporting] = useState(false)
   const [actor, setActor] = useState<Actor>('all')
   const [open, setOpen] = useState<Record<string, boolean>>({})
-  const { data, loading, error, refetch } = useAuthedQuery('audit-groups', getAuditGroups)
-
-  const groups = (data?.groups ?? [])
-    .map((g) => ({
-      ...g,
-      cases: g.cases
-        .map((c) => ({
-          ...c,
-          events: c.events.filter((e) => actor === 'all' || isPerson(e.actor_type) === (actor === 'officer')),
-        }))
-        .filter((c) => c.events.length > 0),
+  const paged = usePagedList(`audit:${actor}`, async (token, offset) => {
+    const result = await getAuditGroups(token, new URLSearchParams({
+      actor, limit: String(LIST_PAGE_SIZE), offset: String(offset),
     }))
-    .filter((g) => g.cases.length > 0)
+    return { rows: result.groups, total: result.total, meta: undefined }
+  }, row => row.key)
+  const { rows: groups, loading, error, refresh: refetch } = paged
 
   const exportCsv = async () => {
     if (!session) return
@@ -77,14 +72,13 @@ export default function Logs() {
           <option value="officer">{t.logs.actorOfficer}</option>
         </select>
         <span className="text-xs text-zinc-500">
-          {groups.length}
-          {data?.truncated ? '+' : ''} {t.nav.incidents.toLowerCase()}
+          {paged.total ?? 0} {t.nav.incidents.toLowerCase()}
         </span>
       </div>
 
-      {error && !data ? (
+      {error && !groups.length ? (
         <ErrorState title={error} onRetry={refetch} />
-      ) : loading && !data ? (
+      ) : loading && !groups.length ? (
         <Spinner label={t.logs.title} />
       ) : groups.length === 0 ? (
         <EmptyState title={t.logs.noResults} />
@@ -100,6 +94,7 @@ export default function Logs() {
           ))}
         </ul>
       )}
+      <LoadMore shown={groups.length} total={paged.total} loading={loading} more={paged.more} error={groups.length ? error : undefined}/>
     </div>
   )
 }

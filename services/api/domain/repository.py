@@ -169,8 +169,13 @@ class InMemoryRepository(Repository):
         return True
 
     # citizen ownership (registered-citizen self-service)
-    def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
-        return [g for g in self._grievances.values() if getattr(g, "citizen_id", None) == citizen_id]
+    def list_grievances_by_citizen(self, citizen_id: str, *, limit: int | None = None, offset: int = 0) -> list[GrievanceRecord]:
+        rows = sorted((g for g in self._grievances.values() if g.citizen_id == citizen_id),
+                      key=lambda g: (g.submitted_at is not None, g.submitted_at, g.grievance_id), reverse=True)
+        return rows[offset:] if limit is None else rows[offset:offset + limit]
+
+    def count_grievances_by_citizen(self, citizen_id: str) -> int:
+        return sum(g.citizen_id == citizen_id for g in self._grievances.values())
 
     def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> bool:
         g = self._grievances.get(grievance_id)

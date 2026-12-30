@@ -108,7 +108,7 @@ def test_duplicate_local_keys_and_fields_reject_before_dictionary_conversion():
 def test_version_header_and_complete_snapshot_requirements():
     files = configuration()
     assert not validate_snapshot("V2", files).valid
-    assert validate_snapshot("V99", files).issues[0].code == "unsupported_version"
+    assert validate_snapshot("V1", files).issues[0].code == "unsupported_version"
     del files[FIELDS]
     assert any(issue.code == "missing_file" for issue in validate_snapshot("V3", files).issues)
     files = configuration()

@@ -234,9 +234,9 @@ export class CitizenApi {
       { auth: true },
     );
   }
-  cases() {
-    return this.request<{ grievances: CaseStatus[] }>(
-      "/api/citizen/grievances",
+  cases(limit = 10, offset = 0) {
+    return this.request<{ grievances: CaseStatus[]; total: number }>(
+      `/api/citizen/grievances?limit=${limit}&offset=${offset}`,
       undefined,
       { auth: true },
     );
@@ -360,6 +360,14 @@ export class CitizenApi {
       message_id: crypto.randomUUID(),
       text,
     });
+  }
+  accountDrafts() {
+    return this.request<{ drafts: { draft_id: string; category_label: string | null; status: string; updated_at: string }[] }>(
+      "/api/citizen/drafts", undefined, { auth: true },
+    );
+  }
+  reopenAccountDraft(id: string) {
+    return this.request<Draft>(`/api/citizen/drafts/${encodeURIComponent(id)}/resume`, {}, { auth: true });
   }
   resume(draft: Draft) {
     return this.request<Draft>(

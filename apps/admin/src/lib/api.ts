@@ -88,12 +88,12 @@ export async function login(username: string, password: string): Promise<LoginRe
 
 // ---- Officer queues --------------------------------------------------------
 
-export function getIncidents(token: string): Promise<{ incidents: IncidentRow[] }> {
-  return getJson('/api/officer/incidents', token)
+export function getIncidents(token: string, query: URLSearchParams): Promise<{ incidents: IncidentRow[]; total: number; total_members: number; all: number; human: number; ai: number }> {
+  return getJson(`/api/officer/incidents?${query}`, token)
 }
 
-export function getDirectGrievances(token: string): Promise<{ grievances: DirectGrievance[] }> {
-  return getJson('/api/officer/direct-grievances?include_ai=true', token)
+export function getDirectGrievances(token: string, query: URLSearchParams): Promise<{ grievances: DirectGrievance[]; total: number; all: number; human: number; ai: number; proof: number }> {
+  return getJson(`/api/officer/direct-grievances?${query}`, token)
 }
 
 export function getCaseDetail(id: string, token: string): Promise<CaseDetail> {
@@ -105,8 +105,8 @@ export function getAnalytics(token: string): Promise<Analytics> {
 }
 
 /** Activity of the last 30 days, one group per incident. */
-export function getAuditGroups(token: string): Promise<{ groups: AuditGroup[]; truncated: boolean }> {
-  return getJson('/api/officer/audit-groups?days=30&limit=100', token)
+export function getAuditGroups(token: string, query: URLSearchParams): Promise<{ groups: AuditGroup[]; total: number }> {
+  return getJson(`/api/officer/audit-groups?${query}`, token)
 }
 
 /** Open, closed and historical cases; ``query`` is a URL query string. */

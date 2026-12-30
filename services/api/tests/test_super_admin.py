@@ -96,10 +96,11 @@ def test_activity_has_one_group_per_incident(call):
     event = {"actor": "AI", "actor_type": "AI_SYSTEM", "reason_code": None, "status": "OPEN",
              "category_id": "C003", "department_id": "D002", "taluka_id": "T001", "created_at": NOW}
     r, _ = call("GET", "/audit-groups", rules=[
-        ("GROUP BY 1", [{"key": "INC-1", "incident_code": "INC-1", "last_at": NOW, "ids": ["GRV-1", "GRV-2"]}]),
+        ("GROUP BY 1", [{"key": "INC-1", "incident_code": "INC-1", "last_at": NOW, "ids": ["GRV-1", "GRV-2"], "total": 1}]),
         ("ANY(%s)", [{**event, "grievance_id": g, "action": a}
                      for g, a in (("GRV-1", "a"), ("GRV-1", "b"), ("GRV-2", "a"))]),
     ])
+    assert r.json()["total"] == 1
     groups = r.json()["groups"]
     assert len(groups) == 1
     assert [(c["grievance_id"], len(c["events"])) for c in groups[0]["cases"]] == [("GRV-1", 2), ("GRV-2", 1)]

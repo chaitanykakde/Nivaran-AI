@@ -295,16 +295,34 @@ export function Auth({
 }
 export default function MyCases({ lang }: { lang: Lang }) {
   const t = translator(lang);
+  const pageSize = 10;
   const [items, setItems] = useState<CaseStatus[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [drafts, setDrafts] = useState<Awaited<ReturnType<typeof api.accountDrafts>>["drafts"]>([]);
   const [verified, setVerified] = useState(false);
   const [message, setMessage] = useState("");
   const task = useTask();
   const action = useTask();
+  const more = useTask();
   function load() {
     return task.run(async () => {
-      const [cases, me] = await Promise.all([api.cases(), api.me()]);
+      const [cases, me, saved] = await Promise.all([
+        api.cases(pageSize), api.me(), api.accountDrafts().catch(() => ({ drafts: [] })),
+      ]);
       setItems(cases.grievances);
+      setOffset(cases.grievances.length);
+      setTotal(cases.total);
       setVerified(me.is_verified);
+      setDrafts(saved.drafts);
+    });
+  }
+  function loadMore() {
+    return more.run(async () => {
+      const page = await api.cases(pageSize, offset);
+      setTotal(page.total);
+      setOffset(page.grievances.length ? offset + page.grievances.length : page.total);
+      setItems(current => [...new Map([...current, ...page.grievances].map(item => [item.grievance_id, item])).values()]);
     });
   }
   useEffect(() => {
@@ -320,7 +338,7 @@ export default function MyCases({ lang }: { lang: Lang }) {
         <button
           className="button secondary"
           onClick={() => void load()}
-          disabled={task.busy}
+          disabled={task.busy || more.busy || action.busy}
         >
           <RefreshCw size={18} />
           Refresh
@@ -335,7 +353,7 @@ export default function MyCases({ lang }: { lang: Lang }) {
           {!verified && (
             <button
               className="text-button"
-              disabled={action.busy}
+              disabled={action.busy || more.busy || task.busy}
               onClick={() =>
                 void action.run(async () => {
                   await api.request(
@@ -355,6 +373,15 @@ export default function MyCases({ lang }: { lang: Lang }) {
       {task.error && <Notice>{task.error}</Notice>}
       {action.error && <Notice>{action.error}</Notice>}
       {message && <p role="status">{message}</p>}
+      {!!drafts.length && <section className="case-list" aria-label="Unfinished reports">
+        <h2>Unfinished reports</h2>
+        {drafts.map(draft => <Link className="case-row" key={draft.draft_id}
+          to={`/report?draft=${encodeURIComponent(draft.draft_id)}`}>
+          <div><strong>{draft.category_label || "Grievance draft"}</strong><p>
+            Updated {new Date(draft.updated_at).toLocaleString()}
+          </p></div><span>Resume draft</span><ArrowRight size={19} />
+        </Link>)}
+      </section>}
       {task.busy ? (
         <Skeleton />
       ) : items.length ? (
@@ -392,6 +419,14 @@ export default function MyCases({ lang }: { lang: Lang }) {
           </div>
         )
       )}
+      {total > 0 && <div className="section-heading" aria-label="Case history results">
+        <span role="status">Showing {items.length} of {total}</span>
+        {offset < total && <button className="button secondary" type="button"
+          disabled={task.busy || more.busy || action.busy} onClick={() => void loadMore()}>
+          {more.busy ? "Loading…" : more.error ? "Retry load more" : "Load more"}
+        </button>}
+      </div>}
+      {more.error && <p role="alert">{more.error}</p>}
       <details className="panel">
         <summary>Link a past grievance</summary>
         <p>Confidential reports retain their privacy protections.</p>
@@ -419,7 +454,7 @@ export default function MyCases({ lang }: { lang: Lang }) {
             {t("receipt")}
             <input name="receipt" required type="password" autoComplete="off" />
           </label>
-          <button className="button primary" disabled={action.busy}>
+          <button className="button primary" disabled={action.busy || more.busy || task.busy}>
             Link case
           </button>
         </form>

@@ -16,7 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowUp,
   Mic,
@@ -150,6 +150,8 @@ export default function Report({
   visible: boolean;
 }) {
   const t = translator(lang);
+  const [reportParams, setReportParams] = useSearchParams();
+  const accountDraftId = visible && account && !anonymous ? reportParams.get("draft") : null;
   const owner = anonymous || !account ? "guest" : account.email;
   const [saved] = useState(() => readSavedDraft(owner));
   const pendingTurn = useRef(saved?.pending ?? null);
@@ -222,7 +224,7 @@ export default function Report({
   }, [owner, draft, turns, text, receipt, confidential, sending]);
   useEffect(() => {
     const previous = saved?.draft;
-    if (!previous?.stream_token) return;
+    if (!previous?.stream_token || accountDraftId) return;
     void task.run(async () => {
       let current: Draft;
       try {
@@ -364,6 +366,28 @@ export default function Report({
       window.removeEventListener("online", recover);
     };
   }, [owner]);
+  useEffect(() => {
+    if (!accountDraftId) return;
+    let current = true;
+    void task.run(async () => {
+      try {
+        const draft = await api.reopenAccountDraft(accountDraftId);
+        if (!current) return;
+        setReceipt(null);
+        setTurns([]);
+        setText("");
+        pendingTurn.current = null;
+        apply(draft);
+      } finally {
+        if (current) setReportParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.delete("draft");
+          return next;
+        }, { replace: true });
+      }
+    });
+    return () => { current = false; };
+  }, [accountDraftId]);
   async function send(value: string) {
     if (!value.trim() || task.busy || receipt) return;
     await task.run(async () => {

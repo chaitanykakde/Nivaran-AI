@@ -7,7 +7,7 @@ const endpoint = API_BASE + '/api/public/telemetry'
 class ReadError extends Error {
   constructor(readonly status: number, readonly retryMs = 3000) {
     super(status === 404 || status === 403
-      ? 'This case is unavailable for public replay.' : 'Grievance activity is temporarily unavailable. Retrying…')
+      ? 'This reference has no public replay. For a protected case, use its ANON reference from Browse all published workflows.' : 'Grievance activity is temporarily unavailable. Retrying…')
   }
 }
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -30,8 +30,14 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   }
 }
 
-export function useRecentCases(following: boolean) {
-  const [recent, setRecent] = useState<Recent>()
+export const CASE_PAGE_SIZE = 10
+
+export function readRecentPage(offset: number, signal: AbortSignal) {
+  return read<Recent>(`/recent?limit=${CASE_PAGE_SIZE}&offset=${offset}`, signal)
+}
+
+export function useRecentCases(following: boolean, page = 0) {
+  const [result, setResult] = useState<{ page: number; data: Recent }>()
   const [error, setError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
@@ -43,8 +49,8 @@ export function useRecentCases(following: boolean) {
       pending = true
       let delay = following ? 5000 : 10000
       try {
-        const data = await read<Recent>('/recent?limit=20', controller.signal)
-        if (!controller.signal.aborted) { setRecent(data); setError('') }
+        const data = await readRecentPage(page * CASE_PAGE_SIZE, controller.signal)
+        if (!controller.signal.aborted) { setResult({ page, data }); setError('') }
       } catch (failure) {
         if (!controller.signal.aborted) setError('Could not refresh published cases. Retrying…')
         if (failure instanceof ReadError) delay = Math.max(delay, failure.retryMs)
@@ -62,8 +68,8 @@ export function useRecentCases(following: boolean) {
       window.removeEventListener('focus', refreshWhenVisible)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
     }
-  }, [following])
-  return { recent, error }
+  }, [following, page])
+  return { recent: result?.page === page ? result.data : undefined, error }
 }
 
 export function useTelemetryStream(id: string) {
