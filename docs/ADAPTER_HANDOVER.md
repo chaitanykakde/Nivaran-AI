@@ -32,3 +32,9 @@ proof of a deployed handover. Existing email/Telegram sessions still need a
 controlled transition; copied source files are not evidence of active code.
 The Telegram fallback origin must also target a source-aware backend before
 activation, not a retained pre-source API generation.
+
+Telegram's remaining message/callback/speech/polling exception boundaries now log
+only the error class and return localized service text. Raw upstream exceptions
+are not sent back to the citizen. The sample/default fallback no longer points
+to a retained older API. Existing deployed environment overrides must still be
+reviewed during handover; changing a default does not rewrite a running service.

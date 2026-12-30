@@ -51,7 +51,7 @@ _CONFIRM = {
 }
 _LANGS = {"en", "hi", "mr"}
 DEFAULT_API = "https://dq8boqvd8dkmu.cloudfront.net"
-DEFAULT_API_FALLBACK = "http://13.201.215.140:8000"
+DEFAULT_API_FALLBACK = ""
 INTAKE_TIMEOUT = 60
 STT_KEYTERMS = [
     "Nanded",
@@ -506,8 +506,8 @@ def send_voice_reply(chat_id, text, lang=None, clear_keyboard=False):
         if DEEPGRAM_API_KEY:
             try:
                 audio, content_type = synthesize_speech(text, lang)
-            except Exception:
-                log.exception("direct speech failed, trying the speech api")
+            except Exception as exc:
+                log.warning("Direct speech failed; trying speech API (%s)", type(exc).__name__)
         if not audio:
             audio, content_type = api_speech(text, lang)
         if not audio:
@@ -526,8 +526,8 @@ def send_voice_reply(chat_id, text, lang=None, clear_keyboard=False):
             )
         if clear_keyboard:
             chat_prefs(chat_id)["keyboard_open"] = False
-    except Exception:
-        log.exception("voice reply failed chat_id=%s", chat_id)
+    except Exception as exc:
+        log.warning("Voice reply failed (%s)", type(exc).__name__)
 
 
 def api_speech(text, lang):
@@ -880,8 +880,8 @@ def transcribe_via_api(audio_bytes, content_type, language_hint=None):
 def transcribe_audio(audio_bytes, content_type, language_hint=None):
     try:
         return transcribe_via_api(audio_bytes, content_type, language_hint)
-    except Exception:
-        log.exception("speech api transcription failed, trying the local speech key")
+    except Exception as exc:
+        log.warning("Speech transcription failed; trying configured fallback (%s)", type(exc).__name__)
     if not DEEPGRAM_API_KEY:
         raise RuntimeError("Speech service is not configured.")
     if not audio_bytes:
@@ -894,8 +894,8 @@ def transcribe_audio(audio_bytes, content_type, language_hint=None):
         for language in ("hi", "mr"):
             try:
                 candidate, candidate_langs = _listen_once(audio_bytes, content_type, language)
-            except Exception:
-                log.exception("secondary stt failed language=%s", language)
+            except Exception as exc:
+                log.warning("Secondary transcription failed language=%s (%s)", language, type(exc).__name__)
                 continue
             if transcript_score(candidate) > transcript_score(best_text):
                 best_text, best_langs = candidate, candidate_langs
@@ -1321,8 +1321,8 @@ def handle_update(update):
             return
         try:
             handle_callback(chat_id, callback.get("data") or "", update_id)
-        except Exception:
-            log.exception("callback error chat_id=%s", chat_id)
+        except Exception as exc:
+            log.warning("Callback failed (%s)", type(exc).__name__)
             send_message(chat_id, t("error", chat_lang(chat_id)), speak=False)
         return
 
@@ -1369,12 +1369,7 @@ def handle_update(update):
             return
         handle_text(chat_id, text, message_id)
     except Exception as exc:
-        log.exception("handler error chat_id=%s", chat_id)
-        detail = str(exc).strip()
-        looks_html = "<html" in detail.lower() or "<!doctype" in detail.lower()
-        if detail and not looks_html and not detail.lower().startswith("telegram") and len(detail) < 240:
-            send_message(chat_id, detail, speak=False)
-            return
+        log.warning("Message handler failed (%s)", type(exc).__name__)
         send_message(chat_id, t("voice_failed" if voice else "error", lang), speak=False)
 
 
@@ -1399,8 +1394,8 @@ def run():
         except KeyboardInterrupt:
             log.info("stopped")
             return 0
-        except Exception:
-            log.exception("poll error")
+        except Exception as exc:
+            log.warning("Polling failed (%s)", type(exc).__name__)
             time.sleep(3)
 
 

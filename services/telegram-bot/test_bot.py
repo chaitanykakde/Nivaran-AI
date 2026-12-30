@@ -440,3 +440,24 @@ def test_upstream_failure_logs_neither_stream_token_nor_error_body(monkeypatch,c
     with pytest.raises(bot.IntakeRequestError):
         bot.nivaran_json('POST','/reply?stream_token=private-token-from-url')
     assert 'private-token-from-url' not in caplog.text
+
+
+def test_handler_never_sends_or_logs_raw_upstream_exception(monkeypatch,caplog):
+    delivered=[]
+    monkeypatch.setattr(bot,'PROCESSED',set())
+    def failure(*args,**kwargs):
+        raise RuntimeError('private-stream-token https://secret.invalid?key=provider-key')
+    monkeypatch.setattr(bot,'handle_text',failure)
+    monkeypatch.setattr(bot,'send_message',lambda *args,**kwargs:delivered.append(args))
+    bot.handle_update({'update_id':991001,'message':{'message_id':1,'chat':{'id':991002},'text':'Synthetic service report'}})
+    assert delivered
+    assert 'private-stream-token' not in repr(delivered)+caplog.text
+    assert 'provider-key' not in repr(delivered)+caplog.text
+    assert 'RuntimeError' in caplog.text
+
+
+def test_default_fallback_does_not_route_to_retained_pre_policy_api(monkeypatch):
+    assert bot.DEFAULT_API_FALLBACK==''
+    monkeypatch.setattr(bot,'NIVARAN_API','https://current.example')
+    monkeypatch.setattr(bot,'NIVARAN_API_FALLBACK','')
+    assert bot.api_bases()==['https://current.example']
