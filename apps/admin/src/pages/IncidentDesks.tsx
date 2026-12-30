@@ -3,11 +3,13 @@ import { departmentRoleLabel } from '../lib/officerLabels'
 import PolicyUpdates from './PolicyUpdates'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Clock3, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert, Menu, X, SlidersHorizontal, Bell, FileText, UserRound } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Clock3, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert, Menu, X, SlidersHorizontal, Bell, FileText, UserRound, MapPin, LoaderCircle } from 'lucide-react'
 import { API_BASE } from '../lib/config'
 import { useAuth } from '../lib/auth'
 import { ApiError, isAuthError } from '../lib/api'
 import { useReference } from '../lib/reference'
+import LoadMore from '../components/LoadMore'
+import { LIST_PAGE_SIZE, usePagedList } from '../lib/usePagedList'
 import './incident-desks.css'
 import OfficialNotices from './OfficialNotices'
 import IncidentLocation from '../components/IncidentLocation'
@@ -16,7 +18,7 @@ import type { CitizenContact } from '../lib/types'
 
 type Queue = 'human-queue' | 'sensitive-disputes' | 'sla-watchlist' | 'joint-orders' | 'ai-handled' | 'pending-intake'
 type OrderStatus = 'PENDING_VERIFICATION' | 'VERIFIED_PASS' | 'REVISION_REQUESTED' | 'ASSIGNED' | 'IN_PROGRESS' | 'PARTIALLY_RESOLVED' | 'WORK_COMPLETED' | 'RETURNED' | 'WAIVED'
-type Receipt = { grievance_id: string; status: string }
+type Receipt = { grievance_id: string; status: string; submitted_at?: string }
 type Audit = { actor: string; actor_type: string; action: string; reason_code?: string; created_at: string; metadata?: { reason?: string; ai_audit?: { reasoning?: string; model?: string } } }
 type ChecklistItem = { id: string; requirement: string; evidence_kind: 'VISUAL' | 'DOCUMENTED' }
 type Order = {
@@ -25,7 +27,8 @@ type Order = {
   instructions: string; due_at: string; latest_submitted_at?: string; is_redacted: boolean; disputed?: boolean; dispute_reason?: string
   joint_work_order_id?: string; proof_required: boolean; proof_ready?: boolean; completion_note?: string; waive_reason?: string
   dependencies?: { department_id: string; status: OrderStatus }[]
-  verification_attempts?: number; judge_verdict?: { confidence: number; mismatch_reason?: string; matched_items: string[]; advisory_label: string; verdict?: string }; sla_alerts?: {tier:string;rule:string}[]
+  submission_version?: number; rejected_proof_ids?: string[]
+  verification_attempts?: number; judge_verdict?: { confidence: number; mismatch_reason?: string; matched_items: string[]; advisory_label: string; verdict?: string; location_match?: string }; sla_alerts?: {tier:string;rule:string}[]
   assigned_crew_note?: string; interim_relief_note?: string; sla_reminded_at?: string
 }
 type Incident = { recurrence_count?: number; is_chronic_hotspot?: boolean;
@@ -47,6 +50,7 @@ type Attachment = { id: string; kind: string; caption?: string }
 type Precedent = { grievance_id: string; scrubbed_summary?: string; resolution_text?: string }
 type Detail = {
   restricted_review?: boolean
+  suggested_department_ids?: string[]
   citizen_contacts?: (CitizenContact & { grievance_id: string })[]
   returned_work?: { reason?: string; department_id?: string; orders: Order[]; attachments: Attachment[] } | null
   related_incidents?: {incident_code:string;status:string;reason_code:string}[]
@@ -89,6 +93,7 @@ function useDeskData<T>(path: string, autoRefresh = false) {
   const [load, setLoad] = useState(0)
   const [result, setResult] = useState<{ path: string; token: string; value?: T; error?: string }>()
   useEffect(() => {
+    if (!path) return
     let active = true
     deskApi<T>(token, path).then(value => { if (active) setResult({ path, token, value }) })
       .catch(err => {
@@ -110,8 +115,10 @@ function useDeskData<T>(path: string, autoRefresh = false) {
 }
 
 function Badge({ state }: { state: string }) {
-  const tone = /CRITICAL|DISPUTED|HIGH_RISK|BREACHED/.test(state) ? 'rose' : /COMPLETED|CLOSED|CONFIRMED|ON_TRACK/.test(state) ? 'green' : 'indigo'
-  return <span className={`desk-badge desk-${tone}`}>{fmt(state)}</span>
+  const tone = /CRITICAL|DISPUTED|HIGH_RISK|BREACHED|REVISION_REQUESTED/.test(state) ? 'rose' : /COMPLETED|CLOSED|CONFIRMED|ON_TRACK/.test(state) ? 'green' : 'indigo'
+  const label = state === 'PENDING_VERIFICATION' ? 'Judge reviewing'
+    : state === 'REVISION_REQUESTED' ? 'Changes requested' : fmt(state)
+  return <span className={`desk-badge desk-${tone}`}>{label}</span>
 }
 
 const deadlineDate = new Intl.DateTimeFormat('en-IN', {
@@ -142,15 +149,22 @@ function Countdown({ due, days, active = true }: { due: string; days?: number; a
   </div>
 }
 
-function QueueDeadline({ deadlines }: { deadlines: string[] }) {
-  const timestamps = deadlines.map(Date.parse).filter(Number.isFinite)
-  if (!timestamps.length) return null
-  const soonest = Math.min(...timestamps)
-  const overdue = timestamps.filter(timestamp => timestamp < Date.now()).length
+type DeskPage = { total: number; next_due?: string; overdue: number }
+type DeskSummary = { human: number; protected: number; sla: number; ready: number }
+
+function pagePath(path: string, query: URLSearchParams, offset: number) {
+  const params = new URLSearchParams(query)
+  params.set('limit', String(LIST_PAGE_SIZE))
+  params.set('offset', String(offset))
+  return `${path}?${params}`
+}
+
+function QueueDeadline({ due, overdue }: { due?: string; overdue: number }) {
+  if (!due) return null
   return <aside className="desk-sla-summary" aria-label="SLA deadline summary">
     <div><strong>{overdue ? 'Oldest overdue deadline' : 'Next SLA deadline'}</strong>
       <span>{overdue ? `${overdue} overdue in this view` : 'Active cases in this view'}</span></div>
-    <Countdown due={new Date(soonest).toISOString()} />
+    <Countdown due={due} />
   </aside>
 }
 
@@ -230,12 +244,10 @@ function DeskLayout({ central }: { central: boolean }) {
   const [menuOpen,setMenuOpen] = useState(false)
   useEffect(()=>setMenuOpen(false),[pathname])
   const { deptName, talukaName } = useReference()
-  const human = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/human-queue' : '/department/work-orders')
-  const protectedQueue = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/sensitive-disputes' : '/department/work-orders?filter=disputed')
-  const sla = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/sla-watchlist' : '/department/work-orders?filter=sla_at_risk')
+  const summary = useDeskData<DeskSummary>(central ? '/desk-summary' : '', central)
   const links = central ? queues.map(item => ({
     path: `/addressal/${item.slug}`, label: item.label,
-    count: item.key === 'human-queue' ? human.value?.incidents.length : item.key === 'sensitive-disputes' ? protectedQueue.value?.incidents.length : item.key === 'sla-watchlist' ? sla.value?.incidents.length : undefined,
+    count: item.key === 'human-queue' ? summary.value?.human : item.key === 'sensitive-disputes' ? summary.value?.protected : item.key === 'sla-watchlist' ? summary.value?.sla : undefined,
   })) : [
     { path: '/resolver/work-orders', label: 'Assigned work orders' },
     { path: '/resolver/disputes', label: 'Reopened disputes' },
@@ -258,6 +270,7 @@ function DeskLayout({ central }: { central: boolean }) {
           <h2 className="desk-nav-heading">Manage</h2>
           <NavLink to={central ? '/addressal/escalations' : '/resolver/escalations'}><span><Bell size={17} aria-hidden="true"/>Follow-up and deadlines</span></NavLink>
           <NavLink to={central ? '/addressal/official-notices' : '/resolver/official-notices'}><span><FileText size={17} aria-hidden="true"/>Official notices</span></NavLink>
+          {central && <NavLink to="/addressal/hotspots"><span><MapPin size={17} aria-hidden="true"/>Recurring hotspots</span></NavLink>}
           {central && <NavLink to="/addressal/policies"><span><SlidersHorizontal size={17} aria-hidden="true"/>Policy updates</span></NavLink>}
         </nav>
         <div className="desk-account-actions"><span className="desk-account-name">{session?.username}</span>
@@ -269,14 +282,15 @@ function DeskLayout({ central }: { central: boolean }) {
     <main className="desk-main">
       <Routes>
         {central ? <>
-          {queues.map(q => <Route key={q.key} path={`/addressal/${q.slug}`} element={<CentralQueue key={q.key} queue={q.key} title={q.label} />} />)}
+          {queues.map(q => <Route key={q.key} path={`/addressal/${q.slug}`} element={<CentralQueue key={q.key} queue={q.key} title={q.label} summary={summary.value} />} />)}
           <Route path="/addressal/incidents/:code" element={<IncidentWorkspace />} />
           <Route path="/addressal/escalations" element={<Escalations />} />
+          <Route path="/addressal/hotspots" element={<Hotspots />} />
           <Route path="/addressal/policies" element={<PolicyUpdates />} />
           <Route path="/addressal/official-notices" element={<OfficialNotices />} />
           <Route path="*" element={<Navigate to="/addressal/queue" replace />} />
         </> : <>
-          <Route path="/resolver/escalations" element={<Escalations />} />
+          <Route path="/resolver/escalations" element={<><JudgeRevisionInbox/><Escalations /></>} />
           <Route path="/resolver/work-orders" element={<ResolverQueue key="all" filter="all" title="Assigned work orders" />} />
           <Route path="/resolver/disputes" element={<ResolverQueue key="disputed" filter="disputed" title="Reopened disputes" />} />
           <Route path="/resolver/sla" element={<ResolverQueue key="sla" filter="sla_at_risk" title="Department SLA deadlines" />} />
@@ -291,44 +305,182 @@ function DeskLayout({ central }: { central: boolean }) {
 
 export default DeskLayout
 
-function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
+type Hotspot = {
+  incident_code: string; category: string; locality: string | null; taluka_name: string | null
+  recurrence_count: number; latitude: number | null; longitude: number | null; map_precision: string | null
+  uncertainty: string | null
+  cases: { incident_code: string; resolved_at: string; locality: string | null }[]
+}
+
+type ReportedIncident = {
+  incident_code: string; status: string; category: string
+  locality: string | null; taluka_name: string | null
+  latitude: number | null; longitude: number | null
+  complaint_count: number
+  complaints: { grievance_id: string; submitted_at: string }[]
+}
+
+function MostReported({ incidents }: { incidents: ReportedIncident[] }) {
+  const [selected, setSelected] = useState<string>()
+  const focus = incidents.find(item => item.incident_code === selected) ?? incidents[0]
+  if (!focus) return <p className="desk-card desk-muted">No open incidents have two or more grouped complaints.</p>
+  const place = focus.locality || focus.taluka_name
+  const { latitude: lat, longitude: lng } = focus
+  const map = lat != null && lng != null ? 'https://www.openstreetmap.org/export/embed.html?' +
+    new URLSearchParams({ bbox: [lng-.012, lat-.008, lng+.012, lat+.008].join(','), layer: 'mapnik', marker: `${lat},${lng}` }) : undefined
+
+  return <div className="desk-reported-grid">
+    <section className="desk-card desk-reported-ranking" aria-label="Incidents ranked by complaint count">
+      <h3>Incident ranking</h3>
+      <ol>{incidents.map((item, index) => <li key={item.incident_code}>
+        <button type="button" aria-pressed={item.incident_code === focus.incident_code}
+          onClick={() => setSelected(item.incident_code)}>
+          <span className="desk-reported-rank">{index + 1}</span>
+          <span className="desk-reported-row-label"><strong>{item.category}</strong>
+            <span>{item.locality || item.taluka_name || 'Location unavailable'}</span>
+            <code>{item.incident_code}</code>
+          </span>
+          <span className="desk-reported-count"><strong>{item.complaint_count}</strong><span>reports</span></span>
+        </button>
+      </li>)}</ol>
+    </section>
+    <article className="desk-card desk-reported-detail" aria-label={`Details for ${focus.incident_code}`}>
+      <header className="desk-reported-detail-head">
+        <div><code>{focus.incident_code}</code><h3>{focus.category}</h3>
+          {place && <p><MapPin size={15} aria-hidden="true"/>{place}</p>}
+        </div>
+        <Badge state={focus.status}/>
+      </header>
+      {map ? <figure className="desk-reported-map">
+        <iframe key={focus.incident_code} title={`Shared map pin for ${focus.incident_code}`}
+          src={map} loading="lazy" referrerPolicy="no-referrer"/>
+        <figcaption><MapPin size={14} aria-hidden="true"/> Approximate incident location</figcaption>
+      </figure> : <div className="desk-reported-no-pin"><MapPin size={20} aria-hidden="true"/>
+        <span>No map pin was recorded for this incident.</span></div>}
+      <div className="desk-reported-receipts">
+        <div className="desk-row"><h3>Grouped complaints</h3><span>{focus.complaint_count} reports</span></div>
+        <ul>{focus.complaints.map(item => <li key={item.grievance_id}>
+          <code>{item.grievance_id}</code>
+          <time dateTime={item.submitted_at}>{deadlineDate.format(Date.parse(item.submitted_at))} IST</time>
+        </li>)}</ul>
+        <Link className="desk-button" to={`/addressal/incidents/${focus.incident_code}`}>Open incident <ArrowRight size={15}/></Link>
+      </div>
+    </article>
+  </div>
+}
+
+function Hotspots() {
+  const recurring = usePagedList('hotspots', async (token, offset) => {
+    const data = await deskApi<{ hotspots: Hotspot[]; total: number }>(token, pagePath('/hotspots', new URLSearchParams(), offset))
+    return { rows: data.hotspots, total: data.total, meta: undefined }
+  }, item => item.incident_code)
+  const reported = usePagedList('most-reported', async (token, offset) => {
+    const data = await deskApi<{ incidents: ReportedIncident[]; total: number }>(token, pagePath('/hotspots/most-reported', new URLSearchParams(), offset))
+    return { rows: data.incidents, total: data.total, meta: undefined }
+  }, item => item.incident_code, true)
+  const { rows, error, refresh } = recurring
+  const [selected, setSelected] = useState<string>()
+  const focus = rows.find(item => item.incident_code === selected) ?? rows[0]
+  let map: string | undefined
+  if (focus && focus.latitude != null && focus.longitude != null) {
+    const { latitude: lat, longitude: lng } = focus
+    map = 'https://www.openstreetmap.org/export/embed.html?' +
+      new URLSearchParams({ bbox: [lng-.04, lat-.025, lng+.04, lat+.025].join(','), layer: 'mapnik', marker: `${lat},${lng}` })
+  }
+  return <><div className="desk-heading"><h1>Incident hotspots</h1>
+    <button onClick={() => { refresh(); reported.refresh() }}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
+    <section className="desk-hotspot-section" aria-labelledby="desk-most-reported">
+      <header><h2 id="desk-most-reported">Most reported open incidents</h2>
+        <p>Open incidents with at least two complaints, ranked by number of reports.</p></header>
+      {reported.error && !reported.rows.length && <ErrorState error={reported.error}/>}
+      {reported.loading && !reported.rows.length && !reported.error && <p role="status">Loading most reported incidents…</p>}
+      {(reported.rows.length > 0 || (!reported.loading && !reported.error)) && <MostReported incidents={reported.rows}/>}
+      <LoadMore shown={reported.rows.length} total={reported.total} loading={reported.loading} more={reported.more}
+        error={reported.rows.length ? reported.error : undefined}/>
+    </section>
+    <section className="desk-hotspot-section" aria-labelledby="desk-recurring-hotspots">
+    <header><h2 id="desk-recurring-hotspots">Recurring hotspots</h2>
+      <p>Places with similar incidents that returned after earlier resolutions.</p></header>
+    {error && !rows.length && <ErrorState error={error} />}
+    {recurring.loading && !rows.length && !error && <p role="status">Loading hotspots…</p>}
+    {!recurring.loading && !error && !rows.length && <p className="desk-card">No recurring hotspots have been identified yet.</p>}
+    {focus && <div className="desk-hotspot-grid">
+      <section className="desk-card">
+        <h2>{focus.locality || focus.taluka_name || 'Location unavailable'}</h2>
+        <p>{focus.category} · {focus.recurrence_count} prior incidents</p>
+        {map && <div className="desk-site-map"><iframe title={`Hotspot map for ${focus.locality || focus.taluka_name}`} src={map} loading="lazy" referrerPolicy="no-referrer" /></div>}
+        {focus.map_precision && <p className="desk-muted">{focus.map_precision}</p>}
+        <p>{focus.uncertainty || 'Repeated incidents suggest an issue may be recurring. Inspect the location before deciding on a root cause.'}</p>
+        <p>Suggested next step: inspect the affected area and compare the earlier repair records.</p>
+        <Link className="desk-button" to={`/addressal/incidents/${focus.incident_code}`}>Open current incident <ArrowRight size={15}/></Link>
+        <h3>Earlier incidents</h3>
+        {focus.cases.map(item => <div key={item.incident_code} className="desk-small-row">
+          <Link to={`/addressal/incidents/${item.incident_code}`}>{item.incident_code}</Link><span>{item.locality || focus.taluka_name}</span>
+          <span>{new Date(item.resolved_at).toLocaleDateString()}</span>
+        </div>)}
+        {!focus.cases.length && <p className="desk-muted">Citations are unavailable for this record.</p>}
+      </section>
+      <section className="desk-card desk-hotspot-list" aria-label="Detected hotspots">
+        <h2>Detected hotspots</h2>
+        {rows.map(item => <button key={item.incident_code} aria-pressed={item.incident_code===focus.incident_code}
+          onClick={()=>setSelected(item.incident_code)}><strong>{item.locality || item.taluka_name || item.incident_code}</strong>
+          <span>{item.category} · {item.recurrence_count} prior incidents</span></button>)}
+      </section>
+    </div>}
+    <LoadMore shown={rows.length} total={recurring.total} loading={recurring.loading} more={recurring.more} error={rows.length ? error : undefined}/>
+    </section>
+  </>
+}
+
+function UrgentDrafts() {
+  const { value, error } = useDeskData<{ drafts: { draft_id: string; status: string; urgency: string; citizen_activity_at: string; reminded: boolean }[] }>('/urgent-drafts')
+  return <section className="desk-card" aria-label="Urgent drafts awaiting citizen">
+    <h2>Urgent drafts awaiting citizen</h2>
+    {error && <ErrorState error={error} />}
+    {!value && !error && <p role="status">Loading urgent drafts…</p>}
+    {value && !value.drafts.length && <p>No urgent drafts are waiting for a reply.</p>}
+    {value?.drafts.map(draft => <div className="desk-small-row" key={draft.draft_id}>
+      <code>{draft.draft_id}</code><Badge state={draft.urgency}/><span>{fmt(draft.status)}</span>
+      <span>{draft.reminded ? 'Reminder delivered' : 'Reminder pending'}</span>
+    </div>)}
+  </section>
+}
+
+function CentralQueue({ queue, title, summary }: { queue: Queue; title: string; summary?: DeskSummary }) {
   const { departments, deptName, talukaName } = useReference()
   const [filters, setFilters] = useSearchParams()
-  const [selected, setSelected] = useState<string>()
   const [notice, setNotice] = useState('')
   const [takeover, setTakeover] = useState<Incident>()
-  const query = new URLSearchParams(filters).toString()
-  const { value, error, token, refresh } = useDeskData<{ incidents: Incident[] }>(`/incidents/${queue}?${query}`, true)
-  const human = useDeskData<{ incidents: Incident[] }>('/incidents/human-queue')
-  const protectedList = useDeskData<{ incidents: Incident[] }>('/incidents/sensitive-disputes')
-  const sla = useDeskData<{ incidents: Incident[] }>('/incidents/sla-watchlist')
+  const query = new URLSearchParams(filters)
+  const token = useAuth().session!.token
+  const paged = usePagedList(`incidents:${queue}:${query}`, async (auth, offset) => {
+    const result = await deskApi<DeskPage & { incidents: Incident[]; breached: number; critical: number; high_risk: number; watch: number }>(
+      auth, pagePath(`/incidents/${queue}`, query, offset))
+    return { rows: result.incidents, total: result.total, meta: result }
+  }, row => row.incident_code, true)
+  const { rows, error, loading, refresh } = paged
   const views = [
-    ['Active human incidents', human.value?.incidents.length, '/addressal/queue'],
-    ['Pending department review', human.value?.incidents.filter(i => i.status === 'READY_FOR_CENTRAL_APPROVAL').length, '/addressal/queue?status=READY_FOR_CENTRAL_APPROVAL'],
-    ['Protected review & disputes', protectedList.value?.incidents.length, '/addressal/sensitive-disputes'],
-    ['SLA at risk', sla.value?.incidents.length, '/addressal/sla-watchlist'],
+    ['Active human incidents', summary?.human, '/addressal/queue'],
+    ['Pending department review', summary?.ready, '/addressal/queue?status=READY_FOR_CENTRAL_APPROVAL'],
+    ['Protected review & disputes', summary?.protected, '/addressal/sensitive-disputes'],
+    ['SLA at risk', summary?.sla, '/addressal/sla-watchlist'],
   ] as const
-  const focused = value?.incidents.find(row => row.incident_code === selected) ?? value?.incidents[0]
   return <>
     <div className="desk-heading"><h1>{title}</h1><button onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
-    {queue === 'pending-intake' && <p className="desk-muted">Filed cases that are waiting for enrichment or lane assignment.</p>}
-    {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Privacy shield</strong><div>Protected cases require a designated reviewer. Assignment creates a redacted department work order.</div></div></div>}
+    {queue === 'pending-intake' && <><p className="desk-muted">Filed cases waiting for enrichment or lane assignment.</p><UrgentDrafts /></>}
+    {queue === 'sensitive-disputes' && <div className="desk-notice desk-shield"><ShieldCheck size={22} /><div><strong>Protected review</strong><div>Open a case to review the complaint, evidence and next action. Department assignments are redacted.</div></div></div>}
     {queue === 'human-queue' && <div className="desk-kpis">{views.map(([label, count, to]) => <Link className="desk-card" key={label} to={to}><span>{label}</span><strong>{count ?? '—'}</strong></Link>)}</div>}
-    {queue === 'sla-watchlist' && <div className="desk-kpis">{['BREACHED','CRITICAL','HIGH_RISK','WATCH'].map(t => <div className="desk-card" key={t}><Badge state={t}/><strong>{value?.incidents.filter(i=>i.sla_risk===t).length ?? '—'}</strong></div>)}</div>}
-    {value && <QueueDeadline deadlines={value.incidents.filter(row => isActive(row.status)).map(row => row.sla_deadline)} />}
+    {queue === 'sla-watchlist' && <div className="desk-kpis">{(['breached','critical','high_risk','watch'] as const).map(t => <div className="desk-card" key={t}><Badge state={t.toUpperCase()}/><strong>{paged.meta?.[t] ?? '—'}</strong></div>)}</div>}
+    {paged.meta && <QueueDeadline due={paged.meta.next_due} overdue={paged.meta.overdue} />}
     <QueueFilters filters={filters} apply={setFilters} departments={departments} defaultSort={queue === 'sla-watchlist' ? 'deadline' : 'newest'}
       lookup="#INC, #GRV or area" statuses={['OPEN','IN_REVIEW','WAITING_ON_DEPT','PARTIALLY_RESOLVED','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL','REOPENED','RESOLVED_PENDING_ACK','RESOLVED','CLOSED']} />
-    {error && <ErrorState error={error} />}
-    {!value && !error && <p role="status">Loading incidents…</p>}
-    {value && !value.incidents.length && <p className="desk-card">No incidents match this view.</p>}
+    {error && !rows.length && <ErrorState error={error} />}
+    {loading && !rows.length && !error && <p role="status">Loading incidents…</p>}
+    {!loading && !error && !rows.length && <p className="desk-card">No incidents match this view.</p>}
     {notice && <p role="status" className="desk-notice">{notice}</p>}
-    {queue === 'sensitive-disputes' && value?.incidents.length ? <div className="desk-protected-columns">
-      <div className="desk-card desk-protected-list" aria-label="Protected incidents">{value.incidents.map(i => <button key={i.incident_code} aria-pressed={focused?.incident_code === i.incident_code} onClick={() => setSelected(i.incident_code)}><code>{i.incident_code}</code><Badge state={i.status}/></button>)}</div>
-      <div className="desk-protected-detail">{focused && <IncidentWorkspace key={focused.incident_code} codeOverride={focused.incident_code} />}</div>
-    </div> : null}
-    {queue !== 'sensitive-disputes' && !!value?.incidents.length && <section className="desk-queue" aria-label={title}>
+    {!!rows.length && <section className="desk-queue" aria-label={title}>
       <div className="desk-queue-columns" aria-hidden="true"><span>Incident</span><span>Status</span><span>Deadline</span><span /></div>
-      {value.incidents.map(i => <article className="desk-queue-item" key={i.incident_code}>
+      {rows.map(i => <article className="desk-queue-item" key={i.incident_code}>
         <div className="desk-queue-columns">
           <div className="desk-queue-identity"><strong className="desk-id">{i.incident_code}</strong>
             {i.receipts[0] && <span className="desk-queue-receipt"><code>{i.receipts[0].grievance_id}</code>{i.receipts.length > 1 && ` · ${i.receipts.length - 1} more`}</span>}
@@ -336,7 +488,7 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
             <span>{i.joint_work_order ? 'District coordination' : deptName(i.department_id)}</span>
             {i.latest_submitted_at && <time dateTime={i.latest_submitted_at}>Filed {deadlineDate.format(Date.parse(i.latest_submitted_at))} IST</time>}
           </div>
-          <div><Badge state={queue === 'sla-watchlist' ? (i.handoff_delayed && i.sla_risk === 'ON_TRACK' ? 'HANDOFF_DELAY' : i.sla_risk ?? i.status) : i.status} />
+          <div>{queue === 'sensitive-disputes' && i.protected && <Badge state="PROTECTED" />}<Badge state={queue === 'sla-watchlist' ? (i.handoff_delayed && i.sla_risk === 'ON_TRACK' ? 'HANDOFF_DELAY' : i.sla_risk ?? i.status) : i.status} />
             {i.handoff_delayed && <p className="desk-muted">{fmt(i.handoff_stage)} delayed</p>}</div>
           <Countdown due={i.sla_deadline} days={i.sla_days} active={isActive(i.status)} />
           <Link className="desk-button desk-queue-action" to={`/addressal/incidents/${i.incident_code}`}>Open incident <ArrowRight size={15} /></Link>
@@ -357,6 +509,7 @@ function CentralQueue({ queue, title }: { queue: Queue; title: string }) {
       </details>
     </article>)}
     </section>}
+    <LoadMore shown={rows.length} total={paged.total} loading={loading} more={paged.more} error={rows.length ? error : undefined}/>
     {takeover && <ActionDialog dialog={{
       title: `Take over ${takeover.incident_code}`, submit: 'Move to human queue',
       fields: <TextField label="Reason for takeover" />,
@@ -392,6 +545,8 @@ function Photo({ image, token }: { image: Attachment; token: string }) {
 function Evidence({ data, token, orderId }: { data: Detail; token: string; orderId?: string }) {
   const g=data.members[0]
   const gps=g?.latitude!=null && g?.longitude!=null
+  const rejected = new Set(orderId ? data.orders[0]?.rejected_proof_ids : [])
+  const rejectedPhotos = data.attachments.filter(a => a.kind === 'resolution_proof' && rejected.has(a.id))
   return <div className="desk-card">
     <h2>Overview & evidence</h2>
     <p>{g?.scrubbed_summary || data.orders[0]?.instructions || 'No complaint text available.'}</p>
@@ -400,11 +555,19 @@ function Evidence({ data, token, orderId }: { data: Detail; token: string; order
       pinLookup={gps ? { token, path: `/incidents/${data.incident.incident_code}/pin-address${orderId ? `?work_order_id=${orderId}` : ''}` } : undefined} />
     {g && <div className="desk-notice"><div><strong>{data.advisory_label}</strong><p>{g.ai_draft || fmt(g.routing_reason_code)} · Confidence {fmt(g.intake_confidence)}</p></div></div>}
     <div className="desk-split">
-      {(['citizen','resolution_proof'] as const).map(kind=><section key={kind}><h3>{kind==='citizen'?'Before photos':'After-repair proof'}</h3>
-        <div className="desk-photos">{data.attachments.filter(a=>a.kind===kind).map(a=><Photo key={a.id} image={a} token={token}/>)}</div>
-        {!data.attachments.some(a=>a.kind===kind) && <p className="desk-muted">No photo available.</p>}
-      </section>)}
+      {(['citizen','resolution_proof'] as const).map(kind => {
+        const photos = data.attachments.filter(a => a.kind === kind && !rejected.has(a.id))
+        return <section key={kind}><h3>{kind === 'citizen' ? 'Before photos' : 'After-repair proof'}</h3>
+          {photos.length ? <div className="desk-photos">{photos.map(a => <Photo key={a.id} image={a} token={token}/>)}</div>
+            : <p className="desk-muted">No photo available.</p>}
+        </section>
+      })}
     </div>
+    {!!rejectedPhotos.length && <details className="desk-secondary-task">
+      <summary>Previous submissions · {rejectedPhotos.length} returned {rejectedPhotos.length === 1 ? 'photo' : 'photos'}</summary>
+      <p className="desk-muted">Photos from returned submissions are kept here for reference.</p>
+      <div className="desk-photos">{rejectedPhotos.map(a => <Photo key={a.id} image={a} token={token}/>)}</div>
+    </details>}
   </div>
 }
 
@@ -437,9 +600,33 @@ function Thread({ data, token, orderId }: { data: Detail; token: string; orderId
   </section>
 }
 
-function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
-  const params=useParams()
-  const code=codeOverride ?? params.code
+function JointTeams({ departments, assigned, suggested }: {
+  departments: { department_id: string; department_name: string }[]
+  assigned: Set<string>; suggested: Set<string>
+}) {
+  const [selected, setSelected] = useState(() => [...suggested].filter(id => !assigned.has(id)))
+  return <fieldset className="desk-joint-picker"><legend>Executing departments</legend>
+    {departments.filter(department => department.department_id !== 'D020').map(department => {
+      const id = department.department_id
+      const active = assigned.has(id)
+      const checked = selected.includes(id)
+      return <div key={id}>
+        <label className="desk-check">
+          <input type="checkbox" name="department" value={id} checked={active || checked} disabled={active}
+            onChange={event => setSelected(current => event.target.checked ? [...current, id] : current.filter(team => team !== id))} />
+          {department.department_name}
+          {(active || suggested.has(id)) && <small>{active ? 'Already assigned' : 'Suggested'}</small>}
+        </label>
+        {checked && <label className="desk-field">What should {department.department_name} verify?
+          <textarea name={`instruction-${id}`} minLength={3} maxLength={1500} required />
+        </label>}
+      </div>
+    })}
+  </fieldset>
+}
+
+function IncidentWorkspace() {
+  const { code }=useParams()
   const path=`/incidents/${code}`
   const { value:data, error, token, refresh }=useDeskData<Detail>(path + "?review_summary=true", true)
   const { departments, talukas, categories, deptName }=useReference()
@@ -461,7 +648,12 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
       <div className="desk-actions"><Badge state={i.status}/><Countdown due={i.sla_deadline}/></div>
     </header>
     <section className="desk-card">
-      <p>Case evidence is available to designated reviewers. Coordination can receive a redacted assignment.</p>
+      <h2>Linked grievances</h2>
+      {i.receipts.map(receipt => <div className="desk-small-row" key={receipt.grievance_id}>
+        <code>{receipt.grievance_id}</code><Badge state={receipt.status} />
+      </div>)}
+      <p>{centralReview ? 'Awaiting Addressal assignment. You can send a redacted work order to District Coordination.' : 'Check the status above for the current stage.'}</p>
+      <p className="desk-muted">A designated reviewer can open the case evidence.</p>
       {centralReview && <button className="desk-primary" onClick={()=>
         action('dispatch','Send to District Coordination','Send protected assignment',
           <p>This sends a redacted work order to the coordination desk.</p>,
@@ -472,15 +664,44 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
       setDialog(undefined); refresh()
     }}/>}
   </>
-  const deptField=(multiple=false)=><label className="desk-field">Department<select name="department" required multiple={multiple} defaultValue={multiple?undefined:i.department_id}>
-    {departments.filter(d=>!multiple||d.department_id!=='D020').map(d=><option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+  const deptField=()=><label className="desk-field">Department<select name="department" required defaultValue={i.department_id==='D020'?'':i.department_id}>
+    <option value="" disabled>Select a department</option>
+    {departments.filter(d=>d.department_id!=='D020').map(d=><option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
   </select></label>
+  const assigned = new Set(data.orders.map(order => order.department_id))
+  const suggested = new Set(data.suggested_department_ids ?? [])
+  const isJointIntake = suggested.size > 1 || i.joint_work_order
+  const canExtend = i.routing_lane === 'HUMAN_QUEUE' && assigned.size > 0
+    && ['WAITING_ON_DEPT','PARTIALLY_RESOLVED','IN_REVIEW','REOPENED'].includes(i.status)
+  const jointAssignment = () => action('joint-work-order',
+    assigned.size ? 'Add departments to this incident' : 'Assign multiple departments',
+    assigned.size ? 'Add selected departments' : 'Dispatch joint work order',
+    <><JointTeams departments={departments} assigned={assigned} suggested={suggested} />
+      <TextField label="Shared incident instructions" /></>,
+    form => {
+      const teams = form.getAll('department').map(String)
+      if (!teams.length) throw Error('Select at least one new department.')
+      return { departments: teams, instructions: str(form,'note'),
+        department_instructions: Object.fromEntries(teams.map(id => [id, str(form, `instruction-${id}`)])) }
+    })
+
   return <>
-    {!codeOverride && <Link className="desk-back" to="/addressal/queue"><ArrowLeft size={16}/> Back to queue</Link>}
+    <Link className="desk-back" to={i.protected || i.disputed ? "/addressal/sensitive-disputes" : "/addressal/queue"}><ArrowLeft size={16}/> Back to queue</Link>
     <header className="desk-workspace-heading desk-row">
       <div><p className="desk-case-reference">{i.incident_code}</p><h1>{i.category || 'Incident'}</h1><p>{deptName(i.department_id)}</p></div>
       <div className="desk-actions"><Badge state={i.status}/><Countdown due={i.sla_deadline} days={i.sla_days}/></div>
     </header>
+    {!!data.related_incidents?.some(item => ['CANDIDATE_RELATED', 'POSSIBLE_DUPLICATE'].includes(item.reason_code)) &&
+      <section className="desk-notice">
+        <div><strong>Possible duplicate reports</strong><p>Check whether they refer to the same location before confirming.</p></div>
+        {data.related_incidents.filter(item => ['CANDIDATE_RELATED', 'POSSIBLE_DUPLICATE'].includes(item.reason_code)).map(item =>
+          <div className="desk-actions" key={item.incident_code}>
+            <Link className="desk-button" to={`/addressal/incidents/${item.incident_code}`}>Review {item.incident_code}</Link>
+            <button onClick={() => action('related-incidents','Confirm related incident','Confirm relation',
+              <TextField label="How did you verify these are related?"/>,
+              form => ({ incident_code: item.incident_code, reason: str(form,'note') }))}>Confirm related</button>
+          </div>)}
+      </section>}
     {notice && <p role="status" className="desk-notice desk-green">{notice}</p>}
     {i.handoff_delayed && <div className="desk-notice">
       <CircleAlert size={18}/><div><strong>{fmt(i.handoff_stage)} delayed</strong>
@@ -496,7 +717,8 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
     </div>}
     {i.routing_lane==='HUMAN_QUEUE' && data.orders.filter(w=>['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED','RETURNED'].includes(w.status)).map(w=><section className="desk-notice" key={w.id}><p>{deptName(w.department_id)} · {fmt(w.status)}</p><button onClick={()=>action(`tasks/${w.id}/reassign`,'Choose the right team for this task','Reassign this task',<>{deptField()}<TextField label="Why does this task need a different team?"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Reassign this task</button></section>)}
     <div className="desk-actions desk-toolbar">
-      {centralReview && !data.orders.length && <button className="desk-primary" onClick={()=>action('dispatch','Issue department work order','Dispatch',<>{deptField()}<TextField label="Field instructions"/><label className="desk-check"><input type="checkbox" name="redacted" defaultChecked={i.protected}/> Redacted task</label></>,f=>({department_id:str(f,'department'),instructions:str(f,'note'),is_redacted:f.has('redacted')}))}>Assign department</button>}
+      {(centralReview && !data.orders.length || canExtend) && <button className={isJointIntake || canExtend ? 'desk-primary' : 'desk-button'} onClick={jointAssignment}>{canExtend ? 'Add departments' : 'Assign multiple departments'}</button>}
+      {centralReview && !data.orders.length && <button className={isJointIntake ? 'desk-button' : 'desk-primary'} onClick={()=>action('dispatch','Issue department work order','Dispatch',<>{deptField()}<TextField label="Field instructions"/><label className="desk-check"><input type="checkbox" name="redacted" defaultChecked={i.protected}/> Redacted task</label></>,f=>({department_id:str(f,'department'),instructions:str(f,'note'),is_redacted:f.has('redacted')}))}>Assign department</button>}
       {i.trace_url && <a className="desk-button" href={i.trace_url} target="_blank" rel="noreferrer">View live AI trace <ExternalLink size={14}/></a>}
       {i.routing_lane==='AI_LANE' && ['OPEN','IN_REVIEW','WAITING_ON_DEPT','WORK_COMPLETED','READY_FOR_CENTRAL_APPROVAL'].includes(i.status) && <button onClick={()=>action('takeover','Take over incident','Move to human queue',<TextField label="Reason"/>,f=>({reason:str(f,'note')}))}>Take over to human queue</button>}
       {!data.orders.length && i.routing_lane==='HUMAN_QUEUE' && !['RESOLVED_PENDING_ACK','RESOLVED','CLOSED'].includes(i.status) && <button onClick={()=>action('transfer','Transfer department','Return to central review',<>{deptField()}<TextField label="Transfer reason"/></>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Transfer department · {i.transfer_count ?? 0}/2</button>}
@@ -559,8 +781,6 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
         f=>({incident_code:str(f,'incident'),reason:str(f,'note')}))}>Link related incident</button>
     </section>}
     {tab==='Work orders' && <section className="desk-card"><h2>Department coordination</h2>
-      {centralReview && <div className="desk-actions">
-      <button onClick={()=>action('joint-work-order','Create joint work order','Dispatch joint order',<>{deptField(true)}<TextField label="Shared field instructions"/></>,f=>({departments:f.getAll('department'),instructions:str(f,'note')}))}>Joint work order · D020</button></div>}
       {!data.orders.length && <p className="desk-muted">No active work orders.</p>}
       {data.orders.map(w=><div className="desk-small-row" key={w.id}><strong>{deptName(w.department_id)}</strong><Badge state={w.status}/><span>{w.completion_note || w.waive_reason || w.instructions}</span>
         {w.dependencies?.map(dep=><span key={dep.department_id}>After {deptName(dep.department_id)} · {fmt(dep.status)}</span>)}
@@ -578,27 +798,50 @@ function IncidentWorkspace({ codeOverride }: { codeOverride?: string } = {}) {
   </>
 }
 
+function JudgeRevisionInbox() {
+  const paged = usePagedList('judge-revisions', async (token, offset) => {
+    const data = await deskApi<{revisions: {work_order_id: string; incident_code: string}[]; total: number}>(
+      token, pagePath('/department/judge-revisions', new URLSearchParams(), offset))
+    return { rows: data.revisions, total: data.total, meta: undefined }
+  }, item => item.work_order_id, true)
+  if (!paged.rows.length) return null
+  return <section className="desk-card desk-judge-inbox" aria-label="Judge notifications">
+    <h2>Judge notifications</h2>
+    <ul>{paged.rows.map(item => <li key={item.work_order_id}>
+      <Link to={`/resolver/work-orders/${item.work_order_id}`}>{item.incident_code}</Link>
+      <span>Changes requested · open the work order for the reason and what to resubmit</span>
+    </li>)}</ul>
+    <LoadMore shown={paged.rows.length} total={paged.total} loading={paged.loading} more={paged.more} error={paged.error}/>
+  </section>
+}
+
 function ResolverQueue({ filter,title }: { filter:string;title:string }) {
   const [filters, setFilters] = useSearchParams()
   const query = new URLSearchParams(filters)
   query.set('filter', filter)
-  const { value,error,refresh }=useDeskData<{orders:Order[]}>(`/department/work-orders?${query}`, true)
+  const paged = usePagedList(`work-orders:${query}`, async (token, offset) => {
+    const result = await deskApi<DeskPage & { orders: Order[]; assigned: number; in_progress: number; disputed: number }>(
+      token, pagePath('/department/work-orders', query, offset))
+    return { rows: result.orders, total: result.total, meta: result }
+  }, row => row.id, true)
+  const { rows, error, loading, refresh } = paged
   const { deptName }=useReference()
   return <><div className="desk-heading"><h1>{title}</h1><button onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
-    {value && <QueueDeadline deadlines={value.orders.filter(row => isActiveOrder(row.status)).map(row => row.due_at)} />}
+    {filter === 'all' && <JudgeRevisionInbox />}
+    {paged.meta && <QueueDeadline due={paged.meta.next_due} overdue={paged.meta.overdue} />}
     <QueueFilters filters={filters} apply={setFilters} defaultSort={filter === 'sla_at_risk' ? 'deadline' : 'newest'}
       lookup="#INC or #GRV" statuses={['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','PENDING_VERIFICATION','VERIFIED_PASS','REVISION_REQUESTED','WORK_COMPLETED','WAIVED']} />
     {filter==='all' && <div className="desk-kpis">{[
-      ['Assigned / new',value?.orders.filter(w=>w.status==='ASSIGNED').length],
-      ['In progress',value?.orders.filter(w=>['IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)).length],
-      ['Reopened disputes',value?.orders.filter(w=>w.disputed).length],
+      ['Assigned / new',paged.meta?.assigned],
+      ['In progress',paged.meta?.in_progress],
+      ['Reopened disputes',paged.meta?.disputed],
     ].map(([label,count])=><div className="desk-card" key={label}><span>{label}</span><strong>{count??'—'}</strong></div>)}</div>}
-    {error && <ErrorState error={error}/>}
-    {!value&&!error&&<p role="status">Loading work orders…</p>}
-    {value&&!value.orders.length&&<p className="desk-card">No work orders in this view.</p>}
-    {!!value?.orders.length && <section className="desk-queue" aria-label={title}>
+    {error && !rows.length && <ErrorState error={error}/>}
+    {loading && !rows.length && !error&&<p role="status">Loading work orders…</p>}
+    {!loading && !error && !rows.length&&<p className="desk-card">No work orders in this view.</p>}
+    {!!rows.length && <section className="desk-queue" aria-label={title}>
       <div className="desk-queue-columns" aria-hidden="true"><span>Work order</span><span>Status</span><span>Deadline</span><span /></div>
-      {value.orders.map(w=><article key={w.id} className="desk-queue-item">
+      {rows.map(w=><article key={w.id} className="desk-queue-item">
         <div className="desk-queue-columns">
           <div className="desk-queue-identity"><strong className="desk-id">{w.incident_code}</strong>
             {!!w.grievance_ids?.length && <span className="desk-order-grievances">{w.grievance_ids.map(id => <code key={id}>{id}</code>)}</span>}
@@ -614,6 +857,7 @@ function ResolverQueue({ filter,title }: { filter:string;title:string }) {
         {w.dispute_reason && <details className="desk-queue-details"><summary>Dispute details</summary><p>{w.dispute_reason}</p></details>}
       </article>)}
     </section>}
+    <LoadMore shown={rows.length} total={paged.total} loading={loading} more={paged.more} error={rows.length ? error : undefined}/>
   </>
 }
 
@@ -628,9 +872,12 @@ function ResolverWorkspace() {
   const [chat,setChat]=useState(false)
   const [uploading,setUploading]=useState(false)
   const [uploadError,setUploadError]=useState('')
+  const [pendingSubmission, setPendingSubmission] = useState<{path:string; version:number}>()
   if(error)return <ErrorState error={error}/>
   if(!data)return <p role="status">Loading work order…</p>
-  const w=data.orders[0]
+  const savedOrder=data.orders[0]
+  const awaitingRefresh = pendingSubmission?.path === path && (savedOrder.submission_version ?? 0) < pendingSubmission.version
+  const w = awaitingRefresh ? {...savedOrder, status: 'PENDING_VERIFICATION' as const, judge_verdict: undefined} : savedOrder
   const i=data.incident
   const contacts = data.citizen_contacts ?? []
   const active=['ASSIGNED','IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED'].includes(w.status)
@@ -641,28 +888,18 @@ function ResolverWorkspace() {
   const checklist = w.checklist ?? []
   const matched = new Set(w.judge_verdict?.matched_items ?? [])
   function completeWork() {
-    if (!checklist.length) {
-      action('complete','Submit completed work','Submit for verification','Completion note','completion_note')
-      return
-    }
     setDialog({
-      title: 'Document completed work',
-      submit: 'Submit for verification',
-      fields: <div className="desk-checklist-fields">
-        <p>Answer each checklist item with what you observed or did. If you couldn’t verify something, record what you checked.</p>
-        {checklist.map(item => <label className="desk-field" key={item.id}>
-          {item.requirement}
-          <textarea name={item.id} rows={2} required minLength={3} maxLength={1500} />
-        </label>)}
-        <TextField label="Additional context (optional)" name="completion-note" required={false} />
-      </div>,
-      action: form => deskApi(token, `${path}/complete`, {
-        brief_version: w.brief_version,
-        answers: Object.fromEntries(checklist.map(item => [item.id, str(form, item.id)])),
-        completion_note: str(form, 'completion-note') || null,
-      }),
+      title: 'Document completed work', submit: 'Submit for verification',
+      fields: <TextField label="What work did you complete?"/>,
+      action: async form => {
+        const result = await deskApi<{status:string; submission_version?:number}>(token, `${path}/complete`, {completion_note:str(form,'note')})
+        if (result.status === 'PENDING_VERIFICATION' && result.submission_version != null) {
+          setPendingSubmission({path, version: result.submission_version})
+        }
+      },
     })
   }
+
   async function upload(e:FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form=e.currentTarget
@@ -678,8 +915,32 @@ function ResolverWorkspace() {
       <div><p className="desk-case-reference">{i.incident_code}</p><h1>{i.category || 'Department work order'}</h1><p>{deptName(w.department_id)}</p></div>
       <div className="desk-actions"><Badge state={w.status}/><Countdown due={w.due_at}/></div>
     </header>
+    {w.status === 'PENDING_VERIFICATION' && <div className="desk-notice desk-judge-progress" role="status">
+      <LoaderCircle size={20} aria-hidden="true"/>
+      <div><strong>Completion Judge is reviewing your submission</strong><p>This page updates automatically. You can leave and come back to check the result.</p></div>
+    </div>}
+    {w.status === 'REVISION_REQUESTED' && <div className="desk-notice desk-rose" role="alert">
+      <CircleAlert size={20} aria-hidden="true"/>
+      <div><strong>The Completion Judge requested changes</strong>
+        <p>{w.judge_verdict?.location_match === 'MISMATCH' ? 'The submitted photo did not match the reported location.'
+          : w.judge_verdict?.mismatch_reason || 'The submission did not verify that the assigned work was completed.'}</p>
+        <p>{w.proof_required
+          ? w.proof_ready ? 'A fresh photo is ready. Update your completion note and resubmit.'
+            : 'Upload a fresh after-repair photo taken at the reported site, then resubmit with a note describing the work completed.'
+          : 'Update the completion note to address the Judge’s feedback, then resubmit. A photo is optional.'}</p>
+      </div>
+    </div>}
     {i.disputed&&<div className="desk-notice desk-rose"><div><strong>Reopened dispute · fresh after-repair proof required</strong><p>{data.members.find(g=>g.dispute_reason)?.dispute_reason || 'Review the redacted field instructions.'}</p></div></div>}
     {w.joint_work_order_id&&<div className="desk-notice"><Layers3 size={18}/> Joint work order · Complete your department’s part.</div>}
+    {!w.is_redacted && i.receipts.length > 1 && <section className="desk-card desk-linked-grievances" aria-label="Grouped grievances">
+      <header><Layers3 size={19} aria-hidden="true"/><div><h2>Grouped grievances</h2>
+        <p>{i.receipts.length} grievances share this incident and your department’s work order.</p></div></header>
+      <ul>{i.receipts.map(receipt => <li key={receipt.grievance_id}>
+        <code>{receipt.grievance_id}</code>
+        {receipt.submitted_at && <time dateTime={receipt.submitted_at}>Filed {deadlineDate.format(Date.parse(receipt.submitted_at))} IST</time>}
+        <Badge state={receipt.status}/>
+      </li>)}</ul>
+    </section>}
     {notice&&<p role="status" className="desk-notice">{notice}</p>}
     <div className="desk-split">
       <div>
@@ -709,16 +970,10 @@ function ResolverWorkspace() {
         <section><h3>After-repair proof & completion</h3>
           {w.sla_alerts?.map(alert => <p key={alert.tier}><Badge state={alert.tier}/> {fmt(alert.rule)}</p>)}
           {w.judge_verdict && <p>{w.judge_verdict.advisory_label} · {Math.round(w.judge_verdict.confidence * 100)}%</p>}
-          {w.status==='REVISION_REQUESTED' && <p role="alert">{
-            !w.proof_required && w.judge_verdict?.mismatch_reason === 'Upload an After-Repair photo taken for the current review.'
-              ? 'You can resubmit the completion note without a photo under the current evidence policy.'
-              : w.judge_verdict?.mismatch_reason
-          }</p>}
           {started && <p className="desk-muted">{w.proof_required
             ? (w.planner_photo_required ? 'The work checklist requires a fresh photo of the completed work.'
               : 'A fresh photo is required because the citizen provided a photo or disputed the earlier resolution.')
             : 'Photos are optional. Describe the work completed in your submission.'}</p>}
-          {w.status==='PENDING_VERIFICATION' && <p role="status">Submitted. Verification is in progress.</p>}
           {['VERIFIED_PASS','WORK_COMPLETED'].includes(w.status) && i.status === 'READY_FOR_CENTRAL_APPROVAL' && <p role="status">Ready for Addressal Officer approval.</p>}
           {uploadError&&<ErrorState error={uploadError}/>}
           {started&&w.proof_ready&&<p role="status">After-repair photo ready to submit.</p>}

@@ -249,7 +249,7 @@ def test_readonly_connection_never_changes_the_pooled_session(monkeypatch):
 @pytest.mark.parametrize("role, department, protected, expected", [
     ("OFFICER", "D002", False, 403),
     ("OFFICER", "D003", False, 403),
-    ("RESOLVING_OFFICER", None, True, 403),
+    ("RESOLVING_OFFICER", None, True, 200),
     ("RESOLVING_OFFICER", None, False, 200),
     ("SUPER_ADMIN", None, False, 200),
 ])

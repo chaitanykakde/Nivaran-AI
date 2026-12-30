@@ -46,7 +46,7 @@ def _authorize_grievance_attachment(
         raise HTTPException(status_code=403, detail="outside department scope")
     if principal.taluka_scope and getattr(grievance, "taluka_id", None) != principal.taluka_scope:
         raise HTTPException(status_code=403, detail="outside taluka scope")
-    if protected and not principal.can_view_sensitive:
+    if protected and not principal.can_review_protected_cases:
         raise HTTPException(status_code=403, detail="sensitive attachment hidden")
 
 
@@ -82,14 +82,14 @@ def _authorize_incident_attachment(record, request: Request, token: str | None, 
         header = request.headers.get("authorization") or (f"Bearer {token}" if token else None)
         principal = require_officer(header)
         if principal.is_super_admin or principal.is_resolving_officer:
-            if desk.protected(db,i) and not principal.can_view_sensitive:
+            if desk.protected(db,i) and not principal.can_review_protected_cases:
                 raise HTTPException(403,"Protected incident access required")
             return
         desk.department(principal)
         if record.work_order_id:
             desk.order(db,record.work_order_id,principal)
             return
-        if desk.protected(db,i) and not principal.can_view_sensitive:
+        if desk.protected(db,i) and not principal.can_review_protected_cases:
             raise HTTPException(403,"Protected incident access required")
         permitted=db.execute(
             """SELECT 1 FROM incident_work_orders WHERE incident_id=%s AND work_round=%s AND department_id=%s

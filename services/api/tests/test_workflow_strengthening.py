@@ -127,3 +127,49 @@ def test_full_migration_replay_preserves_reassigned_tasks(lab,monkeypatch):
         from domain.incident_desk import work_orders
         assert {row['id'] for row in work_orders(db,parent['incident_id'],1)}=={moved['id'],other['id']}
         assert db.execute('SELECT superseded_by FROM incident_work_orders WHERE id=%s',(source['id'],)).fetchone()['superseded_by']==moved['id']
+
+
+def test_extend_joint_keeps_existing_order_ids_and_verified_work(lab, monkeypatch):
+    from domain import incident_desk
+    from guards.officer_auth import OfficerPrincipal
+
+    monkeypatch.setenv("NIVARAN_AGENT_WORKFLOW", "1")
+    reviewer = OfficerPrincipal("test-addressal", "test", "RESOLVING_OFFICER", None, None, False)
+    with lab() as db:
+        _, parent, road, waste = orders(db)
+        result = incident_desk.add_orders(
+            db, parent, reviewer, ["D002"], "Inspect the water service.", False, extend_joint=True,
+        )
+        by_dept = {work["department_id"]: work for work in result}
+        assert by_dept["D001"]["id"] == road["id"]
+        assert by_dept["D001"]["status"] == "IN_PROGRESS"
+        assert by_dept["D003"]["id"] == waste["id"]
+        assert by_dept["D003"]["status"] == "VERIFIED_PASS"
+        assert by_dept["D002"]["status"] == "ASSIGNED"
+        assert len({work["joint_work_order_id"] for work in result}) == 1
+        assert all(work["joint_work_order_id"] for work in result)
+        retried = incident_desk.add_orders(
+            db, parent, reviewer, ["D002"], "Inspect the water service.", False, extend_joint=True,
+        )
+        assert {work["id"] for work in result} == {work["id"] for work in retried}
+
+
+def test_joint_baseline_applies_only_to_the_matching_team(lab):
+    from services.tools.proof_policy import proof_context, requires_proof
+
+    with lab() as db:
+        gid, parent, road, _ = orders(db)
+        iid = parent["incident_id"]
+        road = {**road, "joint_work_order_id": uuid4()}
+        water = {**road, "department_id": "D002"}
+        db.execute("""UPDATE grievances SET responsible_department_id='D001',
+            ext_metadata=jsonb_set(ext_metadata,'{policy_decision,department_id}',to_jsonb('D001'::text))
+            WHERE grievance_id=%s""", (gid,))
+        assert not requires_proof(proof_context(db, iid, road))
+        assert not requires_proof(proof_context(db, iid, water))
+        db.execute("""INSERT INTO grievance_attachments(id,grievance_id,storage_key,mime_type,size_bytes,kind)
+                      VALUES (gen_random_uuid(),%s,'test/road.png','image/png',10,'citizen')""",(gid,))
+        assert requires_proof(proof_context(db, iid, road))
+        assert not requires_proof(proof_context(db, iid, water))
+        db.execute("UPDATE grievances SET disputed_at=now() WHERE grievance_id=%s", (gid,))
+        assert requires_proof(proof_context(db, iid, water))

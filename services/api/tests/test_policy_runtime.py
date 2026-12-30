@@ -240,8 +240,8 @@ def test_pg_draft_read_preserves_reviewed_version_and_confirm_rechecks(runtime):
 
 def test_current_evidence_mode_requires_pairs_and_documented_mode_keeps_dispute_guard():
     from services.tools.proof_policy import requires_proof
-    assert requires_proof({'evidence_mode':'before_after','has_before':False,'disputed_at':None})
-    assert not requires_proof({'evidence_mode':'officer_note','has_before':True,'disputed_at':None})
+    assert not requires_proof({'evidence_mode':'before_after','has_before':False,'disputed_at':None})
+    assert requires_proof({'evidence_mode':'officer_note','has_before':True,'disputed_at':None})
     assert requires_proof({'evidence_mode':'officer_note','has_before':False,'disputed_at':datetime.now(timezone.utc)})
 
 
@@ -297,3 +297,48 @@ def test_api_bootstrap_applies_pending_registry_before_catalog_construction(runt
     assert live_policy.current().version == 'V2'
     with runtime() as db:
         assert policy_store.current_policy(db)['application_status'] == 'COMPLETE'
+
+
+def test_prepare_v5_carries_forward_unchanged_files(runtime, monkeypatch):
+    from fastapi.testclient import TestClient
+    from guards.officer_auth import OfficerPrincipal, issue_token
+    from main import app
+
+    monkeypatch.setenv("NIVARAN_POLICY_UPDATES", "1")
+    monkeypatch.setenv("OFFICER_JWT_SECRET", "isolated-policy-v5-test-key")
+    with runtime() as db:
+        for version, previous in (("V2", None), ("V3", "V2"), ("V4", "V3")):
+            activate(db, version, previous)
+        baseline = policy_store.current_policy(db)["document"]["files"]
+    headers = {"Authorization": "Bearer " + issue_token(
+        OfficerPrincipal("local", "local", "RESOLVING_OFFICER", None, None, False),
+    )}
+    original = (FIXTURES / "V4" / "fields.csv").read_bytes()
+    replacement = original.replace(b"Nearest public landmark", b"Nearest road landmark", 1)
+    assert replacement != original
+    client = TestClient(app)
+    root = "/api/officer/policies"
+    response = client.post(root+"/prepare", headers=headers, data={"expected_active":"V4"},
+                           files=[("files", ("fields.csv", replacement, "text/csv"))])
+    assert response.is_success, response.text
+    assert response.json()["version"] == "V5"
+    preview = client.get(root+"/V5/preview", headers=headers)
+    assert preview.is_success, preview.text
+    assert preview.json()["active_version"] == "V4"
+    assert all(not changes for name in CONFIG_FILES if name != "fields.csv"
+               for changes in preview.json()["files"][name].values())
+    assert len(preview.json()["files"]["fields.csv"]["changed"]) == 1
+    all_files = [("files", (name, replacement if name == "fields.csv" else (FIXTURES / "V4" / name).read_bytes(), "text/csv"))
+                 for name in CONFIG_FILES]
+    complete_upload = client.post(root+"/prepare", headers=headers, data={"expected_active":"V4"}, files=all_files)
+    assert complete_upload.is_success, complete_upload.text
+    assert complete_upload.json()["checksum"] == response.json()["checksum"]
+    with runtime() as db:
+        assert policy_store.current_policy(db)["version"] == "V4"
+        prepared = policy_store.get_snapshot(db, "V5")["document"]["files"]
+        assert all(prepared[name] == baseline[name] for name in CONFIG_FILES if name != "fields.csv")
+        assert any(row["prompt"] == "Nearest road landmark" for row in prepared["fields.csv"])
+    activate_v5 = client.post(root+"/V5/activate", headers=headers,
+                             json={"checksum":response.json()["checksum"],"expected_active_version":"V4"})
+    assert activate_v5.is_success, activate_v5.text
+    assert client.get(root+"/active", headers=headers).json()["version"] == "V5"

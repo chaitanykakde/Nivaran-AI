@@ -26,22 +26,46 @@ export default function PolicyUpdates() {
     return body
   }
   async function run(action:()=>Promise<void>) { setBusy(true);setError('');try { await action() } catch(e) {setError(e instanceof Error?e.message:'Please try again.')} finally {setBusy(false)} }
-  useEffect(()=>{void run(async()=>{const state=await request('/active');setActive(state);setVersion(state.version==='V2'?'V3':state.version==='V3'?'V4':state.version==='V4'?'V4':'V2');setReport(await request('/history'))})},[session?.token])
+  useEffect(()=>{void run(async()=>{const state=await request('/active');setActive(state);setVersion(`V${state.version ? Number(state.version.slice(1)) + 1 : 2}`);setReport(await request('/history'))})},[session?.token])
   if (!active) return <section className="release-page"><header className="release-header"><h1>Policy updates</h1></header>
     {error ? <div role="alert" className="release-alert">{error}<button type="button" onClick={()=>void run(async()=>{setActive(await request('/active'));setReport(await request('/history'))})}>Retry</button></div> : <p role="status" className="console-loading">Loading current guidelines…</p>}
   </section>
-  const nextVersion=active?.version==='V2'?'V3':active?.version==='V3'?'V4':active?.version==='V4'?null:'V2'
+  const nextNumber = active.version ? Number(active.version.slice(1)) + 1 : 2
+  const nextVersion = `V${nextNumber}`
+  const canInherit = nextNumber >= 5
   return <section className="release-page" aria-busy={busy}>
     <header className="release-header"><span className="release-kicker">Service guidelines</span><h1>Policy updates</h1></header>
     <div className="release-stats"><section><ShieldCheck size={22}/><div><small>In use now</small><strong>{active?.version??'V1 · Original guidelines'}</strong></div></section><section><FileCheck2 size={22}/><div><small>Open complaint updates</small><strong>{active?.application_status==='COMPLETE'?'Up to date':active?.version?'Waiting for updates':'Original guidelines'}</strong></div></section></div>
     {error&&<div role="alert" className="release-alert">{error}</div>}
     {isReadOnly&&<p className="release-note">You can review guidelines. An authorized officer must upload or activate changes.</p>}
-    <section className="release-card"><div className="release-section-heading"><UploadCloud size={22}/><div><h2>1. Choose and check the files</h2><p>Upload the four CSV files together. Do not include test cases or complaint history.</p></div></div>
-      <form className="release-form" onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);setPreview(null);void run(async()=>{setReport(await request('/import',{method:'POST',body:data}));setPreview(await request(`/${version}/preview`))})}}>
-        <label>Guideline version<select name="version" value={version} disabled={busy} onChange={e=>{setVersion(e.target.value);setPreview(null)}}>{['V2','V3','V4'].map(item=><option key={item}>{item}</option>)}</select></label>
-        <label className="release-upload">Four CSV files<input name="files" type="file" accept=".csv" multiple required disabled={busy||isReadOnly}/><span>Departments, categories, local rules and questions.</span></label>
-        <div className="release-actions"><button className="release-primary" disabled={busy||isReadOnly}>{busy?'Checking…':'Check files and preview'}</button><button type="button" disabled={busy} onClick={()=>void run(async()=>setPreview(await request(`/${version}/preview`)))}>Review an uploaded version</button></div>
-      </form><p className="release-note">Versions are applied in order: V1 → V2 → V3 → V4. Returning to an earlier version is not available. Complaint numbers and history are retained.</p>
+    <section className="release-card"><div className="release-section-heading"><UploadCloud size={22}/><div>
+      <h2>Prepare {nextVersion}</h2><p>{canInherit ? 'Upload changed files. Empty slots carry forward the current policy.' : 'Upload the four supplied CSV files for this version.'}</p>
+    </div></div>
+      <form className="release-form" onSubmit={e=>{
+        e.preventDefault()
+        const slots=new FormData(e.currentTarget)
+        const data=new FormData()
+        data.set('expected_active', active.version ?? '')
+        for (const name of Object.keys(names)) {
+          const file=slots.get(name)
+          if (file instanceof File && file.size) data.append('files',file)
+        }
+        if (!data.has('files')) {setError('Choose at least one configuration CSV.');return}
+        setPreview(null)
+        void run(async()=>{
+          const staged=await request('/prepare',{method:'POST',body:data})
+          setVersion(staged.version)
+          setReport(staged)
+          setPreview(await request(`/${staged.version}/preview`))
+        })
+      }}>
+        {Object.entries(names).map(([file,label])=>
+          <label key={file} className="release-upload">{label}<input name={file} type="file" accept=".csv" required={!canInherit} disabled={busy||isReadOnly}/><span>{file}</span></label>
+        )}
+        <div className="release-actions"><button className="release-primary" disabled={busy||isReadOnly}>{busy?'Checking…':'Validate and preview'}</button>
+          <button type="button" disabled={busy} onClick={()=>void run(async()=>{setVersion(nextVersion);setPreview(await request(`/${nextVersion}/preview`))})}>Review a prepared version</button>
+        </div>
+      </form>
     </section>
     {preview&&<section className="release-card"><h2>2. Review the changes</h2><p>From {preview.active_version??'V1'} to {version}. Nothing changes until you select Apply.</p>
       {Object.entries(preview.files).map(([file,diff])=><details className="release-details" key={file} open={diff.changed.length>0}><summary>{names[file]||file}<span>{diff.added.length} added · {diff.changed.length} changed · {diff.removed.length} removed</span></summary>

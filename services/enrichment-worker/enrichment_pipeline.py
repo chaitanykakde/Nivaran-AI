@@ -223,6 +223,8 @@ class EnrichmentPipeline:
             identity_hiding=decision.identity_hiding,
             locality=grouping_location(record.get("nearby_landmark"), record.get("broad_location_locality"), record.get("address")),
             complaint_text=scrubbed,
+            pin=(record["latitude"], record["longitude"]) if record.get("latitude") is not None
+                and record.get("longitude") is not None else None,
             unmapped=unmapped,
             joint_work_order=bool(record.get("joint_work_order") or is_compound),
         )
@@ -394,12 +396,17 @@ class EnrichmentPipeline:
         identity_hiding: bool,
         locality: str | None = None,
         complaint_text: str | None = None,
+        pin: tuple[float, float] | None = None,
         unmapped: bool = False,
         joint_work_order: bool = False,
     ) -> tuple[str, str, str, dict]:
         active_rows = [] if unmapped else conn.execute(
             """
-            SELECT i.incident_id, i.incident_code, i.taluka_id, i.category_id, i.status,
+            SELECT i.incident_id, i.incident_code, i.taluka_id, i.category_id,
+                   CASE WHEN i.ai_taken_over_at IS NOT NULL OR EXISTS (
+                       SELECT 1 FROM incident_work_orders w
+                       WHERE w.incident_id=i.incident_id AND w.work_round=i.work_round
+                   ) THEN 'WAITING_ON_DEPT' ELSE i.status END AS status,
                    i.centroid_embedding, i.created_at, i.resolved_at, i.is_private_isolated, i.member_count,
                    (
                      SELECT COALESCE(NULLIF(TRIM(g.nearby_landmark), ''), NULLIF(TRIM(g.broad_location_locality), ''), NULLIF(TRIM(g.address), ''))
@@ -414,13 +421,15 @@ class EnrichmentPipeline:
                      ORDER BY g.submitted_at ASC LIMIT 1
                    ) AS complaint_text,
                    (SELECT g.address FROM grievances g WHERE g.incident_id=i.incident_id
-                    ORDER BY g.submitted_at ASC LIMIT 1) AS grouping_address
+                    ORDER BY g.submitted_at ASC LIMIT 1) AS grouping_address,
+                   (SELECT ARRAY[g.latitude, g.longitude] FROM grievances g WHERE g.incident_id=i.incident_id
+                    AND NOT g.is_historical AND g.latitude IS NOT NULL AND g.longitude IS NOT NULL
+                    ORDER BY g.submitted_at ASC LIMIT 1) AS pin
             FROM incidents i
             WHERE i.taluka_id = %s AND i.category_id = %s
-              AND NOT i.provisional AND i.ai_taken_over_at IS NULL
-              AND NOT EXISTS (SELECT 1 FROM incident_work_orders w
-                              WHERE w.incident_id=i.incident_id AND w.work_round=i.work_round)
-              AND i.status IN ('OPEN', 'IN_REVIEW', 'PARTIALLY_RESOLVED', 'REOPENED')
+              AND NOT i.provisional
+              AND i.status IN ('OPEN', 'IN_REVIEW', 'PARTIALLY_RESOLVED', 'REOPENED',
+                               'WAITING_ON_DEPT', 'READY_FOR_CENTRAL_APPROVAL')
             """,
             (taluka_id, category_id),
         ).fetchall()
@@ -455,6 +464,7 @@ class EnrichmentPipeline:
                 "locality": row[10] if len(row) > 10 else None,
                 "complaint_text": row[11] if len(row) > 11 else None,
                 "grouping_address": row[12] if len(row) > 12 else None,
+                "pin": row[13] if len(row) > 13 else None,
             }
             return IncidentCandidate(
                 incident_id=str(data["incident_id"]),
@@ -468,6 +478,7 @@ class EnrichmentPipeline:
                 is_private_isolated=bool(data["is_private_isolated"]),
                 locality=grouping_location(data.get("locality"), None, data.get("grouping_address")),
                 complaint_text=data.get("complaint_text"),
+                pin=tuple(map(float, data["pin"])) if data.get("pin") else None,
             )
 
         decision = decide_cluster(
@@ -480,6 +491,8 @@ class EnrichmentPipeline:
             sensitive=sensitive,
             identity_hiding=identity_hiding,
             locality=locality,
+            pin=pin,
+            allow_late_attach=not joint_work_order,
             complaint_text=complaint_text,
         )
         meta = {
@@ -489,19 +502,21 @@ class EnrichmentPipeline:
             "candidate_incident_id": decision.candidate_incident_id,
         }
         if decision.action == "ATTACH_ACTIVE" and decision.incident_id:
+            late = decision.reason_code == "ATTACHED_ACTIVE_WORK"
             row = conn.execute(
                 """SELECT i.member_count, i.centroid_embedding FROM incidents i
                    WHERE i.incident_id=%s AND i.taluka_id=%s AND i.category_id=%s
-                     AND i.status IN ('OPEN','IN_REVIEW','PARTIALLY_RESOLVED','REOPENED')
                      AND NOT i.provisional AND NOT i.is_private_isolated
-                     AND i.ai_taken_over_at IS NULL FOR UPDATE""",
-                (decision.incident_id, taluka_id, category_id),
+                     AND (
+                       (%s AND i.status IN ('WAITING_ON_DEPT','PARTIALLY_RESOLVED','READY_FOR_CENTRAL_APPROVAL'))
+                       OR (i.status IN ('OPEN','IN_REVIEW','PARTIALLY_RESOLVED','REOPENED')
+                           AND i.ai_taken_over_at IS NULL AND NOT EXISTS (
+                               SELECT 1 FROM incident_work_orders w
+                               WHERE w.incident_id=i.incident_id AND w.work_round=i.work_round))
+                     ) FOR UPDATE""",
+                (decision.incident_id, taluka_id, category_id, late),
             ).fetchone()
-            if row and not conn.execute(
-                """SELECT 1 FROM incident_work_orders w JOIN incidents i USING (incident_id)
-                   WHERE i.incident_id=%s AND w.work_round=i.work_round LIMIT 1""",
-                (decision.incident_id,),
-            ).fetchone():
+            if row:
                 count = row[0] if not isinstance(row, dict) else row["member_count"]
                 centroid = _parse_vector(row[1] if not isinstance(row, dict) else row["centroid_embedding"])
                 new_centroid = update_centroid(centroid, vector, count) if vector else centroid
@@ -515,7 +530,7 @@ class EnrichmentPipeline:
                     """,
                     (bool(new_centroid), to_pgvector_literal(new_centroid) if new_centroid else None, decision.incident_id),
                 )
-                if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
+                if not late and os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
                     conn.execute(
                         "UPDATE incidents SET workflow_version=workflow_version+1 WHERE incident_id=%s",
                         (decision.incident_id,),

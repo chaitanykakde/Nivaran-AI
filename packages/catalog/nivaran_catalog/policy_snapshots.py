@@ -34,6 +34,13 @@ HEADERS = {
     FIELDS: "field_id prompt type constraint".split(),
 }
 VERSION_COUNTS = {"V2": (40, 160, 4), "V3": (50, 200, 6), "V4": (60, 240, 8)}
+VERSION_PATTERN = r"^V(?:[2-9]|[1-9][0-9]{1,5})$"
+
+
+def next_policy_version(active: str | None) -> str:
+    return f"V{int(active[1:]) + 1}" if active else "V2"
+
+
 ROW_KEYS = {
     DIRECTORY: ("department_id",), MASTER: ("category_id",),
     LOCAL: ("category_id", "taluka"), FIELDS: ("field_id",),
@@ -89,8 +96,8 @@ def validate_snapshot(version: str, files: Mapping[str, bytes]) -> SnapshotValid
         if len(issues) < MAX_ISSUES:
             issues.append(PolicyIssue(file, row, field, code, message))
 
-    if version not in VERSION_COUNTS:
-        error("snapshot", None, "version", "unsupported_version", "Choose V2, V3 or V4.")
+    if not isinstance(version, str) or not re.fullmatch(VERSION_PATTERN, version):
+        error("snapshot", None, "version", "unsupported_version", "Use a policy version from V2 onward.")
         return SnapshotValidation(version, None, tuple(issues))
     for name in CONFIG_FILES:
         if name not in files:
@@ -117,9 +124,9 @@ def validate_snapshot(version: str, files: Mapping[str, bytes]) -> SnapshotValid
         expected = list(HEADERS[name])
         if name == MASTER:
             expected += ["required_fields"]
-            if version in {"V3", "V4"}:
+            if version != "V2":
                 expected += ["evidence_mode"]
-            if version == "V4":
+            if version not in {"V2", "V3"}:
                 expected += ["escalation_hours"]
         reader = csv.reader(io.StringIO(text, newline=""), strict=True)
         rows = []
@@ -171,7 +178,7 @@ def validate_snapshot(version: str, files: Mapping[str, bytes]) -> SnapshotValid
             result.append((line, row))
         return result
 
-    codes = PolicyCodeSet.for_version(version)
+    codes = PolicyCodeSet.for_version(version if version in VERSION_COUNTS else "V4")
     department_rows = unique(DIRECTORY, ["department_id"])
     category_rows = unique(MASTER, ["category_id"])
     field_rows = unique(FIELDS, ["field_id"])
@@ -183,10 +190,11 @@ def validate_snapshot(version: str, files: Mapping[str, bytes]) -> SnapshotValid
         error(DIRECTORY, None, "department_id", "id_set", "The snapshot must contain exactly D001 through D028.")
     if categories != codes.category_ids:
         error(MASTER, None, "category_id", "id_set", "The snapshot must contain the complete category ID set for its version.")
-    count_categories, count_local, count_fields = VERSION_COUNTS[version]
-    for name, expected in ((DIRECTORY, 28), (MASTER, count_categories), (LOCAL, count_local), (FIELDS, count_fields)):
-        if len(parsed[name]) != expected:
-            error(name, None, None, "row_count", "The row count does not match this complete version snapshot.")
+    if version in VERSION_COUNTS:
+        count_categories, count_local, count_fields = VERSION_COUNTS[version]
+        for name, expected in ((DIRECTORY, 28), (MASTER, count_categories), (LOCAL, count_local), (FIELDS, count_fields)):
+            if len(parsed[name]) != expected:
+                error(name, None, None, "row_count", "The row count does not match this complete version snapshot.")
 
     normalized = {name: [] for name in CONFIG_FILES}
     department_names = {r["department_id"]: r["department_name"] for _, r in department_rows}
@@ -283,6 +291,36 @@ class InvalidStoredSnapshot(ValueError):
     """Stored configuration cannot be verified; never continue with partial rules."""
 
 
+def snapshot_csv(document: dict) -> dict[str, bytes]:
+    version = document["version"]
+    files = {}
+    for name in CONFIG_FILES:
+        headers = list(HEADERS[name])
+        if name == MASTER:
+            headers += ["required_fields"]
+            if version != "V2":
+                headers += ["evidence_mode"]
+            if version not in {"V2", "V3"}:
+                headers += ["escalation_hours"]
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=headers)
+        writer.writeheader()
+        for row in document["files"][name]:
+            # Defaults added by normalization are not extra CSV columns.
+            expected_keys = set(headers) | ({"evidence_mode", "escalation_hours"} if name == MASTER else set())
+            if set(row) != expected_keys:
+                raise ValueError
+            converted = {key: row[key] for key in headers}
+            for key, value in converted.items():
+                if type(value) is bool:
+                    converted[key] = "True" if value else "False"
+                elif key in {"required_fields", "escalation_hours"}:
+                    converted[key] = "|".join(str(part) for part in value)
+            writer.writerow(converted)
+        files[name] = stream.getvalue().encode("utf-8")
+    return files
+
+
 def restore_snapshot(document: dict, checksum: str) -> ValidatedSnapshot:
     """Verify registry JSON using the same complete validator as CSV imports.
 
@@ -291,35 +329,11 @@ def restore_snapshot(document: dict, checksum: str) -> ValidatedSnapshot:
     """
     try:
         version = document["version"]
-        if version not in VERSION_COUNTS or set(document) != {"version", "files"}:
+        if not isinstance(version, str) or not re.fullmatch(VERSION_PATTERN, version) or set(document) != {"version", "files"}:
             raise ValueError
         if set(document["files"]) != set(CONFIG_FILES):
             raise ValueError
-        files = {}
-        for name in CONFIG_FILES:
-            headers = list(HEADERS[name])
-            if name == MASTER:
-                headers += ["required_fields"]
-                if version in {"V3", "V4"}:
-                    headers += ["evidence_mode"]
-                if version == "V4":
-                    headers += ["escalation_hours"]
-            stream = io.StringIO(newline="")
-            writer = csv.DictWriter(stream, fieldnames=headers)
-            writer.writeheader()
-            for row in document["files"][name]:
-                # Defaults added by normalization are not extra CSV columns.
-                expected_keys = set(headers) | ({"evidence_mode", "escalation_hours"} if name == MASTER else set())
-                if set(row) != expected_keys:
-                    raise ValueError
-                converted = {key: row[key] for key in headers}
-                for key, value in converted.items():
-                    if type(value) is bool:
-                        converted[key] = "True" if value else "False"
-                    elif key in {"required_fields", "escalation_hours"}:
-                        converted[key] = "|".join(str(part) for part in value)
-                writer.writerow(converted)
-            files[name] = stream.getvalue().encode("utf-8")
+        files = snapshot_csv(document)
         result = validate_snapshot(version, files)
         if not result.valid:
             raise ValueError

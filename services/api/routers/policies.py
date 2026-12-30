@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import os
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import StringConstraints
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,14 +13,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from domain.incident_desk import central
 from guards.officer_auth import OfficerPrincipal, require_officer
 from nivaran_catalog.policy_snapshots import (
-    CONFIG_FILES, MAX_FILE_BYTES, PolicyIssue, SnapshotValidation, validate_snapshot,
+    CONFIG_FILES, MAX_FILE_BYTES, VERSION_PATTERN, PolicyIssue, SnapshotValidation, next_policy_version,
+    snapshot_csv, validate_snapshot,
 )
 from nivaran_db import policy_store
 from .officer import _connect
 
 router = APIRouter(prefix="/api/officer/policies", tags=["policy snapshots"])
 Principal = Annotated[OfficerPrincipal, Depends(require_officer)]
-Version = Literal["V2", "V3", "V4"]
+Version = Annotated[str, StringConstraints(pattern=VERSION_PATTERN)]
 
 
 def access(principal: OfficerPrincipal, *, write=False):
@@ -47,6 +49,27 @@ async def import_snapshot(p: Principal, version: Version = Form(...), files: lis
         contents = {file.filename: await file.read(MAX_FILE_BYTES + 1) for file in files}
         validation = await run_in_threadpool(validate_snapshot, version, contents)
     return await run_in_threadpool(store_import, validation, p)
+
+
+@router.post("/prepare")
+def prepare_next_policy(p: Principal, files: list[UploadFile] = File(...),
+                        expected_active: str = Form(default="")):
+    access(p, write=True)
+    replacements = {}
+    for file in files:
+        if file.filename not in CONFIG_FILES or file.filename in replacements:
+            raise HTTPException(422, "Supply at most one copy of each recognized configuration CSV.")
+        replacements[file.filename] = file.file.read(MAX_FILE_BYTES + 1)
+    with _connect() as db:
+        db.execute("SELECT 1 FROM policy_active WHERE singleton FOR UPDATE")
+        active = policy_store.current_policy(db)
+        if (active["version"] or "") != expected_active:
+            raise HTTPException(409, "Active policy changed. Refresh before preparing a new version.")
+        version = next_policy_version(active["version"])
+        inherited = snapshot_csv(active["document"]) if active["document"] and int(version[1:]) >= 5 else {}
+        result = policy_store.stage_snapshot(db, validate_snapshot(version, {**inherited, **replacements}), p.user_id)
+    status = {"VALIDATED": 200, "CONFLICT": 409, "REJECTED": 422}[result["outcome"]]
+    return JSONResponse(result, status_code=status)
 
 
 class ActivatePolicy(BaseModel):

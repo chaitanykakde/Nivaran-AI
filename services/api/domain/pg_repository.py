@@ -132,6 +132,26 @@ class PostgresRepository(Repository):
             ext_metadata=meta,
         )
 
+    def account_drafts(self, citizen_id: str) -> list[dict]:
+        with self._conn() as db:
+            return db.execute(
+                """SELECT d.draft_id,d.status,d.updated_at,c.category AS category_label
+                   FROM intake_drafts d LEFT JOIN category_master c USING(category_id)
+                   WHERE d.ext_metadata->>'citizen_id'=%s AND d.channel='WEB' AND d.expires_at>now()
+                     AND d.status NOT IN ('SUBMITTED','EXPIRED','EXPIRED_TEST')
+                   ORDER BY d.updated_at DESC LIMIT 25""", (citizen_id,),
+            ).fetchall()
+
+    def reopen_account_draft(self, citizen_id: str, draft_id: str, token: str) -> DraftRecord | None:
+        with self._conn() as db:
+            row = db.execute(
+                """UPDATE intake_drafts SET stream_token_hash=%s
+                   WHERE draft_id=%s AND ext_metadata->>'citizen_id'=%s AND channel='WEB' AND expires_at>now()
+                     AND status NOT IN ('SUBMITTED','EXPIRED','EXPIRED_TEST') RETURNING *""",
+                (hash_token(token), draft_id, citizen_id),
+            ).fetchone()
+        return self._row_to_draft(row) if row else None
+
     def get_draft(self, draft_id: str) -> DraftRecord | None:
         with self._conn() as c:
             r = c.execute("SELECT * FROM intake_drafts WHERE draft_id=%s", (draft_id,)).fetchone()
@@ -349,10 +369,20 @@ class PostgresRepository(Repository):
                                  ORDER BY delivered_at DESC,notification_id LIMIT 50""",(grievance_id,)).fetchall()
             return result
 
-    def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
+    def list_grievances_by_citizen(self, citizen_id: str, *, limit: int | None = None, offset: int = 0) -> list[GrievanceRecord]:
         with self._conn() as c:
-            rows = c.execute("SELECT g.*,c.sensitive AS current_sensitive,c.identity_hiding AS current_hidden FROM grievances g JOIN category_master c USING(category_id) WHERE citizen_id = %s", (citizen_id,)).fetchall()
+            rows = c.execute(
+                """SELECT g.*, c.sensitive AS current_sensitive, c.identity_hiding AS current_hidden
+                   FROM grievances g JOIN category_master c USING(category_id) WHERE g.citizen_id=%s
+                   ORDER BY g.submitted_at DESC NULLS LAST, g.grievance_id DESC LIMIT %s OFFSET %s""",
+                (citizen_id, limit, offset),
+            ).fetchall()
         return [self._row_to_grievance(row) for row in rows]
+
+    def count_grievances_by_citizen(self, citizen_id: str) -> int:
+        with self._conn() as c:
+            return c.execute("SELECT count(*) AS total FROM grievances WHERE citizen_id=%s",
+                             (citizen_id,)).fetchone()["total"]
 
     def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> bool:
         with self._conn() as c:

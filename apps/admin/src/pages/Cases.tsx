@@ -6,13 +6,13 @@ import { getCases } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { humanStatus } from '../lib/caseStatus'
 import { useReference } from '../lib/reference'
-import { useAuthedQuery } from '../lib/useApi'
+import LoadMore from '../components/LoadMore'
+import { LIST_PAGE_SIZE, usePagedList } from '../lib/usePagedList'
 import { useI18n } from '../i18n'
 import { PageHeader, EmptyState, ErrorState, Spinner } from '../components/common'
 import { HumanStatusBadge } from '../components/badges'
 import { formatDateTime } from '../lib/format'
 
-const PAGE = 50
 const VIEWS = [
   { id: 'all', label: 'All cases' },
   { id: 'open', label: 'Open' },
@@ -31,14 +31,13 @@ export default function Cases() {
   const view = params.get('view') ?? 'all'
   const q = params.get('q') ?? ''
   const department = params.get('department_id') ?? ''
-  const page = Math.max(0, Number(params.get('page') ?? 0) || 0)
   const [debouncedSearch, setDebouncedSearch] = useState(q)
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
-    if (key !== 'page') next.delete('page')
+    next.delete('page')
     setParams(next, { replace: true })
   }
   useEffect(() => {
@@ -46,7 +45,7 @@ export default function Cases() {
     return () => clearTimeout(timer)
   }, [q])
 
-  const query = new URLSearchParams({ view, limit: String(PAGE), offset: String(page * PAGE) })
+  const query = new URLSearchParams({ view, limit: String(LIST_PAGE_SIZE) })
   if (debouncedSearch) query.set('q', debouncedSearch)
   if (central && handling) query.set('handling', handling)
   if (atRisk) query.set('sla_at_risk', 'true')
@@ -55,8 +54,13 @@ export default function Cases() {
     const value = params.get(key)
     if (value) query.set(key, value)
   }
-  const { data, loading, error, refetch } = useAuthedQuery(`cases:${query}`, (tok) => getCases(query.toString(), tok))
-  const total = data?.total ?? 0
+  const paged = usePagedList(`cases:${query}`, async (token, offset) => {
+    const params = new URLSearchParams(query)
+    params.set('offset', String(offset))
+    const result = await getCases(params.toString(), token)
+    return { rows: result.cases, total: result.total, meta: undefined }
+  }, row => row.grievance_id)
+  const { rows, error, loading, refresh } = paged
 
   return (
     <div className="space-y-5">
@@ -140,15 +144,15 @@ export default function Cases() {
 
       </div>
 
-      {error && !data ? (
-        <ErrorState title={error} onRetry={refetch} />
-      ) : loading && !data ? (
+      {error && !rows.length ? (
+        <ErrorState title={error} onRetry={refresh} />
+      ) : loading && !rows.length ? (
         <Spinner label={t.common.loading} />
-      ) : !data?.cases.length ? (
+      ) : !rows.length ? (
         <EmptyState title={t.common.noResults} />
       ) : (
         <ul className="card divide-y divide-zinc-100 overflow-hidden dark:divide-zinc-800">
-          {data.cases.map((c) => (
+          {rows.map((c) => (
             <li key={c.grievance_id}>
               <Link
                 to={`/grievances/${c.grievance_id}`}
@@ -194,17 +198,7 @@ export default function Cases() {
         </ul>
       )}
 
-      {total > PAGE && (
-        <div className="flex items-center justify-between text-xs text-zinc-500">
-          <button className="btn-ghost" disabled={page === 0} onClick={() => set('page', String(page - 1))}>
-            Previous
-          </button>
-          {page * PAGE + 1}–{Math.min(total, (page + 1) * PAGE)} of {total}
-          <button className="btn-ghost" disabled={(page + 1) * PAGE >= total} onClick={() => set('page', String(page + 1))}>
-            Next
-          </button>
-        </div>
-      )}
+      <LoadMore shown={rows.length} total={paged.total} loading={loading} more={paged.more} error={rows.length ? error : undefined}/>
     </div>
   )
 }

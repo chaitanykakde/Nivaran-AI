@@ -35,6 +35,10 @@ class OfficerPrincipal:
         return self.role == "RESOLVING_OFFICER"
 
     @property
+    def can_review_protected_cases(self) -> bool:
+        return self.is_resolving_officer or self.can_view_sensitive
+
+    @property
     def is_read_only(self) -> bool:
         return self.role == "SUPER_ADMIN_READONLY"
 

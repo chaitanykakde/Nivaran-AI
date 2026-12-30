@@ -26,11 +26,18 @@ def scope(db, gid, p):
     protected = db.execute(
                      'SELECT sensitive OR identity_hiding AS protected FROM category_master WHERE category_id=%s',
                      (row['category_id'],)).fetchone()['protected']
-    if (row['sensitive'] or row['identity_hiding'] or protected) and not p.can_view_sensitive:
+    if (row['sensitive'] or row['identity_hiding'] or protected) and not p.can_review_protected_cases:
         raise HTTPException(403,'Protected report access required')
-    if p.role == 'OFFICER' and (row['responsible_department_id'] != p.department_id or
-        (p.taluka_scope and row['taluka_id'] != p.taluka_scope)):
-        raise HTTPException(403,'Outside department or taluka scope')
+    if p.role == 'OFFICER':
+        in_dept = row['responsible_department_id'] == p.department_id
+        if not in_dept and row.get('incident_id'):
+            in_dept = bool(db.execute(
+                """SELECT 1 FROM incident_work_orders
+                   WHERE incident_id=%s AND department_id=%s AND status<>'RETURNED' LIMIT 1""",
+                (row['incident_id'], p.department_id),
+            ).fetchone())
+        if not in_dept or (p.taluka_scope and row['taluka_id'] != p.taluka_scope):
+            raise HTTPException(403,'Outside department or taluka scope')
     return row
 
 
@@ -43,21 +50,24 @@ def owners(p: P):
 
 
 @router.get('/notifications')
-def notifications(p: P, limit: int = Query(50,ge=1,le=100)):
+def notifications(p: P, limit: int = Query(50,ge=1,le=100), offset: int = Query(0, ge=0)):
     access(p)
     with _connect(readonly=True) as db:
-        rows = db.execute("""SELECT n.*,g.taluka_id FROM escalation_notifications n
+        rows = db.execute("""SELECT n.*,g.taluka_id,count(*) OVER () AS total FROM escalation_notifications n
                       JOIN grievances g USING(grievance_id) JOIN category_master c ON c.category_id=g.category_id
                       WHERE n.audience='OFFICER' AND (NOT(g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding) OR %s)
                       AND (%s OR (n.level=%s AND n.kind<>'INTERVENTION_REQUIRED' AND n.department_id=%s AND g.responsible_department_id=%s
                            AND (%s::text IS NULL OR g.taluka_id=%s)))
-                      ORDER BY n.delivered_at DESC,n.notification_id LIMIT %s""",
-                      (p.can_view_sensitive,p.role != 'OFFICER',p.department_level,p.department_id,p.department_id,p.taluka_scope,p.taluka_scope,limit)).fetchall()
-        return {'notifications':rows}
+                      ORDER BY n.delivered_at DESC,n.notification_id LIMIT %s OFFSET %s""",
+                      (p.can_review_protected_cases,p.role != 'OFFICER',p.department_level,p.department_id,p.department_id,p.taluka_scope,p.taluka_scope,limit,offset)).fetchall()
+    total = rows[0]["total"] if rows else offset
+    for row in rows:
+        row.pop("total")
+    return {"notifications": rows, "total": total}
 
 
 @router.get('/delivery-status')
-def delivery_status(p: P):
+def delivery_status(p: P, pending_only: bool = False):
     access(p)
     central(p)
     with _connect(readonly=True) as db:
@@ -65,18 +75,18 @@ def delivery_status(p: P):
                            x.grievance_id,x.kind,x.to_level FROM outbox_events o
                            JOIN escalation_events x ON x.event_id::text=o.payload->>'event_id'
                            JOIN grievances g ON g.grievance_id=x.grievance_id JOIN category_master c ON c.category_id=g.category_id
-                           WHERE o.event_type='ESCALATION_NOTIFY'
+                           WHERE o.event_type='ESCALATION_NOTIFY' AND (NOT %s OR o.status<>'SENT')
                              AND (NOT(g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding) OR %s)
-                           ORDER BY o.created_at DESC LIMIT 100""",(p.can_view_sensitive,)).fetchall()}
+                           ORDER BY o.created_at DESC LIMIT 100""",(pending_only,p.can_review_protected_cases,)).fetchall()}
 
 
 @router.get('/sla-notifications')
-def sla_notifications(p: P, limit: int = Query(50, ge=1, le=100)):
+def sla_notifications(p: P, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     access(p)
     with _connect(readonly=True) as db:
         rows = db.execute(
             """SELECT n.event_id,n.work_order_id,n.tier,n.due_at,n.recorded_at,
-                      i.incident_code,n.department_id,n.audience_key
+                      i.incident_code,n.department_id,n.audience_key,count(*) OVER () AS total
                FROM sla_notifications n JOIN incident_work_orders w ON w.id=n.work_order_id
                JOIN incidents i ON i.incident_id=n.incident_id
                WHERE n.disposition='DELIVERED' AND n.due_at=w.due_at
@@ -89,15 +99,18 @@ def sla_notifications(p: P, limit: int = Query(50, ge=1, le=100)):
                      (SELECT 1 FROM grievances g JOIN category_master c USING(category_id)
                       WHERE g.incident_id=i.incident_id AND
                       (g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding))))
-               ORDER BY n.recorded_at DESC,n.event_id LIMIT %s""",
+               ORDER BY n.recorded_at DESC,n.event_id LIMIT %s OFFSET %s""",
             (p.role != 'OFFICER',p.department_id,p.department_id,p.taluka_scope,
-             p.taluka_scope,p.can_view_sensitive,limit),
+             p.taluka_scope,p.can_review_protected_cases,limit,offset),
         ).fetchall()
-        return {'reminders':rows}
+    total = rows[0]["total"] if rows else offset
+    for row in rows:
+        row.pop("total")
+    return {"reminders": rows, "total": total}
 
 
 @router.get('/sla-delivery-status')
-def sla_delivery_status(p: P):
+def sla_delivery_status(p: P, pending_only: bool = False):
     access(p)
     central(p)
     with _connect(readonly=True) as db:
@@ -107,21 +120,25 @@ def sla_delivery_status(p: P):
                JOIN incident_work_orders w ON w.id::text=o.payload->>'work_order_id'
                JOIN incidents i ON i.incident_id=w.incident_id
                WHERE o.event_type IN ('SLA_DEPT_REMINDER','SLA_CENTRAL_ESCALATION')
+                 AND (NOT %s OR o.status<>'SENT')
                  AND (%s OR (NOT i.is_private_isolated AND NOT EXISTS
                      (SELECT 1 FROM grievances g JOIN category_master c USING(category_id)
                       WHERE g.incident_id=i.incident_id AND
                       (g.sensitive OR g.identity_hiding OR c.sensitive OR c.identity_hiding))))
                ORDER BY (o.status<>'SENT') DESC,o.created_at DESC LIMIT 100""",
-            (p.can_view_sensitive,),
+            (pending_only,p.can_review_protected_cases,),
         ).fetchall()}
 
 
 @router.get('/{grievance_id}')
 def timeline(grievance_id: str, p: P):
     access(p)
-    with _connect(readonly=True) as db:
-        scope(db,grievance_id,p)
+    with _connect() as db:
+        row = scope(db,grievance_id,p)
         result = escalation.snapshot(db,grievance_id)
+        if not result:
+            escalation.sync_case(db,row)
+            result = escalation.snapshot(db,grievance_id)
         if not result:
             raise HTTPException(404,'Ownership is not initialized for this report')
         return result

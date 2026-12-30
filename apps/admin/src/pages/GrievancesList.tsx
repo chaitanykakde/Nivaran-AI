@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Search, SlidersHorizontal, X, ChevronDown, Lock, RefreshCw, Camera } from 'lucide-react'
 import clsx from 'clsx'
 import { useReference } from '../lib/reference'
-import { useAuthedQuery } from '../lib/useApi'
+import LoadMore from '../components/LoadMore'
+import { LIST_PAGE_SIZE, usePagedList } from '../lib/usePagedList'
 import { getDirectGrievances } from '../lib/api'
 import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState } from '../components/common'
@@ -26,7 +27,6 @@ export default function GrievancesList() {
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState(false)
   // Human queue + protected + every open AI Agent Lane case.
-  const { data, loading, error, refetch } = useAuthedQuery('direct-grievances', getDirectGrievances)
 
   const q = params.get('q') ?? ''
   const lane = params.get('lane') ?? ''
@@ -44,41 +44,27 @@ export default function GrievancesList() {
   }
   const clearAll = () => setParams(new URLSearchParams(), { replace: true })
 
-  const laneCounts = useMemo(() => {
-    const all = data?.grievances ?? []
-    return {
-      all: all.length,
-      human: all.filter((g) => g.routing_lane === 'HUMAN_QUEUE').length,
-      ai: all.filter((g) => g.routing_lane === 'AI_LANE').length,
-      proof: all.filter((g) => (g.dispute_count ?? 0) >= 1).length,
-    }
-  }, [data])
-
-  const rows = useMemo(() => {
-    const all = data?.grievances ?? []
-    const needle = q.trim().replace(/^#+/, '').toLowerCase()
-    return all.filter((g) => {
-      if (lane === 'HUMAN_QUEUE' && g.routing_lane !== 'HUMAN_QUEUE') return false
-      if (lane === 'AI_LANE' && g.routing_lane !== 'AI_LANE') return false
-      if (lane === 'PROOF_REQUIRED' && (g.dispute_count ?? 0) < 1) return false
-      if (status && g.status !== status) return false
-      if (category && g.category_id !== category) return false
-      if (taluka && g.taluka_id !== taluka) return false
-      if (sensitiveOnly && !g.sensitive) return false
-      if (hiddenOnly && !g.identity_hiding) return false
-      if (needle) {
-        const hay = [
-          g.grievance_id, g.incident_code, catLabel(g.category_id), deptName(g.responsible_department_id),
-          talukaName(g.taluka_id), g.category_id, g.reason_code, g.routing_lane, g.assigned_officer,
-        ].filter(Boolean).join(' ').toLowerCase()
-        if (!hay.includes(needle)) return false
-      }
-      return true
-    })
-  }, [data, q, lane, status, category, taluka, sensitiveOnly, hiddenOnly, catLabel, deptName, talukaName])
-
+  const [debounced, setDebounced] = useState(q)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(q), 300)
+    return () => window.clearTimeout(timer)
+  }, [q])
+  const filters = new URLSearchParams(params)
+  filters.delete('q')
+  const paged = usePagedList(`grievances:${filters}:${debounced}`, async (token, offset) => {
+    const query = new URLSearchParams(params)
+    query.delete('q')
+    if (debounced) query.set('q', debounced)
+    query.set('include_ai','true')
+    query.set('limit', String(LIST_PAGE_SIZE))
+    query.set('offset', String(offset))
+    const result = await getDirectGrievances(token, query)
+    return { rows: result.grievances, total: result.total, meta: result }
+  }, row => row.grievance_id)
+  const { rows, loading, error, refresh: refetch } = paged
+  const laneCounts = paged.meta ?? { all: 0, human: 0, ai: 0, proof: 0 }
   const activeCount = [status, category, taluka, sensitiveOnly, hiddenOnly].filter(Boolean).length
-  const total = data?.grievances.length ?? 0
+  const total = paged.total ?? 0
 
   const header = (
     <PageHeader
@@ -92,23 +78,6 @@ export default function GrievancesList() {
       }
     />
   )
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-5">
-        {header}
-        <Spinner label={t.common.loading} />
-      </div>
-    )
-  }
-  if (error && !data) {
-    return (
-      <div className="space-y-5">
-        {header}
-        <ErrorState title={t.live.errorTitle} message={error} onRetry={refetch} retryLabel={t.live.retry} />
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-5">
@@ -146,6 +115,7 @@ export default function GrievancesList() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
             <input
               value={q}
+              maxLength={100}
               onChange={(e) => setParam('q', e.target.value || null)}
               placeholder={t.topbar.searchPlaceholder}
               className="input w-full pl-9"
@@ -261,8 +231,11 @@ export default function GrievancesList() {
             </tbody>
           </table>
         </div>
-        {rows.length === 0 && <EmptyState title={t.live.noDirectCases} hint={t.common.noResultsHint} />}
+        {!rows.length && (error ? <ErrorState title={error} onRetry={refetch}/> :
+          loading ? <Spinner label={t.common.loading}/> :
+            <EmptyState title={t.live.noDirectCases} hint={t.common.noResultsHint}/>)}
       </div>
+      <LoadMore shown={rows.length} total={paged.total} loading={loading} more={paged.more} error={rows.length ? error : undefined}/>
     </div>
   )
 }

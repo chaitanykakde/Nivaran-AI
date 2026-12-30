@@ -60,6 +60,7 @@ def api(monkeypatch):
             db.execute("""
                 CREATE TABLE category_master(category_id text PRIMARY KEY,sensitive bool,identity_hiding bool);
                 INSERT INTO category_master VALUES ('C003',false,false),('C010',true,true);
+                ALTER TABLE category_master ADD COLUMN responsible_department_id text DEFAULT 'D002';
                 ALTER TABLE category_master ADD COLUMN auto_resolution_allowed bool NOT NULL DEFAULT true;
                 CREATE TABLE talukas(taluka_id text,taluka_name text);
                 INSERT INTO talukas VALUES ('T01','Nanded');
@@ -79,7 +80,7 @@ def api(monkeypatch):
                    needs_location_triage bool DEFAULT false,solver_path text,human_review bool,
                    resolution_text text,resolution_actor text,resolved_at timestamptz,
                    citizen_feedback text NOT NULL DEFAULT 'NONE');
-                CREATE TABLE grievance_attachments(grievance_id text,kind text);
+                CREATE TABLE grievance_attachments(grievance_id text,kind text,id uuid DEFAULT gen_random_uuid(),uploaded_at timestamptz DEFAULT now());
                 CREATE TABLE audit_logs(id bigint GENERATED ALWAYS AS IDENTITY,actor text,actor_type text,
                    actor_id text,action text,draft_id uuid,grievance_id text,incident_id uuid,reason_code text,
                    metadata jsonb,model_meta jsonb,created_at timestamptz DEFAULT now());
@@ -239,6 +240,24 @@ def test_hackathon_mode_lists_all_filed_statuses_without_publishing_history(api,
     assert client.get(base+PRIVATE).status_code == 404
     assert all(item["id"] != PRIVATE for item in client.get(base+"recent").json()["cases"])
 
+
+
+def test_evaluator_demo_directory_paginates_without_expanding_public_logs(api, monkeypatch):
+    client, _ = api
+    base = "/api/public/telemetry/"
+    monkeypatch.setenv("NIVARAN_EVALUATOR_ALL_TEST_CASES", "1")
+    all_cases = client.get(base + "recent").json()
+    assert all_cases["total"] == len(all_cases["cases"]) == 4
+    pages = [client.get(base + "recent", params={"limit": 1, "offset": n}).json()
+             for n in range(all_cases["total"])]
+    assert [page["cases"][0]["id"] for page in pages] == [case["id"] for case in all_cases["cases"]]
+    assert client.get(base + PRIVATE).status_code == 200
+    assert client.get("/api/public/ai-logs/" + PRIVATE).status_code == 404
+    alias = next(case["id"] for case in all_cases["cases"] if case["shielded"])
+    replay = client.get(base + alias).json()
+    assert replay["events"] and replay["case"]["next_actor"] == "ADDRESSAL"
+    assert LOCKED not in str(replay) and PII not in str(replay)
+    assert client.get(base + LOCKED).status_code == 404
 
 
 def test_unmask_switch_opens_protected_cases_only_in_test_mode(api, monkeypatch):

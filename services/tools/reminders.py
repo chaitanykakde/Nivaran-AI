@@ -14,6 +14,7 @@ def scan(db, *, now=None, limit=100):
         rows = c.execute("""SELECT draft_id,status,citizen_activity_at,
                     privacy_mode='MASKED_RELAY' OR urgency='CRITICAL' AS urgent
                     FROM intake_drafts d WHERE NOT EXISTS (SELECT 1 FROM draft_reminders r WHERE r.draft_id=d.draft_id AND r.stage=d.status AND r.activity_at=d.citizen_activity_at) AND status IN ('NEEDS_INFO','AWAITING_CONFIRM')
+                    AND d.channel='WEB' AND nullif(d.ext_metadata->>'citizen_id','') IS NOT NULL
                     AND expires_at>COALESCE(%s,now())
                     AND citizen_activity_at<=COALESCE(%s,now())-interval '1 hour'
                     ORDER BY citizen_activity_at LIMIT %s FOR UPDATE SKIP LOCKED""",(now,now,limit)).fetchall()

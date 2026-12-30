@@ -1,41 +1,34 @@
-"""Derive the repair evidence requirement from the current incident members."""
+"""Evidence requirements for pending incident work."""
 
 
-def proof_context(db, incident_id):
-    context = db.execute(
-        """SELECT max(g.disputed_at) AS disputed_at,
-                  COALESCE(bool_or(EXISTS (
-                      SELECT 1 FROM grievance_attachments a
-                      WHERE a.grievance_id=g.grievance_id AND a.kind='citizen'
-                  )), false) AS has_before
-           FROM grievances g WHERE g.incident_id=%s AND NOT g.is_historical""",
-        (incident_id,),
-    ).fetchone()
-    from nivaran_catalog.live_policy import enabled, current
-    if enabled():
-        engine = current(db,lock=True)
-        if engine:
-            row = db.execute("""SELECT bool_or(ext_metadata->'policy_decision'->>'evidence_mode'='before_after') paired,
-                             bool_and(ext_metadata->'policy_decision'->>'evidence_mode'='officer_note') documented
-                             FROM grievances WHERE incident_id=%s AND NOT is_historical""",(incident_id,)).fetchone()
-            context = dict(context)
-            context["evidence_mode"] = "before_after" if row["paired"] else "officer_note" if row["documented"] else "original"
-    return context
+def before_photos(db, incident_id, order=None):
+    # Citizen attachments belong to a grievance, not an individual task. For a
+    # joint order pair them with the recorded primary department of that grievance.
+    department = order["department_id"] if order and order.get("joint_work_order_id") else None
+    order_start = (order.get("work_order_created_at") or order.get("created_at")) if order else None
+    return db.execute(
+        """SELECT a.* FROM grievance_attachments a JOIN grievances g USING(grievance_id)
+           JOIN category_master c ON c.category_id=g.category_id
+           WHERE g.incident_id=%s AND NOT g.is_historical AND a.kind='citizen'
+             AND (%s::timestamptz IS NULL OR g.submitted_at<=%s)
+             AND (%s::text IS NULL OR COALESCE(
+                 NULLIF(g.ext_metadata->'policy_decision'->>'department_id','D020'),
+                 NULLIF(g.responsible_department_id,'D020'), c.responsible_department_id)=%s)
+           ORDER BY a.uploaded_at DESC,a.id""",
+        (incident_id, order_start, order_start, department, department),
+    ).fetchall()
+
+
+def proof_context(db, incident_id, order=None):
+    dispute = db.execute(
+        """SELECT max(disputed_at) AS disputed_at FROM grievances
+           WHERE incident_id=%s AND NOT is_historical""", (incident_id,),
+    ).fetchone()["disputed_at"]
+    return {"disputed_at": dispute, "has_before": bool(before_photos(db, incident_id, order))}
 
 
 def requires_proof(context):
-    if context.get("evidence_mode") == "before_after":
-        return True
-    if context.get("evidence_mode") == "officer_note":
-        return bool(context["disputed_at"])
     return bool(context["has_before"] or context["disputed_at"])
-
-
-def requires_visual_checklist(brief, department_id):
-    if not brief or not brief.get("requires_visual_proof"):
-        return False
-    return any(item["evidence_kind"] == "VISUAL"
-               for item in brief["department_checklists"].get(department_id, []))
 
 
 def verification_brief(db, incident_id, work_round):

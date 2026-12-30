@@ -17,7 +17,7 @@ from domain.officer_contacts import order_contacts
 from guards.officer_auth import OfficerPrincipal, require_officer
 from security import scrub_text
 from services.tools.proof_policy import (available_proof, proof_context, requires_proof,
-                                         requires_visual_checklist, verification_brief)
+                                         verification_brief)
 from services.tools.handoffs import HANDOFF
 from .officer import _connect
 
@@ -41,9 +41,10 @@ class Dispatch(BaseModel):
 
 
 class JointDispatch(BaseModel):
-    departments: list[str] = Field(min_length=2, max_length=20)
+    departments: list[str] = Field(min_length=1, max_length=20)
     instructions: Note
     proof_required: bool = True
+    department_instructions: dict[str, Note] = Field(default_factory=dict, max_length=20)
 
 
 class Transfer(Reason):
@@ -122,7 +123,7 @@ JOIN LATERAL (
            bool_or(status IN ('DISPUTED','REOPENED') OR routing_reason_code='DISPUTE_REOPEN') AS disputed,
            bool_or(needs_location_triage OR taluka_id IS NULL) AS unmapped,
            (array_agg(priority ORDER BY array_position(ARRAY['CRITICAL','HIGH','MEDIUM','LOW'],priority::text)))[1] AS priority,
-           jsonb_agg(jsonb_build_object('grievance_id',grievance_id,'status',status) ORDER BY submitted_at DESC,grievance_id DESC) AS receipts,
+           jsonb_agg(jsonb_build_object('grievance_id',grievance_id,'status',status,'submitted_at',submitted_at) ORDER BY submitted_at DESC,grievance_id DESC) AS receipts,
            max(submitted_at) AS latest_submitted_at,
            CASE WHEN bool_or(status IN ('DISPUTED','REOPENED') OR routing_reason_code='DISPUTE_REOPEN') THEN 'DISPUTED'
                 WHEN bool_and(citizen_feedback='SATISFIED') THEN 'CONFIRMED' ELSE 'PENDING' END AS citizen_outcome,
@@ -137,25 +138,157 @@ LEFT JOIN LATERAL (
 """ + HANDOFF
 
 
+@router.get("/api/officer/urgent-drafts")
+def urgent_drafts(p: P):
+    desk.central(p)
+    with _connect(readonly=True) as db:
+        rows = db.execute("""
+            SELECT d.draft_id, d.status, d.urgency, d.citizen_activity_at,
+                   EXISTS (SELECT 1 FROM draft_reminders r WHERE r.draft_id=d.draft_id
+                           AND r.activity_at=d.citizen_activity_at AND r.delivered_at IS NOT NULL) AS reminded
+            FROM intake_drafts d
+            WHERE d.channel='WEB' AND nullif(d.ext_metadata->>'citizen_id','') IS NOT NULL
+              AND d.status IN ('NEEDS_INFO','AWAITING_CONFIRM') AND d.expires_at>now()
+              AND (d.privacy_mode='MASKED_RELAY' OR d.urgency='CRITICAL')
+              AND d.citizen_activity_at<=now()-interval '1 hour'
+            ORDER BY d.citizen_activity_at LIMIT 50
+        """).fetchall()
+    return {"drafts":rows}
+
+
+@router.get("/api/officer/hotspots")
+def recurring_hotspots(p: P, limit: int = Query(100, ge=1, le=100), offset: int = Query(0, ge=0)):
+    desk.central(p)
+    from domain.location_geo import TALUKA_CENTROIDS
+
+    with _connect(readonly=True) as db:
+        rows = db.execute("""
+            SELECT i.incident_code, c.category, t.taluka_name, i.recurrence_count, count(*) OVER () AS total,
+                   i.enrichment_snapshot->>'recurrence_uncertainty' AS uncertainty,
+                   place.locality, place.latitude, place.longitude,
+                   COALESCE(history.cases, '[]'::jsonb) AS cases
+            FROM incidents i
+            JOIN category_master c USING(category_id)
+            LEFT JOIN talukas t USING(taluka_id)
+            JOIN LATERAL (
+                SELECT min(g.broad_location_locality) AS locality,
+                       round(avg(g.latitude)::numeric, 2)::float AS latitude,
+                       round(avg(g.longitude)::numeric, 2)::float AS longitude
+                FROM grievances g WHERE g.incident_id=i.incident_id AND NOT g.is_historical
+            ) place ON true
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(jsonb_build_object('incident_code', prior.incident_code,
+                    'resolved_at', prior.resolved_at, 'locality', citation->>'locality')
+                    ORDER BY prior.resolved_at DESC) AS cases
+                FROM jsonb_array_elements(COALESCE(i.enrichment_snapshot->'recurrence_evidence','[]'::jsonb)) citation
+                JOIN incidents prior ON prior.incident_code=citation->>'incident_code'
+                WHERE NOT prior.is_private_isolated AND NOT EXISTS (
+                    SELECT 1 FROM grievances g WHERE g.incident_id=prior.incident_id
+                    AND (g.sensitive OR g.identity_hiding OR g.precedent_excluded)
+                )
+            ) history ON true
+            WHERE i.is_chronic_hotspot AND NOT i.is_private_isolated
+              AND NOT (c.sensitive OR c.identity_hiding)
+              AND NOT EXISTS (
+                SELECT 1 FROM grievances g WHERE g.incident_id=i.incident_id
+                  AND (g.sensitive OR g.identity_hiding OR g.precedent_excluded)
+              )
+            ORDER BY i.enriched_at DESC NULLS LAST, i.incident_code DESC LIMIT %s OFFSET %s
+        """, (limit, offset)).fetchall()
+    for row in rows:
+        if row["latitude"] is None or row["longitude"] is None:
+            row["latitude"], row["longitude"] = TALUKA_CENTROIDS.get(row["taluka_name"], (None, None))
+            row["map_precision"] = "Taluka center" if row["latitude"] is not None else None
+        else:
+            row["map_precision"] = "Approximate area"
+    total = rows[0]["total"] if rows else offset
+    for row in rows:
+        row.pop("total")
+    return {"hotspots": rows, "total": total}
+
+
+@router.get("/api/officer/hotspots/most-reported")
+def most_reported_open_incidents(p: P, limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0)):
+    desk.central(p)
+    with _connect(readonly=True) as db:
+        rows = db.execute("""
+            WITH ranked AS (
+                SELECT i.incident_id, i.incident_code, i.status, c.category, t.taluka_name,
+                       count(*) AS complaint_count, count(*) OVER () AS total, max(g.submitted_at) AS latest_report_at,
+                       min(nullif(trim(g.broad_location_locality), '')) AS locality,
+                       jsonb_agg(jsonb_build_object('grievance_id', g.grievance_id,
+                           'submitted_at', g.submitted_at)
+                           ORDER BY g.submitted_at DESC, g.grievance_id DESC) AS complaints
+                FROM incidents i
+                JOIN category_master c USING (category_id)
+                LEFT JOIN talukas t USING (taluka_id)
+                JOIN grievances g ON g.incident_id=i.incident_id AND NOT g.is_historical
+                WHERE i.status NOT IN ('RESOLVED', 'RESOLVED_PENDING_ACK', 'CLOSED')
+                  AND NOT i.provisional AND NOT i.is_private_isolated
+                  AND NOT (c.sensitive OR c.identity_hiding)
+                GROUP BY i.incident_id, c.category, t.taluka_name
+                HAVING count(*) >= 2 AND NOT bool_or(g.sensitive OR g.identity_hiding
+                    OR g.precedent_excluded OR g.anon_relay_token IS NOT NULL)
+                ORDER BY complaint_count DESC, latest_report_at DESC, i.incident_code DESC
+                LIMIT %s OFFSET %s
+            )
+            SELECT r.incident_code, r.status, r.category, r.taluka_name, r.locality,
+                   r.complaint_count, r.latest_report_at, r.complaints, r.total,
+                   pin.latitude, pin.longitude
+            FROM ranked r
+            LEFT JOIN LATERAL (
+                SELECT round(g.latitude::numeric, 3)::float AS latitude,
+                       round(g.longitude::numeric, 3)::float AS longitude
+                FROM grievances g
+                WHERE g.incident_id=r.incident_id AND NOT g.is_historical
+                  AND g.latitude BETWEEN -90 AND 90 AND g.longitude BETWEEN -180 AND 180
+                ORDER BY g.submitted_at, g.grievance_id LIMIT 1
+            ) pin ON true
+            ORDER BY r.complaint_count DESC, r.latest_report_at DESC, r.incident_code DESC
+        """, (limit, offset)).fetchall()
+    total = rows[0]["total"] if rows else offset
+    for row in rows:
+        row.pop("total")
+    return {"incidents": rows, "total": total}
+
+
+_QUEUE_SCOPES = {
+    "human-queue": "routing_lane='HUMAN_QUEUE' AND (protected OR NOT disputed) AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
+    "ai-handled": "routing_lane='AI_LANE'",
+    "sensitive-disputes": "routing_lane='HUMAN_QUEUE' AND (protected OR disputed)",
+    "sla-watchlist": "(handoff_delayed OR sla_risk<>'ON_TRACK') AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
+    "joint-orders": "joint_work_order",
+    "pending-intake": "routing_lane IS NULL AND provisional",
+}
+
+
+@router.get("/api/officer/desk-summary")
+def desk_summary(p: P):
+    desk.central(p)
+    human = _QUEUE_SCOPES["human-queue"]
+    protected = _QUEUE_SCOPES["sensitive-disputes"]
+    sla = _QUEUE_SCOPES["sla-watchlist"]
+    with _connect(readonly=True) as db:
+        return db.execute(
+            f"""SELECT count(*) FILTER (WHERE {human}) AS human,
+                count(*) FILTER (WHERE {human} AND status='READY_FOR_CENTRAL_APPROVAL') AS ready,
+                count(*) FILTER (WHERE {protected}) AS protected,
+                count(*) FILTER (WHERE {sla} AND (%s OR NOT protected)) AS sla
+                FROM ({_INCIDENTS}) q""", (p.can_review_protected_cases,),
+        ).fetchone()
+
+
 @router.get("/api/officer/incidents/{queue}", include_in_schema=False)
 def queue_or_detail(
     queue: str, p: P, department_id: str | None = None, priority: str | None = None,
     status: str | None = None, unmapped_only: bool = False, search: str = Query("", max_length=100),
     limit: int = Query(100, ge=1, le=200), sort: Literal["newest", "deadline"] | None = None,
-    review_summary: bool = False,
+    review_summary: bool = False, offset: int = Query(0, ge=0),
 ):
     desk.central(p)
-    scopes = {
-        "human-queue": "routing_lane='HUMAN_QUEUE' AND NOT protected AND NOT disputed AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
-        "ai-handled": "routing_lane='AI_LANE'",
-        "sensitive-disputes": "routing_lane='HUMAN_QUEUE' AND (protected OR disputed)",
-        "sla-watchlist": "(handoff_delayed OR sla_risk<>'ON_TRACK') AND status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')",
-        "joint-orders": "joint_work_order",
-        "pending-intake": "routing_lane IS NULL AND provisional",
-    }
     with _connect() as db:
-        if queue not in scopes:
-            if review_summary and not p.can_view_sensitive:
+        if queue not in _QUEUE_SCOPES:
+            if review_summary and not p.can_review_protected_cases:
                 i = desk.incident(db, queue)
                 if desk.protected(db, i):
                     safe = db.execute("SELECT * FROM (" + _INCIDENTS + ") q WHERE incident_id=%s",
@@ -164,8 +297,8 @@ def queue_or_detail(
                             "precedents": [], "orders": [], "audit": [], "restricted_review": True}
             i = desk.central_incident(db, queue, p)
             return detail(db, i)
-        filters = [scopes[queue], "(%s OR NOT protected)"]
-        params = [p.can_view_sensitive or queue == "sensitive-disputes"]
+        filters = [_QUEUE_SCOPES[queue], "(%s OR NOT protected)"]
+        params = [p.can_review_protected_cases or queue in {"human-queue", "sensitive-disputes"}]
         for column, value in (("department_id", department_id), ("priority", priority), ("status", status)):
             if value:
                 filters.append(f"{column}=%s")
@@ -180,7 +313,7 @@ def queue_or_detail(
                   AND (g.grievance_id ILIKE %s OR t.taluka_name ILIKE %s
                        OR g.broad_location_locality ILIKE %s OR g.nearby_landmark ILIKE %s)
             ))""")
-            if not p.can_view_sensitive:
+            if not p.can_review_protected_cases:
                 filters[-1] = """(incident_code ILIKE %s OR EXISTS (
                     SELECT 1 FROM grievances g WHERE g.incident_id=queue.incident_id
                     AND NOT g.is_historical AND g.grievance_id ILIKE %s))"""
@@ -190,9 +323,19 @@ def queue_or_detail(
         order = "latest_submitted_at DESC NULLS LAST,incident_code DESC"
         if sort == "deadline" or (sort is None and queue == "sla-watchlist"):
             order = "sla_deadline NULLS LAST," + order
+        filtered = " FROM (" + _INCIDENTS + ") queue WHERE " + " AND ".join(filters)
+        summary = db.execute(
+            """SELECT count(*) AS total,
+               min(sla_deadline) FILTER (WHERE status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED')) AS next_due,
+               count(*) FILTER (WHERE status NOT IN ('RESOLVED','RESOLVED_PENDING_ACK','CLOSED') AND sla_deadline<now()) AS overdue,
+               count(*) FILTER (WHERE sla_risk='BREACHED') AS breached,
+               count(*) FILTER (WHERE sla_risk='CRITICAL') AS critical,
+               count(*) FILTER (WHERE sla_risk='HIGH_RISK') AS high_risk,
+               count(*) FILTER (WHERE sla_risk='WATCH') AS watch""" + filtered, params,
+        ).fetchone()
         rows = db.execute(
-            "SELECT * FROM (" + _INCIDENTS + ") queue WHERE " + " AND ".join(filters)
-            + " ORDER BY " + order + " LIMIT %s", (*params, limit),
+            "SELECT *" + filtered + " ORDER BY " + order + " LIMIT %s OFFSET %s",
+            (*params, limit, offset),
         ).fetchall()
         for row in rows:
             if queue == "ai-handled":
@@ -204,8 +347,8 @@ def queue_or_detail(
                 ).fetchall()
             if queue == "joint-orders":
                 row["work_orders"] = desk.work_orders(db, row["incident_id"], row["work_round"])
-        return {"incidents": [protected_summary(row) if row["protected"] and not p.can_view_sensitive
-                              else row for row in rows]}
+        return {"incidents": [protected_summary(row) if row["protected"] and not p.can_review_protected_cases
+                              else row for row in rows], **summary}
 
 
 def protected_summary(row):
@@ -323,8 +466,26 @@ def detail(db, i, *, order=None):
            ORDER BY link.created_at DESC LIMIT 50""", (iid, iid, iid),
     ).fetchall()
     direct = not order and desk.can_resolve_directly(i, orders)
+    suggestions = []
+    if not order:
+        from services.tools.agent_policy_context import effective_catalog
+
+        categories = db.execute(
+            """SELECT category_id,secondary_category_ids,broad_location_taluka,submitted_at
+               FROM grievances WHERE incident_id=%s AND NOT is_historical""", (iid,),
+        ).fetchall()
+        effective = effective_catalog(db, categories)
+        if effective is None:
+            ids = {category for member in categories
+                   for category in (member["category_id"], *(member["secondary_category_ids"] or []))}
+            effective = db.execute(
+                "SELECT responsible_department_id AS department_id FROM category_master WHERE category_id=ANY(%s)",
+                (sorted(ids),),
+            ).fetchall()
+        suggestions = sorted({item["department_id"] for item in effective if item["department_id"] != "D020"})
     return {"incident":row,"escalations":escalations,"members":members,"attachments":attachments,"precedents":precedents,
             "orders":orders,"verification_brief":brief, "returned_work":handoff,
+            "suggested_department_ids": suggestions,
             "direct_resolution":{"proof_required":desk.direct_proof_required(db, i, prior_orders)} if direct else None,
             "audit":audits, "related_incidents":related, "advisory_label":ADVISORY}
 
@@ -346,7 +507,7 @@ def triage(code: str, req: Triage, p: P):
             category = db.execute("SELECT sensitive,identity_hiding FROM category_master WHERE category_id=%s",(req.category_id,)).fetchone()
             if not category:
                 raise HTTPException(422,"Unknown category")
-            if (category["sensitive"] or category["identity_hiding"]) and not p.can_view_sensitive:
+            if (category["sensitive"] or category["identity_hiding"]) and not p.can_review_protected_cases:
                 raise HTTPException(403,"Protected incident access required")
         else:
             category = {"sensitive":False,"identity_hiding":False}
@@ -377,7 +538,7 @@ def triage(code: str, req: Triage, p: P):
 @router.post("/api/officer/incidents/{code}/dispatch")
 def dispatch(code: str, req: Dispatch, p: P):
     with _connect() as db:
-        if not p.can_view_sensitive and req.department_id == "D020":
+        if not p.can_review_protected_cases and req.department_id == "D020":
             desk.central(p, write=True)
             from nivaran_catalog.live_policy import current
             current(db,lock=True)
@@ -396,9 +557,12 @@ def dispatch(code: str, req: Dispatch, p: P):
 def joint(code: str, req: JointDispatch, p: P):
     if len(set(req.departments))!=len(req.departments) or "D020" in req.departments:
         raise HTTPException(422,"Choose distinct executing departments; D020 coordinates")
+    if set(req.department_instructions) - set(req.departments):
+        raise HTTPException(422, "Provide instructions only for selected departments")
     with _connect() as db:
         i=desk.central_incident(db,code,p,write=True)
-        return {"orders":desk.add_orders(db,i,p,req.departments,req.instructions,False)}
+        return {"orders":desk.add_orders(db,i,p,req.departments,req.instructions,False,
+                                        extend_joint=True,department_instructions=req.department_instructions)}
 
 
 @router.post("/api/officer/incidents/{code}/transfer")
@@ -435,11 +599,6 @@ async def resolve_direct(
             iid = incident["incident_id"]
             if not desk.can_resolve_directly(incident, desk.work_orders(db, iid, incident["work_round"])):
                 raise HTTPException(409, "Direct resolution is available during Addressal review without current work orders")
-            from nivaran_catalog.live_policy import enabled
-            if enabled():
-                context = proof_context(db,iid)
-                if context.get("evidence_mode") == "before_after" and not context["has_before"]:
-                    raise HTTPException(409, "Current policy requires both before and after evidence; review the missing baseline")
             if image is None and desk.direct_proof_required(db, incident, desk.previous_orders(db, incident)):
                 raise HTTPException(409, "Upload a fresh after-repair photo before sending this resolution to the citizen")
             if image is not None:
@@ -490,15 +649,22 @@ def link_related(code: str, req: RelatedIncident, p: P):
         if source["category_id"] != target["category_id"] or source["taluka_id"] != target["taluka_id"]:
             raise HTTPException(422, "Related incidents must have the same category and taluka")
         left, right = (row["incident_id"] for row in rows.values())
-        if not db.execute(
-            """SELECT 1 FROM incident_links WHERE
-               (src_incident_id=%s AND dst_incident_id=%s) OR (src_incident_id=%s AND dst_incident_id=%s)
-               LIMIT 1""", (left, right, right, left),
-        ).fetchone():
-            db.execute(
-                """INSERT INTO incident_links (src_incident_id,dst_incident_id,link_type,reason_code)
-                   VALUES (%s,%s,'CANDIDATE_RELATED','ADDRESSAL_CONFIRMED_RELATED')""", (left,right),
-            )
+        existing = db.execute(
+            """SELECT link_id,reason_code FROM incident_links WHERE link_type='CANDIDATE_RELATED'
+               AND ((src_incident_id=%s AND dst_incident_id=%s) OR (src_incident_id=%s AND dst_incident_id=%s))
+               FOR UPDATE""", (left, right, right, left),
+        ).fetchall()
+        if not any(link["reason_code"] == "ADDRESSAL_CONFIRMED_RELATED" for link in existing):
+            if existing:
+                db.execute(
+                    "UPDATE incident_links SET reason_code='ADDRESSAL_CONFIRMED_RELATED' WHERE link_id=ANY(%s::uuid[])",
+                    ([link["link_id"] for link in existing],),
+                )
+            else:
+                db.execute(
+                    """INSERT INTO incident_links (src_incident_id,dst_incident_id,link_type,reason_code)
+                       VALUES (%s,%s,'CANDIDATE_RELATED','ADDRESSAL_CONFIRMED_RELATED')""", (left,right),
+                )
             desk.audit(db, source, p, "incident_related_link",
                        related_incident=req.incident_code, reason=scrub_text(req.reason))
             desk.audit(db, target, p, "incident_related_link",
@@ -637,7 +803,7 @@ def review_delayed_verification(code: str, req: Reason, p: P):
 def inbox(
     p: P, filter: OrderFilter="all", limit: int=Query(100,ge=1,le=200),
     status: str | None = None, search: str = Query("", max_length=100),
-    sort: Literal["newest", "deadline"] | None = None,
+    sort: Literal["newest", "deadline"] | None = None, offset: int = Query(0, ge=0),
 ):
     desk.department(p)
     filters=[{
@@ -658,9 +824,8 @@ def inbox(
     order = "COALESCE(latest_submitted_at,created_at) DESC,id DESC"
     if sort == "deadline" or (sort is None and filter == "sla_at_risk"):
         order = "due_at NULLS LAST," + order
-    with _connect() as db:
-        rows=db.execute(
-            """SELECT * FROM (
+    filtered = (
+            """ FROM (
                 SELECT w.*, i.incident_code,
                 CASE WHEN w.is_redacted OR i.is_private_isolated OR EXISTS (
                     SELECT 1 FROM grievances member JOIN category_master category USING(category_id)
@@ -683,10 +848,44 @@ def inbox(
                 FROM incident_work_orders w JOIN incidents i USING (incident_id)
                 WHERE w.department_id=%s AND (%s::text IS NULL OR w.taluka_id=%s)
                    AND w.work_round=i.work_round AND w.status<>'RETURNED'
-            ) q WHERE """+" AND ".join(filters)+" ORDER BY "+order+" LIMIT %s",
-            (*params,limit),
+            ) q WHERE """+" AND ".join(filters)
+    )
+    with _connect() as db:
+        summary = db.execute(
+            """SELECT count(*) AS total,
+               count(*) FILTER (WHERE status='ASSIGNED') AS assigned,
+               count(*) FILTER (WHERE status IN ('IN_PROGRESS','PARTIALLY_RESOLVED','REVISION_REQUESTED')) AS in_progress,
+               count(*) FILTER (WHERE disputed) AS disputed,
+               min(due_at) FILTER (WHERE status NOT IN ('VERIFIED_PASS','WAIVED','WORK_COMPLETED')) AS next_due,
+               count(*) FILTER (WHERE status NOT IN ('VERIFIED_PASS','WAIVED','WORK_COMPLETED') AND due_at<now()) AS overdue"""
+            + filtered, params,
+        ).fetchone()
+        rows = db.execute("SELECT *" + filtered + " ORDER BY " + order + " LIMIT %s OFFSET %s",
+                          (*params,limit,offset)).fetchall()
+    return {"orders": rows, **summary}
+
+
+@router.get("/api/officer/department/judge-revisions")
+def judge_revisions(p: P, response: Response, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+    desk.department(p)
+    response.headers["Cache-Control"] = "private, no-store"
+    # The current submission is the durable source of this actionable alert.
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT w.id AS work_order_id, i.incident_code, count(*) OVER () AS total
+               FROM incident_work_orders w JOIN incidents i USING (incident_id)
+               JOIN work_order_submissions s ON s.work_order_id=w.id
+                    AND s.submission_version=w.submission_version
+               WHERE w.department_id=%s AND (%s::text IS NULL OR w.taluka_id=%s)
+                 AND w.work_round=i.work_round AND w.superseded_by IS NULL
+                 AND w.status='REVISION_REQUESTED' AND s.reason_code='REVISION_REQUESTED'
+               ORDER BY w.updated_at DESC,w.id DESC LIMIT %s OFFSET %s""",
+            (p.department_id, p.taluka_scope, p.taluka_scope, limit, offset),
         ).fetchall()
-    return {"orders":rows}
+    total = rows[0]["total"] if rows else offset
+    for row in rows:
+        row.pop("total")
+    return {"revisions": rows, "total": total}
 
 
 @router.get("/api/officer/work-orders/{order_id}")
@@ -695,26 +894,34 @@ def work_detail(order_id: UUID, p: P, response: Response):
     with _connect() as db:
         w=desk.order(db,order_id,p)
         i=desk.incident(db,w["incident_code"])
-        projection = {**w,"is_redacted":w["is_redacted"] or (desk.protected(db,i) and not p.can_view_sensitive)}
-        context = proof_context(db, w["incident_id"])
+        projection = {**w,"is_redacted":w["is_redacted"] or (desk.protected(db,i) and not p.can_review_protected_cases)}
+        context = proof_context(db, w["incident_id"], w)
         projection["proof_required"] = requires_proof(context)
         projection["proof_ready"] = bool(available_proof(db, order_id, context["disputed_at"]))
         if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
             memory = verification_brief(db, w["incident_id"], w["work_round"])
             brief = memory["verification_brief"] if memory else None
-            projection["checklist"] = brief["department_checklists"].get(w["department_id"], []) if brief else []
+            checklist = brief["department_checklists"].get(w["department_id"], []) if brief else []
+            projection["checklist"] = [
+                item if projection["proof_required"] else {**item, "evidence_kind": "DOCUMENTED"}
+                for item in checklist
+            ]
             projection["brief_version"] = memory["brief_version"] if memory else None
-            projection["planner_photo_required"] = (
-                context.get("evidence_mode") != "officer_note"
-                and requires_visual_checklist(brief, w["department_id"])
-            )
-            projection["proof_required"] |= projection["planner_photo_required"]
             verdict = db.execute(
                 """SELECT judge_verdict,completion_note AS submitted_note FROM work_order_submissions WHERE work_order_id=%s
                    AND submission_version=%s""",(order_id,w["submission_version"]),
             ).fetchone()
             projection["judge_verdict"] = verdict["judge_verdict"] if verdict else None
             projection["submitted_note"] = verdict["submitted_note"] if verdict else None
+            rejected = db.execute(
+                """SELECT evidence FROM work_order_submissions
+                   WHERE work_order_id=%s AND reason_code='REVISION_REQUESTED'""",
+                (order_id,),
+            ).fetchall()
+            projection["rejected_proof_ids"] = sorted({
+                item["id"] if isinstance(item, dict) else item
+                for submission in rejected for item in submission["evidence"]
+            })
             projection["sla_alerts"] = db.execute(
                 """SELECT tier,rule,created_at FROM sla_alert_log WHERE work_order_id=%s
                    AND audience_key=%s AND deadline_version=%s ORDER BY created_at DESC LIMIT 3""",
@@ -810,7 +1017,7 @@ def complete(order_id: UUID, req: Complete, p: P):
             return submit(db,w,req.completion_note,answers=req.answers,brief_version=req.brief_version)
         if not req.completion_note or req.answers is not None:
             raise HTTPException(422, "Enter a completion note.")
-        context = proof_context(db, w["incident_id"])
+        context = proof_context(db, w["incident_id"], w)
         if requires_proof(context) and not available_proof(db, order_id, context["disputed_at"]):
             raise HTTPException(409,"Upload fresh After-Repair proof for this work order")
         result=transition(db,w,p,"WORK_COMPLETED","completion_note",req.completion_note,{"IN_PROGRESS","PARTIALLY_RESOLVED"})

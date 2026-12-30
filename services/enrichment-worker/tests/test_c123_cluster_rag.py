@@ -245,3 +245,32 @@ def test_close_repeat_prefers_the_right_ward_over_near_identical_active_text():
     assert places_conflict(active.locality, "Vishnupuri प्रभाग ६")
     assert not places_conflict(closed.locality, "Vishnupuri प्रभाग ६")
     assert (decision.action, decision.incident_id) == ("POST_CLOSURE_SPIKE", "closed")
+
+
+@pytest.mark.parametrize("status", ["WAITING_ON_DEPT", "READY_FOR_CENTRAL_APPROVAL"])
+def test_fresh_duplicate_road_report_links_late_incident_for_review(status):
+    now = datetime.now(timezone.utc)
+    decision = decide_cluster(
+        taluka_id="T015", category_id="C001", vector=[1.0, 0.0],
+        occurred_at=now, sensitive=False, identity_hiding=False, recently_resolved=[],
+        active=[IncidentCandidate("old", "INC-2026-000001", "T015", "C001", status, [1.0, 0.0], now)],
+    )
+    assert decision.action == "CREATE_NEW"
+    assert decision.reason_code == "CANDIDATE_RELATED"
+    assert decision.candidate_incident_id == "old"
+    assert decision.best_active_cosine == 1.0
+
+
+@pytest.mark.parametrize("status", ["WAITING_ON_DEPT", "READY_FOR_CENTRAL_APPROVAL"])
+def test_late_road_duplicate_auto_attaches_with_same_pin(status):
+    now = datetime.now(timezone.utc)
+    candidate = IncidentCandidate("old", "INC-2026-000001", "T015", "C001", status,
+                                  [1.0, 0.0], now, pin=(19.15, 77.32))
+    params = dict(taluka_id="T015", category_id="C001", vector=[1.0, 0.0],
+                  occurred_at=now, sensitive=False, identity_hiding=False,
+                  recently_resolved=[], active=[candidate])
+    exact = decide_cluster(**params, pin=(19.15, 77.32))
+    assert exact.reason_code == "ATTACHED_ACTIVE_WORK"
+    assert exact.incident_id == "old"
+    far = decide_cluster(**params, pin=(19.17, 77.32))
+    assert far.reason_code == "CANDIDATE_RELATED"

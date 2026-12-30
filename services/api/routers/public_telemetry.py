@@ -27,7 +27,7 @@ def normalize_case(value: str) -> str:
 
 def read_case(case_id, after, limit, *, history=False):
     with _connect() as db:
-        return telemetry.read_case(db, telemetry.published_cases(db), case_id, after=after, limit=limit, history=history)
+        return telemetry.read_case(db, telemetry.published_cases(db, graph=True), case_id, after=after, limit=limit, history=history)
 
 
 def cursor(value: str) -> int:
@@ -48,10 +48,10 @@ def frame(event_type, data, event_id=None):
 
 
 @router.get("/recent")
-def recent(response: Response, limit: int = Query(25, ge=1, le=500)):
+def recent(response: Response, limit: int = Query(25, ge=1, le=500), offset: int = Query(0, ge=0)):
     response.headers.update(HEADERS)
     with _connect() as db:
-        return telemetry.recent(db, telemetry.published_cases(db), limit)
+        return telemetry.recent(db, telemetry.published_cases(db, graph=True), limit, offset)
 
 
 @router.get("/stream")

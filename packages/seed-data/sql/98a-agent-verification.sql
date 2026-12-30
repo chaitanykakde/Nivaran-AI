@@ -83,6 +83,7 @@ BEGIN
        AND NEW.status IS DISTINCT FROM OLD.status
        AND EXISTS (SELECT 1 FROM incident_work_orders w WHERE w.incident_id=NEW.incident_id
            AND w.work_round=NEW.work_round
+           AND w.status<>'RETURNED'
            AND NOT (w.status='VERIFIED_PASS' OR (w.status='WAIVED' AND w.waive_reason IS NOT NULL)
                     OR (w.status='WORK_COMPLETED' AND w.human_verification_disposition IS NOT NULL))) THEN
         RAISE EXCEPTION 'Incident has unverified work orders' USING ERRCODE='23514';

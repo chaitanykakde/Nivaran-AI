@@ -165,18 +165,21 @@ def test_transfer_limit_and_protected_public_projection(lab):
     assert transferred["transfer_count"]==2 and transferred["department_id"]=="D020"
     protected=member(sensitive=True)
     path=f"/api/officer/incidents/{protected['code']}"
-    req("GET",path,"central",403)
-    req("GET",path,"protected_central")
+    detail = req("GET", path, "central", params={"review_summary": "true"}).json()
+    assert not detail.get("restricted_review")
+    assert detail["members"][0]["grievance_id"] == protected["gid"]
     queue = req("GET", "/api/officer/incidents/sensitive-disputes", "central",
                 params={"search": protected["gid"]}).json()["incidents"]
-    assert queue[0]["incident_code"] == protected["code"] and "trace_url" not in queue[0]
-    restricted = req("GET", path, "central", params={"review_summary": "true"}).json()
-    assert restricted["restricted_review"] and not restricted["members"] and not restricted["attachments"]
-    req("POST", path+"/dispatch", "central", 403,
-        json={"department_id":"D002","instructions":"Should not be sent."})
+    assert queue[0]["incident_code"] == protected["code"]
+    general = req("GET", "/api/officer/incidents/human-queue", "central",
+                  params={"search": protected["gid"]}).json()["incidents"]
+    assert general == queue
+    req("GET", "/api/officer/incidents/human-queue", "water", 403,
+        params={"search": protected["gid"]})
+    req("GET", path, "water", 403)
     assigned = req("POST", path+"/dispatch", "central",
-                   json={"department_id":"D020","instructions":"Redacted coordination."}).json()["orders"][0]
-    assert assigned["department_id"] == "D020"
+                   json={"department_id":"D002","instructions":"Review the assigned field task."}).json()["orders"][0]
+    assert assigned["department_id"] == "D002"
     assert db.execute("SELECT is_redacted FROM incident_work_orders WHERE id=%s", (assigned["id"],)).fetchone()["is_redacted"]
     public=req("GET",f"/api/grievances/{protected['gid']}").json()
     assert public["category_id"] is None and public["scrubbed_summary"] is None and public["resolution_photos"]==[]
@@ -580,7 +583,7 @@ def test_related_incident_link_is_audited_and_leaves_receipts_in_place(lab):
     assert sum(item["action"] == "officer.incident_related_link" for item in detail["audit"]) == 1
 
 
-def test_protected_completion_requires_designated_reviewer(lab):
+def test_addressal_officer_can_approve_protected_completion(lab):
     _, db, req, member = lab
     case = member(sensitive=True)
     incident = f"/api/officer/incidents/{case['code']}"
@@ -592,8 +595,8 @@ def test_protected_completion_requires_designated_reviewer(lab):
     db.execute("UPDATE incident_work_orders SET status='WORK_COMPLETED' WHERE id=%s", (assigned["id"],))
     db.commit()
     note = {"completion_note": "The designated reviewer confirmed the synthetic outcome."}
-    req("POST", incident + "/approve-resolve", "central", 403, json=note)
-    req("POST", incident + "/approve-resolve", "protected_central", json=note)
+    req("POST", incident + "/approve-resolve", "water", 403, json=note)
+    req("POST", incident + "/approve-resolve", "central", json=note)
     state = req("POST", f"/api/grievances/{case['gid']}/private-status",
                 json={"receipt_token": case["receipt"]}).json()
     assert state["status"] == "RESOLVED_PENDING_ACK"

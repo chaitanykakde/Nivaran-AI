@@ -21,7 +21,7 @@ from nivaran_contracts.verification import JudgeVerdict, VerificationBrief
 from nivaran_db.conn import connect
 from services.tools.incident_actions import audit, close
 from services.tools.outbox import claim, fence, finish
-from services.tools.proof_policy import requires_visual_checklist, proof_context
+from services.tools.proof_policy import before_photos
 
 
 logger = logging.getLogger(__name__)
@@ -40,14 +40,7 @@ def _assess(row, before, after, fixture):
     brief = VerificationBrief.model_validate(row["verification_brief"])
     checklist = brief.department_checklists[row["department_id"]]
     cutoff = row["disputed_at"]
-    visual = bool(before or cutoff or requires_visual_checklist(row["verification_brief"], row["department_id"]))
-    if row.get("policy_evidence_mode") == "before_after":
-        if not before:
-            record_usage_event("PHOTO_PRECHECK", "deterministic", "", precheck_started, status="SHORT_CIRCUIT")
-            return _revision("Current policy requires before and after evidence."), Usage("deterministic-precheck",None,None)
-        visual = True
-    elif row.get("policy_evidence_mode") == "officer_note":
-        visual = bool(cutoff)
+    visual = bool(before or cutoff)
     storage = get_attachment_store() if visual else None
     if storage:
         for photo in before + after:
@@ -74,13 +67,13 @@ def _assess(row, before, after, fixture):
         for item in items:
             item["evidence_kind"] = "DOCUMENTED"
     verdict,usage=judge({"checklist":items,"completion_note":row["completion_note"],
-                         "evidence_mode":"VISUAL" if visual else "DOCUMENTED",
+                         "evidence_mode": ("VISUAL" if before else "AFTER_ONLY") if visual else "DOCUMENTED",
                          "image_labels":(["Before","After"] if before else ["After"]) if images else [],
                          "intake_image_summary":before[0]["intake_image_summary"] if before else None},
                         images=images,fixture=fixture)
     if verdict.verdict=="PASS" and (verdict.confidence<PASS_CONFIDENCE or set(verdict.matched_items)!={item.id for item in checklist}):
         verdict=_revision("The evidence does not support every required checklist item at the verification threshold.")
-    if strengthened() and visual and verdict.location_match != "SUPPORTED":
+    if strengthened() and visual and (verdict.location_match == "MISMATCH" or (before and verdict.location_match != "SUPPORTED")):
         verdict=verdict.model_copy(update={"verdict":"REVISION_REQUESTED","requires_human_review":True,
                   "evidence_findings":["LOCATION_UNCERTAIN" if verdict.location_match != "MISMATCH" else "LOCATION_MISMATCH"],
                   "mismatch_reason":"An officer needs to confirm that the evidence shows this location."})
@@ -101,7 +94,7 @@ def run_once(*, fixture=None):
             return False
         event=WorkOrderSubmitted.model_validate(job["payload"])
         row=db.execute(
-            """SELECT s.*,w.department_id,w.is_redacted,m.verification_brief,
+            """SELECT s.*,w.department_id,w.joint_work_order_id,w.created_at AS work_order_created_at,w.is_redacted,m.verification_brief,
                (SELECT max(disputed_at) FROM grievances WHERE incident_id=w.incident_id AND NOT is_historical) disputed_at,
                EXISTS(SELECT 1 FROM grievances WHERE incident_id=w.incident_id AND (sensitive OR identity_hiding)) protected
                FROM work_order_submissions s JOIN incident_work_orders w ON w.id=s.work_order_id
@@ -110,15 +103,9 @@ def run_once(*, fixture=None):
                WHERE s.work_order_id=%s AND s.submission_version=%s""",
             (event.work_order_id,event.submission_version),
         ).fetchone()
-        if row:
-            row["policy_evidence_mode"] = proof_context(db,event.incident_id).get("evidence_mode")
         before=after=[]
         if row and not (row["is_redacted"] or row["protected"]):
-            before=db.execute(
-                """SELECT a.* FROM grievance_attachments a JOIN grievances g USING(grievance_id)
-                   WHERE g.incident_id=%s AND NOT g.is_historical AND a.kind='citizen'
-                   ORDER BY a.uploaded_at DESC,a.id""",(event.incident_id,),
-            ).fetchall()
+            before = before_photos(db, event.incident_id, row)
             evidence = {item["id"]:item for item in row["evidence"] if isinstance(item,dict)}
             attachment_ids = [item["id"] if isinstance(item,dict) else item for item in row["evidence"]]
             after=db.execute(
@@ -197,9 +184,10 @@ def advance_verified_incident(db, incident, *, previously_verified=False):
 def _apply(db,incident,order,event,verdict,usage,note,failed):
     iid=event.incident_id
     manual=bool(verdict and verdict.requires_human_review)
-    rejected=bool(verdict and verdict.verdict=="REVISION_REQUESTED" and not manual)
+    mismatch = bool(verdict and verdict.location_match == "MISMATCH")
+    rejected=bool(verdict and verdict.verdict=="REVISION_REQUESTED" and (not manual or mismatch))
     attempts=order["verification_attempts"]+int(rejected)
-    state="WORK_COMPLETED" if manual else "REVISION_REQUESTED" if rejected else "VERIFIED_PASS" if verdict else "WORK_COMPLETED"
+    state="REVISION_REQUESTED" if rejected else "WORK_COMPLETED" if manual else "VERIFIED_PASS" if verdict else "WORK_COMPLETED"
     db.execute(
         """UPDATE incident_work_orders SET status=%s,verification_attempts=%s,completion_note=%s,
            verified_at=CASE WHEN %s='VERIFIED_PASS' THEN now() ELSE NULL END,updated_at=now() WHERE id=%s""",
@@ -213,7 +201,7 @@ def _apply(db,incident,order,event,verdict,usage,note,failed):
     if verdict:
         stage = "judge.evidence_precheck" if usage.model == "deterministic-precheck" else "judge.apply"
         confidence = None if stage == "judge.evidence_precheck" else verdict.confidence
-        audit(db,iid,stage,usage,confidence,verdict.mismatch_reason or "Required checklist items matched",decision="HUMAN_REVIEW" if manual else verdict.verdict,public_explanation=verdict.public_explanation)
+        audit(db,iid,stage,usage,confidence,verdict.mismatch_reason or "Required checklist items matched",decision="HUMAN_REVIEW" if manual and not rejected else verdict.verdict,public_explanation=verdict.public_explanation)
     elif failed:
         audit(db,iid,"judge.degraded",usage,None,"Automated verification was unavailable. Addressal must verify the submission.",decision="HUMAN_REVIEW")
     if manual:

@@ -25,6 +25,7 @@ export type NextActor = "ADDRESSAL" | "AGENT_1" | "DEPARTMENT" | "JUDGE" | "CITI
 
 export interface CaseContext {
   next_actor?: NextActor | null
+  department_work?: { status: string; count: number }[]
   id: string
   incident_id: string | null
   status: string
@@ -45,6 +46,7 @@ export interface Snapshot {
 }
 
 export interface Recent {
+  total?: number
   cases: CaseContext[]
   metrics: {
     window_minutes: number

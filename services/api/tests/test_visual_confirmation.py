@@ -151,3 +151,81 @@ def test_rejection_without_a_reason_uses_the_explanation(monkeypatch):
     verdict, _ = service.judge({"checklist": [{"id": "work"}], "evidence_mode": "DOCUMENTED"})
     assert verdict.verdict == "REVISION_REQUESTED"
     assert verdict.mismatch_reason == "The work is still pending."
+
+
+def test_missing_baseline_does_not_require_a_photo_for_visual_checklists(monkeypatch):
+    from agents.provider import Usage
+    from nivaran_contracts.verification import JudgeVerdict
+
+    def judge(context, *, images, fixture):
+        assert context["evidence_mode"] == "DOCUMENTED"
+        assert context["checklist"][0]["evidence_kind"] == "DOCUMENTED"
+        assert not images
+        return JudgeVerdict(verdict="PASS", confidence=.9, matched_items=["work"], mismatch_reason=None), Usage("fixture", None, None)
+
+    monkeypatch.setattr(worker, "judge", judge)
+    monkeypatch.setenv("NIVARAN_WORKFLOW_REVIEW", "1")
+    verdict, _ = worker._assess({
+        "verification_brief": {
+            "expected_solution": "Restore water",
+            "requires_visual_proof": True,
+            "department_checklists": {"D002": [
+                {"id": "work", "requirement": "Verify service", "evidence_kind": "VISUAL"},
+            ]},
+        },
+        "department_id": "D002", "disputed_at": None, "policy_evidence_mode": "before_after",
+        "completion_note": "The valve was opened and we verified service at the standpipe.",
+    }, [], [], None)
+    assert verdict.verdict == "PASS" and not verdict.requires_human_review
+
+
+def test_disputed_order_with_no_baseline_accepts_fresh_after_for_human_review(monkeypatch):
+    from datetime import timedelta
+
+    monkeypatch.setenv("NIVARAN_WORKFLOW_REVIEW", "1")
+    output = BytesIO()
+    Image.new("RGB", (128, 128), (30, 90, 150)).save(output, "PNG")
+
+    class Store:
+        def read(self, key):
+            return output.getvalue()
+
+    monkeypatch.setattr(worker, "get_attachment_store", lambda: Store())
+    now = datetime.now(UTC)
+    row = {
+        "verification_brief": {
+            "expected_solution": "Restore water", "requires_visual_proof": True,
+            "department_checklists": {"D002": [
+                {"id": "work", "requirement": "Verify service", "evidence_kind": "VISUAL"},
+            ]},
+        },
+        "department_id": "D002", "disputed_at": now, "completion_note": "Repaired the main.",
+    }
+    fixture = {"verdict": "PASS", "confidence": .95, "matched_items": ["work"],
+               "location_match": "UNCERTAIN", "mismatch_reason": None}
+    photo = {"storage_key": "fixture", "image_sha256": "after", "normalized_pixel_sha256": "after",
+             "uploaded_at": now + timedelta(seconds=1)}
+    verdict, _ = worker._assess(row, [], [photo], fixture)
+    assert verdict.verdict == "PASS" and verdict.requires_human_review
+    stale, _ = worker._assess(row, [], [{**photo, "uploaded_at": now - timedelta(seconds=1)}], fixture)
+    assert stale.verdict == "REVISION_REQUESTED"
+
+
+def test_wrong_location_requests_revision_without_marking_completed(monkeypatch):
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from agents.provider import Usage
+    from nivaran_contracts.verification import JudgeVerdict
+
+    db = Mock()
+    monkeypatch.setattr(worker, "audit", Mock())
+    advance = Mock()
+    monkeypatch.setattr(worker, "mark_ready_for_approval", advance)
+    verdict = JudgeVerdict(verdict="REVISION_REQUESTED", confidence=.9, matched_items=[],
+                           mismatch_reason="Can you show the repair at the reported location?",
+                           requires_human_review=True, location_match="MISMATCH")
+    worker._apply(db, {}, {"id": "task", "verification_attempts": 0},
+                  SimpleNamespace(incident_id="incident", submission_version=1),
+                  verdict, Usage("fixture", None, None), "Road patched", False)
+    assert db.execute.call_args_list[0].args[1][0] == "REVISION_REQUESTED"
+    advance.assert_not_called()

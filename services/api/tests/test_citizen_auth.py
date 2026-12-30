@@ -282,6 +282,31 @@ def test_logged_in_intake_links_grievance_to_citizen():
     assert grv in ids
 
 
+def test_citizen_history_pages_keep_scope_and_newest_order():
+    from datetime import datetime, timedelta, timezone
+    from domain.records import GrievanceRecord
+
+    account = _signup().json()
+    token = _login().json()["token"]
+    now = datetime.now(timezone.utc)
+    for number in range(13):
+        get_repo().save_grievance(GrievanceRecord(
+            grievance_id=f"GRV-2026-{number + 100000:06}",
+            draft_id=f"paging-draft-{number}", category_id="C003", responsible_department_id="D002",
+            citizen_id=account["citizen_id"] if number < 12 else None,
+            submitted_at=now + timedelta(seconds=number),
+        ))
+    first = client.get("/api/citizen/grievances?limit=10", headers=_auth(token))
+    second = client.get("/api/citizen/grievances?limit=10&offset=10", headers=_auth(token))
+    assert first.status_code == second.status_code == 200
+    first_page, second_page = first.json(), second.json()
+    assert first_page["total"] == second_page["total"] == 12
+    assert len(first_page["grievances"]) == 10
+    assert [row["grievance_id"] for row in first_page["grievances"] + second_page["grievances"]] == [
+        f"GRV-2026-{number + 100000:06}" for number in reversed(range(12))
+    ]
+
+
 def test_anonymous_grievance_not_in_citizen_list_but_trackable():
     _signup()
     token = _login().json()["token"]

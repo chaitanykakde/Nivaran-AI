@@ -1,6 +1,6 @@
 """Lazy projection of committed records into the public evaluator ledger.
 
-Projection is limited to explicitly published cases. Serialize writers per scope
+Projection uses the configured set of published cases. Serialize writers per scope
 so a newer cursor cannot be observed before an older transaction commits.
 """
 import os
@@ -110,10 +110,11 @@ def published_demo_cases():
             if CODE.fullmatch(code := value.strip().upper()) and code.startswith("GRV-")}
 
 
-def published_cases(db):
+def published_cases(db, *, graph=False):
     # Only the hackathon deployment opts into publishing every filed test case.
     # The same safe projection and explicit revocations apply in both modes.
-    if os.getenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES") == "1":
+    graph_demo = graph and os.getenv("NIVARAN_EVALUATOR_ALL_TEST_CASES") == "1"
+    if graph_demo or os.getenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES") == "1":
         allowed = {row["grievance_id"] for row in db.execute(
             "SELECT grievance_id FROM grievances WHERE NOT is_historical"
         ).fetchall()}
@@ -215,15 +216,16 @@ def next_actor(status, lane, *, judge_pending=False):
 def case_summary(row, rows):
     shield = row["shield"]
     members = sum(r["incident_id"] == row["incident_id"] for r in rows) if row["show_incident"] else None
-    status = workflow_status(row, incident_visible=row["show_incident"] or shield and row["isolated"])
-    lane = row["routing_lane"] if row["show_incident"] else row["grievance_lane"]
+    use_incident_state = row["show_incident"] or (shield and row["whole_incident"] and row["isolated"])
+    status = workflow_status(row, incident_visible=use_incident_state)
+    lane = row["routing_lane"] if use_incident_state else row["grievance_lane"]
     if shield and not lane:
         lane = "HUMAN_QUEUE"
     return {
         "id": row["public_id"],
         "incident_id": row["incident_code"] if row["show_incident"] else None,
         "status": status,
-        "next_actor": next_actor(status, lane, judge_pending=row["judge_pending"] and row["show_incident"]),
+        "next_actor": next_actor(status, lane, judge_pending=row["judge_pending"] and use_incident_state),
         "shielded": shield,
         "taluka": None if shield else row["taluka_name"],
         "landmark": None if shield else reviewed_landmark(row["public_id"]),
@@ -234,14 +236,15 @@ def case_summary(row, rows):
     }
 
 
-def recent(db, allowed, limit):
+def recent(db, allowed, limit, offset=0):
     rows = public_cases(db, allowed)
     now = datetime.now(timezone.utc)
     active = [r for r in rows if r["grievance_status"] not in {"CLOSED", "RESOLVED"}]
     disclosed = [r for r in active if r["show_incident"]]
     deadlines = [r["sla_deadline"] for r in disclosed if r["sla_deadline"]]
     return {
-        "cases": [case_summary(r, rows) for r in rows[:limit]],
+        "cases": [case_summary(r, rows) for r in rows[offset:offset+limit]],
+        "total": len(rows),
         "metrics": {
             "window_minutes": ROLLING_MINUTES,
             "throughput": sum(bool(r["submitted_at"] and r["submitted_at"] >= now - timedelta(minutes=ROLLING_MINUTES)) for r in rows if not r["shield"]),
@@ -398,9 +401,9 @@ def collect(db, members, root, incident):
     if incident:
         orders = db.execute("""
             SELECT id,created_at FROM incident_work_orders
-            WHERE incident_id=%s AND NOT is_redacted
+            WHERE incident_id=%s AND (%s OR NOT is_redacted)
             ORDER BY created_at,id
-        """, (incident,)).fetchall()
+        """, (incident,root["shield"])).fetchall()
         for order in orders:
             events.append((f"work-order:{order['id']}:assigned",order["created_at"],
                            dict(stage="OPERATIONS",kind="work_order.assigned",actor="SYSTEM",
@@ -462,6 +465,16 @@ def read_case(db, allowed, case_id, *, after=0, limit=250, history=False):
     """, (scope,after if cursor_valid else 0,limit+1)).fetchall()
     context = case_summary(root,rows)
     context["id"] = case_id
+    if incident:
+        statuses = db.execute("""
+            SELECT w.status, count(*) AS count
+            FROM incident_work_orders w JOIN incidents i USING(incident_id)
+            WHERE w.incident_id=%s AND w.work_round=i.work_round AND w.superseded_by IS NULL
+            GROUP BY w.status ORDER BY w.status
+        """, (incident,)).fetchall()
+        allowed = {"ASSIGNED", "IN_PROGRESS", "PARTIALLY_RESOLVED", "PENDING_VERIFICATION",
+                   "REVISION_REQUESTED", "VERIFIED_PASS", "WORK_COMPLETED", "WAIVED", "RETURNED"}
+        context["department_work"] = [row for row in statuses if row["status"] in allowed]
     if incident_view:
         context["status"] = root["incident_status"]
         context["next_actor"] = next_actor(root["incident_status"], root["routing_lane"], judge_pending=root["judge_pending"])

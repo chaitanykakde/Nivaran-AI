@@ -120,13 +120,9 @@ def test_completion_answers_follow_the_work_order_checklist():
         assert error.value.status_code == 422
 
 
-def test_planner_photo_requirement_is_department_specific():
-    from services.tools.proof_policy import requires_visual_checklist
+def test_proof_is_required_for_relevant_baseline_or_dispute_only():
+    from services.tools.proof_policy import requires_proof
 
-    brief = {"requires_visual_proof": True, "department_checklists": {
-        "D002": [{"id": "water-test", "evidence_kind": "DOCUMENTED"}],
-        "D003": [{"id": "clear-road", "evidence_kind": "VISUAL"}],
-    }}
-    assert not requires_visual_checklist(brief, "D002")
-    assert requires_visual_checklist(brief, "D003")
-    assert not requires_visual_checklist(None, "D003")
+    assert not requires_proof({"has_before": False, "disputed_at": None})
+    assert requires_proof({"has_before": True, "disputed_at": None})
+    assert requires_proof({"has_before": False, "disputed_at": object()})

@@ -9,7 +9,7 @@ import json
 import os
 import time
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -158,7 +158,7 @@ def _scope_sql(principal: OfficerPrincipal, *, include_historical: bool = False)
             clauses.append("g.taluka_id = %s")
             params.append(principal.taluka_scope)
     if enabled() or not principal.is_super_admin:
-        if not principal.can_view_sensitive:
+        if not principal.can_review_protected_cases:
             clauses.append("g.sensitive = FALSE AND g.identity_hiding = FALSE")
     return " AND ".join(clauses), params
 
@@ -211,27 +211,65 @@ def login(req: LoginRequest) -> dict:
 
 
 @router.get("/incidents")
-def incident_queue(principal: OfficerPrincipal = Depends(require_officer)) -> dict:
+def incident_queue(
+    principal: OfficerPrincipal = Depends(require_officer),
+    q: str = Query("", max_length=100),
+    lane: Literal["HUMAN_QUEUE", "AI_LANE"] | None = None,
+    limit: int | None = Query(None, ge=1, le=200), offset: int = Query(0, ge=0),
+    sort: Literal["newest", "deadline"] | None = None,
+) -> dict:
     where, params = _scope_sql(principal)
-    sql = f"""
-        SELECT i.incident_code, i.status, i.category_id, i.department_id, i.taluka_id,
+    members = f"""
+        SELECT i.incident_id, g.submitted_at, i.incident_code, i.status, i.category_id, i.department_id, i.taluka_id,
                i.member_count, i.sla_deadline, i.is_private_isolated,
+               c.category AS category_name,t.taluka_name,d.department_name,
                g.grievance_id, g.status AS grievance_status, g.sla_due_at, g.routing_lane,
                g.routing_reason_code, g.sensitive, g.identity_hiding, g.dispute_count,
                g.assigned_officer, g.context_health,
                (SELECT COUNT(*) FROM grievance_attachments a WHERE a.grievance_id = g.grievance_id) AS attachment_count
         FROM incidents i
         JOIN grievances g ON g.incident_id = i.incident_id
+        LEFT JOIN category_master c ON c.category_id=i.category_id
+        LEFT JOIN talukas t ON t.taluka_id=i.taluka_id
+        LEFT JOIN department_directory d ON d.department_id=i.department_id
         WHERE {where}
           AND g.status NOT IN ('RESOLVED', 'CLOSED', 'RESOLVED_PENDING_ACK')
           AND g.sensitive = FALSE
           AND g.identity_hiding = FALSE
           AND i.is_private_isolated = FALSE
           AND g.status NOT IN ('DISPUTED', 'REOPENED')
-        ORDER BY i.sla_deadline ASC, g.grievance_id ASC
     """
     with _connect() as conn:
-        rows = conn.execute(sql, params).fetchall()
+        if limit is None:
+            rows = conn.execute(members + " ORDER BY i.sla_deadline ASC, g.grievance_id ASC", params).fetchall()
+            summary = {}
+        else:
+            grouped_sql = f"""WITH scoped AS ({members}), grouped AS (
+                SELECT incident_id, incident_code, sla_deadline, max(submitted_at) AS latest,
+                       COALESCE(NULLIF(max(member_count),0),count(*)) AS members,
+                       bool_or(routing_lane='HUMAN_QUEUE') AS human,
+                       bool_or(routing_lane='AI_LANE') AS ai,
+                       bool_or(strpos(lower(concat_ws(' ',incident_code,grievance_id,category_id,
+                           category_name,taluka_id,taluka_name,department_name)),%s)>0) AS matches
+                FROM scoped GROUP BY incident_id,incident_code,sla_deadline
+            )"""
+            values = [*params, q.strip().lstrip("#").lower()]
+            match = "matches"
+            if lane:
+                match += " AND " + ("human" if lane == "HUMAN_QUEUE" else "ai")
+            summary = conn.execute(grouped_sql + f"""SELECT count(*) AS all,
+                count(*) FILTER (WHERE human) AS human, count(*) FILTER (WHERE ai) AS ai,
+                count(*) FILTER (WHERE {match}) AS total,
+                COALESCE(sum(members) FILTER (WHERE {match}),0)::int AS total_members
+                FROM grouped""", values).fetchone()
+            order = "sla_deadline ASC NULLS LAST, latest DESC NULLS LAST, incident_code DESC" if sort == "deadline" else "latest DESC NULLS LAST, incident_code DESC"
+            rows = conn.execute(grouped_sql + f""", page AS (
+                SELECT *, row_number() OVER (ORDER BY {order}) AS position
+                FROM grouped WHERE {match} ORDER BY {order} LIMIT %s OFFSET %s
+            ) SELECT scoped.* FROM page JOIN scoped USING (incident_id)
+            ORDER BY page.position,scoped.submitted_at DESC NULLS LAST,scoped.grievance_id DESC""",
+                [*values, limit, offset],
+            ).fetchall()
     grouped: dict[str, dict] = {}
     for row in rows:
         bucket = grouped.setdefault(
@@ -262,12 +300,16 @@ def incident_queue(principal: OfficerPrincipal = Depends(require_officer)) -> di
                 "locked": row["grievance_status"] in ("DISPUTED", "REOPENED"),
             }
         )
-    return {"incidents": list(grouped.values())}
+    return {"incidents": list(grouped.values()), **summary}
 
 
 @router.get("/direct-grievances")
 def direct_queue(
     include_ai: bool = Query(default=False),
+    limit: int | None = Query(None, ge=1, le=200), offset: int = Query(0, ge=0),
+    q: str = Query("", max_length=100), lane: str | None = None, status: str | None = None,
+    category_id: str | None = None, taluka_id: str | None = None,
+    sensitive: bool = False, identity: bool = False,
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict:
     """Human/protected queue. ``include_ai=true`` adds every open AI_LANE case."""
@@ -318,13 +360,50 @@ def direct_queue(
              OR g.routing_lane IS NULL
              {ai_clause}
           )
-        ORDER BY g.submitted_at DESC NULLS LAST, g.grievance_id DESC
     """
     with _connect() as conn:
-        rows = conn.execute(sql, params).fetchall()
+        order = "submitted_at DESC NULLS LAST, grievance_id DESC"
+        if limit is None:
+            rows = conn.execute(sql + " ORDER BY " + order, params).fetchall()
+            summary = {}
+        else:
+            filters = []
+            values = []
+            for column, value in (("status", status), ("category_id", category_id), ("taluka_id", taluka_id)):
+                if value:
+                    filters.append(f"scoped.{column}=%s")
+                    values.append(value)
+            if lane == "PROOF_REQUIRED":
+                filters.append("dispute_count>=1")
+            elif lane in {"HUMAN_QUEUE","AI_LANE"}:
+                filters.append("routing_lane=%s")
+                values.append(lane)
+            if sensitive:
+                filters.append("scoped.sensitive")
+            if identity:
+                filters.append("scoped.identity_hiding")
+            if q.strip().lstrip("#"):
+                filters.append("""strpos(lower(concat_ws(' ',grievance_id,incident_code,
+                    scoped.category_id,category.category,dept.department_name,taluka.taluka_name,
+                    routing_reason_code,routing_lane,assigned_officer)),%s)>0""")
+                values.append(q.strip().lstrip("#").lower())
+            match = " AND ".join(filters) or "TRUE"
+            source = f"""WITH scoped AS ({sql}), results AS (
+                SELECT scoped.*, ({match}) AS matches FROM scoped
+                LEFT JOIN category_master category USING(category_id)
+                LEFT JOIN department_directory dept ON dept.department_id=scoped.responsible_department_id
+                LEFT JOIN talukas taluka USING(taluka_id)
+            )"""
+            summary = conn.execute(source + """SELECT count(*) AS all,
+                count(*) FILTER (WHERE routing_lane='HUMAN_QUEUE') AS human,
+                count(*) FILTER (WHERE routing_lane='AI_LANE') AS ai,
+                count(*) FILTER (WHERE dispute_count>=1) AS proof,
+                count(*) FILTER (WHERE matches) AS total FROM results""", [*params,*values]).fetchone()
+            rows = conn.execute(source + " SELECT * FROM results WHERE matches ORDER BY "+order+" LIMIT %s OFFSET %s",
+                                [*params,*values,limit,offset]).fetchall()
     out = []
     for row in rows:
-        item = dict(row)
+        item = {key: value for key, value in row.items() if key != "matches"}
         if item.get("sla_due_at"):
             item["sla_due_at"] = item["sla_due_at"].isoformat()
         item["receipt_id"] = item["grievance_id"]
@@ -334,7 +413,7 @@ def direct_queue(
         if item.get("identity_hiding"):
             item["anon_relay_token"] = item.get("anon_relay_token")
         out.append(item)
-    return {"grievances": out}
+    return {"grievances": out, **summary}
 
 
 def _current_sla_risk(record: dict, ext: dict) -> dict | None:
@@ -404,6 +483,9 @@ def case_history(
             " AND (g.grievance_id ILIKE %s OR i.incident_code ILIKE %s OR g.scrubbed_summary ILIKE %s)"
         )
         params.extend([f"%{needle}%"] * 3)
+    order = "g.is_historical, COALESCE(g.submitted_at, g.occurred_at) DESC NULLS LAST, g.grievance_id DESC"
+    if sla_at_risk:
+        order = "g.sla_due_at ASC NULLS LAST, " + order
     with _connect(readonly=principal.is_super_admin) as conn:
         total = conn.execute(
             f"SELECT COUNT(*) AS n FROM grievances g LEFT JOIN incidents i ON i.incident_id = g.incident_id WHERE {where}",
@@ -419,7 +501,7 @@ def case_history(
             FROM grievances g
             LEFT JOIN incidents i ON i.incident_id = g.incident_id
             WHERE {where}
-            ORDER BY g.is_historical, COALESCE(g.submitted_at, g.occurred_at) DESC NULLS LAST, g.grievance_id DESC
+            ORDER BY {order}
             LIMIT %s OFFSET %s
             """,
             [*params, limit, offset],
@@ -804,7 +886,7 @@ def _enforce_proof_if_required(conn, record: dict) -> None:
 def _scope_grievance(principal: OfficerPrincipal, row: dict) -> None:
     from domain.incident_desk import enabled
 
-    if enabled() and not principal.can_view_sensitive and (row.get("sensitive") or row.get("identity_hiding")):
+    if enabled() and not principal.can_review_protected_cases and (row.get("sensitive") or row.get("identity_hiding")):
         raise HTTPException(status_code=403, detail="sensitive ticket hidden")
     if principal.is_super_admin:
         return
@@ -814,7 +896,7 @@ def _scope_grievance(principal: OfficerPrincipal, row: dict) -> None:
         raise HTTPException(status_code=403, detail="outside department scope")
     if principal.taluka_scope and row.get("taluka_id") != principal.taluka_scope:
         raise HTTPException(status_code=403, detail="outside taluka scope")
-    if not principal.can_view_sensitive and (row.get("sensitive") or row.get("identity_hiding")):
+    if not principal.can_review_protected_cases and (row.get("sensitive") or row.get("identity_hiding")):
         raise HTTPException(status_code=403, detail="sensitive ticket hidden")
 
 
@@ -1716,31 +1798,37 @@ def audit_log(
 def audit_groups(
     days: int = Query(default=30, ge=1, le=366),
     limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    actor: Literal["all", "ai", "officer"] = "all",
     principal: OfficerPrincipal = Depends(require_officer),
 ) -> dict[str, Any]:
     """Activity with one entry per incident; each case and its steps sit inside it."""
     where, params = _scope_sql(principal)
+    actor_filter = ""
+    if actor != "all":
+        is_person = "COALESCE(a.actor_type::text,'') ~* 'officer|human|citizen'"
+        actor_filter = " AND " + (is_person if actor == "officer" else f"NOT ({is_person})")
     with _connect(readonly=principal.is_super_admin) as conn:
         heads = conn.execute(
             f"""
             SELECT COALESCE(i.incident_code, g.grievance_id) AS key, MAX(i.incident_code) AS incident_code,
-                   MAX(a.created_at) AS last_at, ARRAY_AGG(DISTINCT g.grievance_id) AS ids
+                   MAX(a.created_at) AS last_at,count(*) OVER () AS total, ARRAY_AGG(DISTINCT g.grievance_id) AS ids
             FROM audit_logs a
             JOIN grievances g ON g.grievance_id = a.grievance_id
             LEFT JOIN incidents i ON i.incident_id = g.incident_id
-            WHERE {where} AND a.created_at >= NOW() - make_interval(days => %s)
-            GROUP BY 1 ORDER BY last_at DESC LIMIT %s
+            WHERE {where} AND a.created_at >= NOW() - make_interval(days => %s) {actor_filter}
+            GROUP BY 1 ORDER BY last_at DESC,key DESC LIMIT %s OFFSET %s
             """,
-            [*params, days, limit + 1],
+            [*params, days, limit + 1, offset],
         ).fetchall()
         shown = [dict(h) for h in heads[:limit]]
         ids = [gid for h in shown for gid in h["ids"]]
         rows = conn.execute(
-            """
+            f"""
             SELECT a.created_at, a.grievance_id, a.actor, a.actor_type, a.action, a.reason_code,
                    g.status, g.category_id, g.responsible_department_id AS department_id, g.taluka_id
             FROM audit_logs a JOIN grievances g ON g.grievance_id = a.grievance_id
-            WHERE a.grievance_id = ANY(%s) ORDER BY a.created_at
+            WHERE a.grievance_id = ANY(%s) {actor_filter} ORDER BY a.created_at
             """,
             (ids,),
         ).fetchall() if ids else []
@@ -1764,7 +1852,7 @@ def audit_groups(
         }
         for h in shown
     ]
-    return {"groups": groups, "truncated": len(heads) > limit}
+    return {"groups": groups, "truncated": len(heads) > limit, "total": heads[0]["total"] if heads else offset}
 
 
 @router.get("/audit-export.csv")
