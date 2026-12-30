@@ -1,7 +1,7 @@
-# Adapter handover preparation
+# Adapter handover status
 
-This code is tested preparation. It does not claim that the existing email,
-Telegram or voice processes have already changed generation.
+Voice handover is deployed as recorded below. Email and Telegram changes remain
+tested preparation; their existing polling processes have not changed generation.
 
 Telegram now retains an existing draft after a temporary reply failure instead
 of starting another complaint. Stream fallback uses the same message ID and a
@@ -46,5 +46,42 @@ reads. Citizen and officer pages had no failures; 33 of 146 catalog reads return
 429 under the current shared request quota. This is recorded as a limitation,
 not a successful load gate. A separate bounded quota for the three exact
 reference-data GET routes is implemented and locally tested; intake operations
-retain their existing protection. Deploying that backend change and repeating the
-workload remain necessary before claiming this limitation resolved on cloud.
+retain their existing protection. The change is now deployed as API 00adf4f. A matched four-concurrent, two-minute
+rerun made 424 requests with zero failures, including all 141 catalog reads;
+see [public read verification](PUBLIC_READ_VERIFICATION.md).
+
+## Deployed voice handover — b19dba9
+
+A separate private CloudFront VPC origin targets the new bridge on host port 8008.
+Ingress is limited to the AWS-managed CloudFront VPC origin security group. The
+new bridge forwards calls created before the recorded cutoff to the original
+host-local bridge on port 8002. CloudFront deployment completed before the cutoff.
+Both bridges remain running, and the predecessor is retained through cutoff plus
+the configured 30-minute absolute call lifetime. Renaming containers changed no
+listening process or active-call state.
+
+Authenticated synthetic webhook envelopes through the actual public route verified
+that a pre-cutover call could end on its original bridge. A post-cutover call
+started a real-model intake draft in 4.164 seconds, classified C003, and stored
+exactly one VOICE/NEEDS_INFO draft. Repeating the tool request returned the same
+result; the response exposed no stream or receipt token. The synthetic call then
+ended. Nothing was confirmed or filed. This is webhook/API integration evidence,
+not a real phone/audio session or an outbound call.
+
+Voice candidate uses the existing credential and assistant scope, the current
+HTTPS backend, and a 50-second backend timeout within the CloudFront read timeout.
+Both bridge processes were running with zero restarts at verification. The
+canonical `nivaran-vapi-adapter` now names the new bridge; the old bridge has a
+`nivaran-vapi-legacy-` name. Email and Telegram processes remain unchanged.
+
+
+## Reply destination
+
+Email replies go to the verified incoming sender, with In-Reply-To/References
+preserving the incoming conversation. Incoming Reply-To does not redirect the
+outgoing citizen response. Telegram replies stay in the originating chat/session.
+There is no fixed test recipient or separate citizen destination. Two interleaved
+sender/session isolation regressions were added; all 58 email/Telegram tests pass.
+Fixture checks do not establish that the older polling processes have activated
+the prepared source updates. Live channel verification can observe a sender's
+normal incoming test conversation without configuring a dedicated recipient.

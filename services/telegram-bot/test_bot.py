@@ -461,3 +461,20 @@ def test_default_fallback_does_not_route_to_retained_pre_policy_api(monkeypatch)
     monkeypatch.setattr(bot,'NIVARAN_API','https://current.example')
     monkeypatch.setattr(bot,'NIVARAN_API_FALLBACK','')
     assert bot.api_bases()==['https://current.example']
+
+
+def test_interleaved_chats_keep_drafts_capabilities_and_replies_in_their_own_session(monkeypatch):
+    sessions={101:{'draft_id':'draft-a','stream_token':'token-a','status':'chatting','language_code':'en'},
+              202:{'draft_id':'draft-b','stream_token':'token-b','status':'chatting','language_code':'en'}}
+    monkeypatch.setattr(bot,'SESSIONS',sessions)
+    seen=[];replies=[]
+    def intake(text,language,message_id,sess=None):
+        seen.append((message_id,sess['draft_id'],sess['stream_token']))
+        return {'status':'NEEDS_INFO','citizen_message':'Please share the landmark.','draft_card':{},'questions':[], 'missing_required_fields':[]}
+    monkeypatch.setattr(bot,'nivaran_chat',intake)
+    monkeypatch.setattr(bot,'send_message',lambda chat_id,*args,**kwargs:replies.append(chat_id))
+    for chat,text,message in [(101,'Near the first school','a1'),(202,'Near the second market','b1'),(101,'Beside the first school gate','a2')]:
+        before=len(replies)
+        bot.handle_text(chat,text,message)
+        assert replies[before:] and set(replies[before:])=={chat}
+    assert seen==[('a1','draft-a','token-a'),('b1','draft-b','token-b'),('a2','draft-a','token-a')]
