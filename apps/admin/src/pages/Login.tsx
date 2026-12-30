@@ -49,23 +49,23 @@ export default function Login() {
   const shownError = error ?? loginError
 
   return (
-    <main className="desk-signin grid min-h-screen bg-white md:grid-cols-2">
-      <section className="flex items-center border-b border-[#dde3d8] bg-[#e5f0e8] px-6 py-10 text-[#182923] md:border-b-0 md:border-r md:px-16">
+    <main className="desk-signin">
+      <section className="signin-brand">
         <div className="mx-auto w-full max-w-lg">
-          <NivaranMark className="h-14 w-14" />
+          <NivaranMark className="h-10 w-10" />
           <p className="mt-6 text-sm font-semibold text-[#236354]">{t.app.org}</p>
-          <h1 className="mt-3 text-4xl font-semibold tracking-tight md:text-5xl">
+          <h1 className="mt-3 text-2xl font-semibold tracking-tight">
             {t.app.name}
           </h1>
-          <p className="mt-3 text-lg text-[#53665e]">{t.app.console}</p>
+
         </div>
       </section>
-      <section className="flex items-center justify-center px-6 py-12">
+      <section className="signin-panel">
         <div className="w-full max-w-sm">
           <h2 className="text-2xl font-semibold text-[#182923]">{session ? 'Switch officer account' : t.auth.signIn}</h2>
 
-          <p className="mb-6 mt-2 text-sm text-[#53665e]">{t.auth.signInSubtitle}</p>
-          <form onSubmit={submit} className="desk-signin-form space-y-4 rounded-xl border border-[#dde3d8] p-6">
+
+          <form onSubmit={submit} className="desk-signin-form space-y-4">
           <div>
             <label htmlFor="login-account" className="mb-1 block text-xs font-medium text-zinc-500">Role or department</label>
             <select id="login-account" className="input w-full" value={account} required

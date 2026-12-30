@@ -20,27 +20,15 @@ import { formatDateTime, isSlaBreached, timeAgo } from '../lib/format'
 
 export type Tone = 'slate' | 'green' | 'amber' | 'red' | 'brand' | 'violet'
 
+const NEUTRAL_CHIP = 'bg-zinc-50 text-zinc-600 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700'
+const GREEN_CHIP = 'bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-900 dark:text-brand-200 dark:ring-brand-700'
 const TONE_CHIP: Record<Tone, string> = {
-  slate:
-    'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-300 dark:ring-zinc-500/25',
-  green:
-    'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25',
-  amber:
-    'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/25',
-  red: 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/25',
-  brand:
-    'bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/25',
-  violet:
-    'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/25',
+  slate: NEUTRAL_CHIP, green: GREEN_CHIP, amber: NEUTRAL_CHIP,
+  red: NEUTRAL_CHIP, brand: GREEN_CHIP, violet: NEUTRAL_CHIP,
 }
-
 const TONE_DOT: Record<Tone, string> = {
-  slate: 'bg-zinc-400',
-  green: 'bg-emerald-500',
-  amber: 'bg-amber-500',
-  red: 'bg-red-500',
-  brand: 'bg-brand-500',
-  violet: 'bg-violet-500',
+  slate:'bg-zinc-400', green:'bg-brand-600', amber:'bg-zinc-500',
+  red:'bg-zinc-700', brand:'bg-brand-600', violet:'bg-zinc-500',
 }
 
 /** Status → traffic-light tone (the single source of truth). */

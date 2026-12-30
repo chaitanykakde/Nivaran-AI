@@ -18,7 +18,7 @@ import { useI18n } from '../i18n'
 import { PageHeader, Spinner, ErrorState, EmptyState, StatTile } from '../components/common'
 import { prettify, StatusBadge } from '../components/badges'
 
-const PALETTE = ['#236354', '#b0782a', '#5276a4', '#94729e', '#a65143', '#568078']
+const PALETTE = ['#236354', '#508072', '#72998c', '#94b0a6', '#b0c4bc', '#cdd9d3']
 const OTHER_COLOR = '#889391'
 const tooltipStyle = { borderRadius: 12, fontSize: 12 }
 
@@ -36,20 +36,20 @@ const ACCENT = {
 const problemAccent = (n: number) => (n > 0 ? ACCENT.red : ACCENT.green)
 const problemHint = (n: number, bad: string) => (n > 0 ? bad : 'All clear')
 
-function SectionTitle({ children, hint }: { children: React.ReactNode; hint?: string }) {
+function SectionTitle({ children }: { children: React.ReactNode; hint?: string }) {
   return (
     <div className="mb-3">
       <h2 className="text-[11px] font-semibold uppercase tracking-eyebrow text-zinc-400">{children}</h2>
-      {hint && <p className="mt-0.5 text-xs text-zinc-500">{hint}</p>}
+
     </div>
   )
 }
 
-function ChartCard({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+function ChartCard({ title, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (
     <div className="card min-w-0 p-5 sm:p-6">
       <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
-      {description && <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{description}</p>}
+
       <div className="mt-5">{children}</div>
     </div>
   )
@@ -198,7 +198,7 @@ export default function Dashboard() {
       {/* KPI row — volume on the left, traffic-light health signals on the right */}
       <section>
         <SectionTitle hint="Live totals across your scope">Overview</SectionTitle>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <div className="console-stat-strip">
           <StatTile
             icon={FileWarning}
             label={t.analytics.totalGrievances}

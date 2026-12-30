@@ -27,9 +27,12 @@ export default function PolicyUpdates() {
   }
   async function run(action:()=>Promise<void>) { setBusy(true);setError('');try { await action() } catch(e) {setError(e instanceof Error?e.message:'Please try again.')} finally {setBusy(false)} }
   useEffect(()=>{void run(async()=>{const state=await request('/active');setActive(state);setVersion(state.version==='V2'?'V3':state.version==='V3'?'V4':state.version==='V4'?'V4':'V2');setReport(await request('/history'))})},[session?.token])
+  if (!active) return <section className="release-page"><header className="release-header"><h1>Policy updates</h1></header>
+    {error ? <div role="alert" className="release-alert">{error}<button type="button" onClick={()=>void run(async()=>{setActive(await request('/active'));setReport(await request('/history'))})}>Retry</button></div> : <p role="status" className="console-loading">Loading current guidelines…</p>}
+  </section>
   const nextVersion=active?.version==='V2'?'V3':active?.version==='V3'?'V4':active?.version==='V4'?null:'V2'
-  return <main className="release-page" aria-busy={busy}>
-    <header className="release-header"><span className="release-kicker">Service guidelines</span><h1>Policy updates</h1><p>Review new guidelines, check what changes, then apply them to open complaints.</p></header>
+  return <section className="release-page" aria-busy={busy}>
+    <header className="release-header"><span className="release-kicker">Service guidelines</span><h1>Policy updates</h1></header>
     <div className="release-stats"><section><ShieldCheck size={22}/><div><small>In use now</small><strong>{active?.version??'V1 · Original guidelines'}</strong></div></section><section><FileCheck2 size={22}/><div><small>Open complaint updates</small><strong>{active?.application_status==='COMPLETE'?'Up to date':active?.version?'Waiting for updates':'Original guidelines'}</strong></div></section></div>
     {error&&<div role="alert" className="release-alert">{error}</div>}
     {isReadOnly&&<p className="release-note">You can review guidelines. An authorized officer must upload or activate changes.</p>}
@@ -51,5 +54,5 @@ export default function PolicyUpdates() {
       {report?.imports?.map((item,index)=><p className="release-history-row" key={index}><strong>{item.version}</strong><span>{item.outcome==='VALIDATED'?'Files checked':item.outcome==='REJECTED'?'Corrections needed':'Version already uploaded'}</span><time>{new Date(item.created_at).toLocaleString()}</time></p>)}
       {!report?.imports?.length&&!report?.outcome&&!report?.application&&<p className="release-empty">No uploads to show yet.</p>}
     </section>
-  </main>
+  </section>
 }

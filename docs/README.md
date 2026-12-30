@@ -21,3 +21,5 @@ Operating notes and design records for Nivaran AI Part 1.
 Keep architecture PDFs in `architecture/` when they exist. New decisions go in `adr/` with the next unused number.
 
 Current outstanding work: [REMAINING_TASKS.md](REMAINING_TASKS.md).
+
+Admin screen audit and design changes: [ADMIN_UI_AUDIT.md](ADMIN_UI_AUDIT.md).

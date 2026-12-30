@@ -1326,11 +1326,11 @@ function AttachmentGallery({
 
       {lightbox && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
           onClick={() => setLightbox(null)}
         >
           <div
-            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-2xl bg-zinc-950 shadow-2xl"
+            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950"
             onClick={(e) => e.stopPropagation()}
           >
             <button

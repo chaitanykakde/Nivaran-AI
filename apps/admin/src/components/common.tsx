@@ -49,7 +49,7 @@ export function PageHeader({
   actions?: React.ReactNode
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="console-page-heading mb-6 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         {eyebrow && <div className="eyebrow mb-1.5 text-brand-600 dark:text-brand-400">{eyebrow}</div>}
         <h1 className="text-[1.6rem] font-semibold leading-tight tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -92,7 +92,7 @@ export function StatTile({
   to?: string
 }) {
   const tile = (
-    <div className="card flex h-full flex-col p-4 transition-shadow duration-200 hover:shadow-card-hover">
+    <div className="console-stat flex h-full flex-col p-4">
       <div className="flex items-start justify-between gap-2">
         <span className="line-clamp-2 min-h-[2.2em] text-[11px] font-semibold uppercase leading-tight tracking-eyebrow text-zinc-400">
           {label}

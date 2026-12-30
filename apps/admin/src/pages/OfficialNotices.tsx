@@ -123,7 +123,8 @@ export default function OfficialNotices({ departmentDesk = false }: { department
     <header className="desk-workspace-heading"><h1>Official notices</h1></header>
     {error && <p className="desk-notice" role="alert">{error}</p>}
     {feedback && <p className="desk-notice" role="status">{feedback}</p>}
-    <div className="desk-split">
+    {!data&&!error&&<p role="status" className="console-loading">Loading notices…</p>}
+    <div className="desk-split desk-notice-layout">
       {departmentDesk ? <section className="desk-card">
         <h2>Publish a department notice</h2>
         <form className="desk-dialog" onSubmit={submitNotice}>

@@ -12,7 +12,7 @@ export default function Settings() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title={t.settings.title} subtitle={t.settings.subtitle} />
+      <PageHeader title={t.settings.title} />
 
       <div className="card p-5">
         <div className="flex items-start gap-3">
@@ -34,7 +34,7 @@ export default function Settings() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="settings-info-grid">
         <InfoCard icon={User} title={t.live.signedInAs} value={session?.username ?? '—'} tone="violet" />
         <InfoCard
           icon={ShieldCheck}
@@ -73,18 +73,10 @@ export default function Settings() {
   )
 }
 
-const TONES: Record<string, string> = {
-  amber: 'text-amber-700 bg-amber-100 dark:text-amber-300 dark:bg-amber-500/15',
-  emerald: 'text-green-700 bg-green-100 dark:text-green-300 dark:bg-green-500/15',
-  slate: 'text-zinc-600 bg-zinc-100 dark:text-zinc-300 dark:bg-zinc-500/15',
-  violet: 'text-brand-600 bg-brand-100 dark:text-brand-300 dark:bg-brand-500/15',
-}
-
 function InfoCard({
   icon: Icon,
   title,
   value,
-  tone,
 }: {
   icon: typeof Database
   title: string
@@ -93,7 +85,7 @@ function InfoCard({
 }) {
   return (
     <div className="card flex items-center gap-3 p-4">
-      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${TONES[tone]}`}>
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center text-zinc-500">
         <Icon className="h-4 w-4" />
       </span>
       <div className="min-w-0">

@@ -2,9 +2,9 @@ import Escalations from './Escalations'
 import { departmentRoleLabel } from '../lib/officerLabels'
 import PolicyUpdates from './PolicyUpdates'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Clock3, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert } from 'lucide-react'
-import { API_BASE, LOCAL_DEMO } from '../lib/config'
+import { Link, NavLink, Navigate, Route, Routes, useNavigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, Clock3, ExternalLink, Layers3, LockKeyhole, LogOut, ShieldCheck, RefreshCw, Inbox, ListChecks, Bot, CircleAlert, Menu, X, SlidersHorizontal, Bell, FileText, UserRound } from 'lucide-react'
+import { API_BASE } from '../lib/config'
 import { useAuth } from '../lib/auth'
 import { ApiError, isAuthError } from '../lib/api'
 import { useReference } from '../lib/reference'
@@ -176,7 +176,7 @@ function QueueFilters({ filters, apply, departments, defaultSort, statuses, look
     <label>Status<select aria-label="Status" name="status" defaultValue={filters.get('status') ?? ''}><option value="">Any status</option>{statuses.map(status => <option key={status} value={status}>{fmt(status)}</option>)}</select></label>
     <label>Sort by<select aria-label="Sort by" name="sort" defaultValue={filters.get('sort') ?? defaultSort}><option value="newest">Newest first</option><option value="deadline">Earliest SLA</option></select></label>
     {departments && <label className="desk-check"><input type="checkbox" name="unmapped_only" value="true" defaultChecked={filters.get('unmapped_only') === 'true'} /> Unmapped</label>}
-    <button className="desk-primary" type="submit">Apply filters</button>
+    <button type="submit">Apply filters</button>
     <button type="button" onClick={event => { event.currentTarget.form?.reset(); apply(new URLSearchParams()) }}>Clear</button>
   </form>
 }
@@ -220,6 +220,9 @@ function TextField({ label, name = 'note', required = true }: { label: string; n
 function DeskLayout({ central }: { central: boolean }) {
   const { session, logout } = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const [menuOpen,setMenuOpen] = useState(false)
+  useEffect(()=>setMenuOpen(false),[pathname])
   const { deptName, talukaName } = useReference()
   const human = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/human-queue' : '/department/work-orders')
   const protectedQueue = useDeskData<{ incidents: Incident[] }>(central ? '/incidents/sensitive-disputes' : '/department/work-orders?filter=disputed')
@@ -232,23 +235,30 @@ function DeskLayout({ central }: { central: boolean }) {
     { path: '/resolver/disputes', label: 'Reopened disputes' },
     { path: '/resolver/sla', label: 'SLA deadlines' },
   ]
-  const navIcons = central ? [Inbox, ShieldCheck, Clock3, Layers3, Bot] : [ListChecks, CircleAlert, Clock3]
+  const navIcons = central ? [Inbox, ShieldCheck, Clock3, Layers3, Bot, ListChecks] : [ListChecks, CircleAlert, Clock3]
   return <div className="desk-shell">
-    <aside className="desk-sidebar">
-      <div className="desk-brand"><img src="/nivaran-mark.png" alt="" /><span>Nivaran AI</span></div>
-      <div className="desk-role"><strong>{central ? 'Addressal Officer' : departmentRoleLabel(session?.department_level)}</strong>
-        <span>{central ? 'Central Redressal Desk' : deptName(session?.department_id)}</span>
-        <span>{session?.username}{LOCAL_DEMO ? ' · Local workspace' : ''}</span>
-        {!central && <span className="desk-scope"><LockKeyhole size={13} /> Department scoped · {session?.taluka_scope ? talukaName(session.taluka_scope) : 'All talukas'}</span>}
+    <aside className="desk-sidebar" data-open={menuOpen}>
+      <div className="desk-sidebar-top"><div className="desk-brand"><img src="/nivaran-mark.png" alt="" /><span>Nivaran AI</span></div>
+        <button type="button" className="desk-menu-toggle" aria-label="Navigation" aria-expanded={menuOpen} aria-controls="desk-navigation" onClick={()=>setMenuOpen(value=>!value)}>{menuOpen?<X size={20}/>:<Menu size={20}/>}</button>
       </div>
-      {central && <NavLink to="/addressal/policies">Policy updates</NavLink>}
-      <NavLink to={central ? '/addressal/escalations' : '/resolver/escalations'}>Follow-up and deadlines</NavLink>
-      <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
-        <NavLink to={central ? "/addressal/official-notices" : "/resolver/official-notices"}><span><Inbox size={17}/>Official notices</span></NavLink>
-        {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
-      </nav>
-      <Link className="desk-button" to="/accounts">Switch account</Link>
-      <button className="desk-logout" onClick={() => { logout(); navigate('/accounts', { replace: true }) }}> <LogOut size={15} /> Sign out</button>
+      <div className="desk-role"><strong>{central ? 'Addressal Officer' : departmentRoleLabel(session?.department_level)}</strong>
+        <span>{central ? 'Central desk' : deptName(session?.department_id)}</span>
+        {!central && session?.taluka_scope && <span className="desk-scope"><LockKeyhole size={13} />{talukaName(session.taluka_scope)}</span>}
+      </div>
+      <div id="desk-navigation" className="desk-navigation">
+        <nav aria-label={central ? 'Addressal navigation' : 'Department navigation'}>
+          <h2 className="desk-nav-heading">Work</h2>
+          {links.map((link,index) => { const Icon = navIcons[index] ?? Inbox; return <NavLink key={link.path} to={link.path} end><span><Icon size={17} aria-hidden="true"/>{link.label}</span>{'count' in link && link.count != null && <small>{link.count}</small>}</NavLink> })}
+          <h2 className="desk-nav-heading">Manage</h2>
+          <NavLink to={central ? '/addressal/escalations' : '/resolver/escalations'}><span><Bell size={17} aria-hidden="true"/>Follow-up and deadlines</span></NavLink>
+          <NavLink to={central ? '/addressal/official-notices' : '/resolver/official-notices'}><span><FileText size={17} aria-hidden="true"/>Official notices</span></NavLink>
+          {central && <NavLink to="/addressal/policies"><span><SlidersHorizontal size={17} aria-hidden="true"/>Policy updates</span></NavLink>}
+        </nav>
+        <div className="desk-account-actions"><span className="desk-account-name">{session?.username}</span>
+          <Link to="/accounts"><UserRound size={16} aria-hidden="true"/>Switch account</Link>
+          <button className="desk-logout" onClick={() => { logout(); navigate('/accounts', { replace: true }) }}><LogOut size={16} aria-hidden="true"/>Sign out</button>
+        </div>
+      </div>
     </aside>
     <main className="desk-main">
       <Routes>
