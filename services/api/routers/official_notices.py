@@ -87,7 +87,14 @@ def list_notices(p: Principal):
             """SELECT source_id,issuer FROM department_notice_sources
                WHERE enabled AND source_kind='OFFICIAL' AND index_url IS NOT NULL ORDER BY issuer"""
         ).fetchall()
-    return {"notices":notices,"runs":runs,"sources":sources}
+        publication_available = bool(scoped and db.execute(
+            """SELECT 1 FROM department_notice_sources WHERE source_kind='OFFICIAL' AND enabled
+               AND department_ids @> ARRAY[%s]::text[] AND cardinality(allowed_hosts)>0
+               AND (%s::text IS NULL OR cardinality(taluka_ids)=0 OR taluka_ids @> ARRAY[%s]::text[])
+               LIMIT 1""", (p.department_id, p.taluka_scope, p.taluka_scope),
+        ).fetchone())
+    return {"notices":notices,"runs":runs,"sources":sources,
+            "department_publication_available":publication_available}
 
 
 class DepartmentNotice(Contract):
