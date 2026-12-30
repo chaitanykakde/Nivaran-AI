@@ -78,3 +78,26 @@ This establishes tested behavior on these scenarios, not universal classificatio
 accuracy, real repair quality, external notification delivery or government
 production acceptance. Earlier infrastructure-readiness gaps remain in
 `END_TO_END_VERIFICATION.md`.
+
+## Deployed result
+
+Implementation `89e95bfe4d106c78daf308e7f0eafdb54329bfa8` is deployed on `phase5ui`.
+The complete backend workflow gate passed inside the cloud-built image against a
+disposable RDS schema, which was then removed. Live V4 remained active with no
+repeated policy transition. API health reports the exact release commit; active
+policy/history/ownership/inbox/delivery endpoints passed authenticated read checks.
+API, planner, Judge and existing workers are running. Both React builds were
+published again and live asset/catalog checks were performed separately.
+
+A SQLAlchemy-style database URL initially stopped the candidate before rollout.
+The verifier now normalizes it and uses a generic invalid-configuration error.
+A diagnostic exposed the previous database credential; it was rotated, all runtime
+consumers synchronized, database reads checked and old-credential rejection verified.
+Officer/citizen passwords were unchanged. Complete release diagnostics stay in
+private host logs; printed failure excerpts redact connection credentials.
+
+Judge and Agent 1/planner implementation files were not changed in this release.
+Their existing fixture option replaces the model response only during tests.
+Checklist loading, evidence prechecks, workflow fencing and result application
+use the normal worker code. These results establish workflow behavior with
+controlled decisions; they do not measure the models' judgment accuracy.
