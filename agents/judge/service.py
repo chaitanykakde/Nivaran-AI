@@ -29,6 +29,18 @@ DOCUMENTED_POLICY = (
     "required fact unsupported."
 )
 
+PRACTICAL_STANDARD = (
+    " Apply a practical standard, not a perfect one. Field officers write short notes in plain words, "
+    "often with spelling or grammar mistakes; judge the meaning, not the writing. An item is supported when "
+    "the note gives a relevant, believable answer to it. Do not require measurements, dates, part names, "
+    "repeated location names or technical detail that the note simply leaves out. Work can be an operational "
+    "action, such as reopening a valve or restoring supply, not only a repair. For photos, ordinary "
+    "differences in angle, distance or lighting are not a reason to reject. List every supported item in "
+    "matched_items, and let confidence reflect whether the work was done, not how well the note is written. "
+    "Still request revision when the submission says work is pending or was not done, contradicts itself, "
+    "is meaningless, leaves an item unanswered, or shows a different place or problem."
+)
+
 
 class ModelVerdict(Contract):
     location_match: Literal["SUPPORTED","UNCERTAIN","MISMATCH"] = "UNCERTAIN"
@@ -48,8 +60,11 @@ def judge(context: dict, *, images: tuple[bytes, ...] = (), fixture: dict | None
     schema = create_model("ScopedVerdict", __base__=ModelVerdict,
                           matched_items=(list[Literal[ids]], Field(max_length=10)))
     policy = " " + DOCUMENTED_POLICY if context.get("evidence_mode") == "DOCUMENTED" else ""
-    verdict, usage = generate("judge", PROMPT + policy + " Return checklist IDs in matched_items." + explanation_prompt("judge"),
+    verdict, usage = generate("judge", PROMPT + policy + PRACTICAL_STANDARD + " Return checklist IDs in matched_items." + explanation_prompt("judge"),
                               context, schema, images=images)
     values = verdict.model_dump()
     values["mismatch_reason"] = verdict.mismatch_reason or None
+    if verdict.verdict == "REVISION_REQUESTED" and not values["mismatch_reason"]:
+        # The model sometimes explains a rejection only in public_explanation.
+        values["mismatch_reason"] = " ".join(verdict.public_explanation) or "The submission does not support every checklist item."
     return JudgeVerdict(**values, advisory_label=ADVISORY), usage

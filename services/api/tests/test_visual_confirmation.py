@@ -107,3 +107,47 @@ def test_documented_pass_keeps_existing_policy_eligible_path(monkeypatch):
         },
     )
     assert verdict.verdict == "PASS" and not verdict.requires_human_review
+
+
+def _documented(monkeypatch, **fixture):
+    monkeypatch.setenv("NIVARAN_WORKFLOW_REVIEW", "1")
+    items = [{"id": name, "requirement": name, "evidence_kind": "DOCUMENTED"} for name in ("work", "check")]
+    return worker._assess(
+        {
+            "verification_brief": {
+                "expected_solution": "Restore water",
+                "requires_visual_proof": False,
+                "department_checklists": {"D002": items},
+            },
+            "department_id": "D002",
+            "disputed_at": None,
+            "policy_evidence_mode": "officer_note",
+            "completion_note": "valve was closed by mistake, opened it, taps are running",
+        },
+        [],
+        [],
+        {"verdict": "PASS", "confidence": 0.7, "matched_items": ["work", "check"], "mismatch_reason": None, **fixture},
+    )[0]
+
+
+def test_moderate_confidence_documented_pass_is_accepted(monkeypatch):
+    assert _documented(monkeypatch).verdict == "PASS"
+
+
+def test_low_confidence_or_unanswered_item_still_needs_revision(monkeypatch):
+    assert _documented(monkeypatch, confidence=0.59).verdict == "REVISION_REQUESTED"
+    assert _documented(monkeypatch, matched_items=["work"]).verdict == "REVISION_REQUESTED"
+
+
+def test_rejection_without_a_reason_uses_the_explanation(monkeypatch):
+    from agents.judge import service
+    from agents.provider import Usage
+
+    def generated(stage, prompt, context, schema, **kwargs):
+        return schema(verdict="REVISION_REQUESTED", confidence=0.9, matched_items=[],
+                      public_explanation=["The work is still pending."]), Usage("test", None, None)
+
+    monkeypatch.setattr(service, "generate", generated)
+    verdict, _ = service.judge({"checklist": [{"id": "work"}], "evidence_mode": "DOCUMENTED"})
+    assert verdict.verdict == "REVISION_REQUESTED"
+    assert verdict.mismatch_reason == "The work is still pending."

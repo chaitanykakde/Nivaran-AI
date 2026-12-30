@@ -95,8 +95,10 @@ separate measurements.
 
 The graph's architecture guide describes available paths. A highlighted step
 requires recorded events; it does not claim that every depicted path occurred.
-Only published cases are searchable publicly. Typing a private grievance number
-must not publish it or bypass its receipt/officer access controls.
+The synthetic test deployment publishes every filed case. Protected cases appear
+only under an anonymous `ANON-` reference; searching their grievance number returns
+nothing. Without `NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES=1`, only explicitly
+published cases are searchable. Receipt and officer access controls are unchanged.
 
 ## Remaining operational acceptance
 
