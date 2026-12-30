@@ -11,17 +11,18 @@ import {
 import type { Stage } from './types'
 import '@xyflow/react/dist/style.css'
 
-const height = 626
+const height = 714
 const nodesById = {
-  intake: { title: 'Intake Agent', component: 'Component 1', stage: 'INTAKE', icon: MessageCircle, y: 20 },
-  memory: { title: 'Case Memory', component: 'Component 2', stage: 'ENRICHMENT', icon: Database, y: 95 },
-  router: { title: 'Policy Router', component: 'Component 3', stage: 'POLICY', icon: GitBranch, y: 170 },
-  planner: { title: 'AI Planner', component: 'Component 4', stage: 'PLANNER', icon: Bot, y: 253 },
-  officer: { title: 'Addressal Officer', component: 'Component 4', stage: 'PLANNER', icon: UserRoundCheck, y: 253 },
-  department: { title: 'Department', stage: 'OPERATIONS', icon: HardHat, y: 334 },
+  intake: { title: 'Intake Agent', component: 'Citizen report', stage: 'INTAKE', icon: MessageCircle, y: 20 },
+  memory: { title: 'Case Memory', component: 'Related cases', stage: 'ENRICHMENT', icon: Database, y: 95 },
+  router: { title: 'Policy checks', component: 'Current guidelines', stage: 'POLICY', icon: GitBranch, y: 170 },
+  planner: { title: 'Agent 1', component: 'Plan or answer', stage: 'PLANNER', icon: Bot, y: 253 },
+  officer: { title: 'Addressal Officer', component: 'Human review', stage: 'PLANNER', icon: UserRoundCheck, y: 253 },
+  department: { title: 'Duty Officer', stage: 'OPERATIONS', icon: HardHat, y: 334 },
   judge: { title: 'Completion Judge', stage: 'JUDGE', icon: ClipboardCheck, y: 409 },
-  citizen: { title: 'Citizen Decision', stage: 'CITIZEN', icon: MessageCircle, y: 484 },
-  closed: { title: 'Case Closed', stage: 'CITIZEN', icon: CircleCheck, y: 565 },
+  approval: { title: 'Addressal approval', component: 'When required', stage: 'JUDGE', icon: UserRoundCheck, y: 484 },
+  citizen: { title: 'Citizen Decision', stage: 'CITIZEN', icon: MessageCircle, y: 565 },
+  closed: { title: 'Case Closed', stage: 'CITIZEN', icon: CircleCheck, y: 646 },
 } satisfies Record<string, { title: string; component?: string; stage: Stage; icon: typeof Bot; y: number }>
 
 type NodeId = keyof typeof nodesById
@@ -77,9 +78,10 @@ const flags: Record<string, string> = {
   LOCKED: 'Protected case', DEGRADED: 'Limited automation', DISPUTE_REOPEN: 'Returned for review',
 }
 
-export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reopened, addressalReview, confirmed, filterStage, onFilter }: {
+export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reopened, addressalReview, noticeResolution, humanApproved, confirmed, filterStage, onFilter }: {
   activeStage: Stage | null; visited: Set<Stage>; flag: string | null; lane: 'AI' | 'HUMAN' | null
   revision: boolean; reopened: boolean; addressalReview: boolean; confirmed: boolean; filterStage: Stage | ''; onFilter: (stage: Stage) => void
+  noticeResolution: boolean; humanApproved: boolean
 }) {
   const reduced = useReducedMotion()
   const flowId = useId()
@@ -95,12 +97,12 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
   const laneWidth = Math.min(166, (width - 80) / 2)
   const nodes: DiagramNode[] = (Object.keys(nodesById) as NodeId[]).map(id => {
     const { stage, y } = nodesById[id]
-    const branch = id === 'planner' || id === 'officer'
+    const branch = id === 'planner' || id === 'officer' || id === 'approval'
     const matchesLane = id === 'planner' ? lane === 'AI' : lane === 'HUMAN'
     const nodeWidth = branch ? laneWidth : mainWidth
     const x = (width - nodeWidth) / 2 + (branch ? (laneWidth + 18) / 2 * (id === 'planner' ? -1 : 1) : 0)
     let state: DiagramNode['data']['state'] = 'waiting'
-    if (addressalReview && id === 'officer') state = 'active'
+    if (id === 'approval') state = addressalReview ? 'active' : humanApproved ? 'visited' : 'waiting'
     else if (addressalReview && id === 'judge') state = 'visited'
     else if (id === 'closed') state = confirmed ? 'active' : 'waiting'
     else if (id === 'citizen' && confirmed) state = 'visited'
@@ -138,14 +140,19 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
   const edges = [
     forward('intake', 'memory'), forward('memory', 'router'),
     forward('router', 'planner', lane === 'AI'), forward('router', 'officer', lane === 'HUMAN'),
-    forward('planner', 'department', lane === 'AI'), forward('officer', 'department', lane === 'HUMAN'),
-    forward('department', 'judge'), forward('judge', 'citizen'), forward('citizen', 'closed'),
+    forward('planner', 'department', lane === 'AI' && !noticeResolution), forward('officer', 'department', lane === 'HUMAN'),
+    forward('department', 'judge'),
+    ...(addressalReview || humanApproved
+      ? [forward('judge', 'approval'), forward('approval', 'citizen')]
+      : [forward('judge', 'citizen', !noticeResolution)]),
+    ...(noticeResolution ? [forward('planner', 'citizen')] : []),
+    forward('citizen', 'closed'),
     loop('judge', 'department', 'revision', 'Retry work', 21, revision),
     loop('citizen', 'router', 'dispute', 'Dispute', width - 21, reopened),
   ]
 
   return <section className="telemetry-panel telemetry-graph" aria-label="Grievance workflow">
-    <header><div><h2>System workflow</h2><p>{confirmed ? 'Resolution confirmed by the citizen' : addressalReview ? 'Waiting for Addressal review' : activeStage === 'CITIZEN' ? 'Waiting for citizen confirmation' : 'Intake to closure'}</p></div>
+    <header><div><h2>System workflow</h2><p>{confirmed ? 'Resolution confirmed by the citizen' : addressalReview ? 'Waiting for Addressal review' : activeStage === 'CITIZEN' ? 'Waiting for citizen confirmation' : activeStage === 'OPERATIONS' ? (revision ? 'Waiting for revised work' : 'Waiting for department action') : activeStage === 'PLANNER' && lane === 'HUMAN' ? 'With the Addressal Officer for review' : 'Intake to closure'}</p></div>
       {flag && <span className="telemetry-pill warning"><RotateCcw size={13} />{flags[flag] ?? flag}</span>}</header>
     <div className="telemetry-graph-canvas" ref={canvas} style={{ height }}>
       {width > 160 && <ReactFlow id={flowId} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}

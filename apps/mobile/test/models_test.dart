@@ -5,6 +5,42 @@ import 'package:nivaran_mobile/api/models.dart';
 import 'package:nivaran_mobile/speech/wav.dart';
 
 void main() {
+  test('V2 to V4 IDs and policy metadata preserve JSON false and numbers', () {
+    for (final entry in {'V2': 'C040', 'V3': 'C050', 'V4': 'C060'}.entries) {
+      final resp = DraftSessionResponse.fromJson({
+        'draft_id': 'd-policy',
+        'status': 'NEEDS_INFO',
+        'policy_version': entry.key,
+        'draft_card': {
+          'category_id': entry.value,
+          'responsible_department_id': 'D028',
+        },
+        'field_definitions': [
+          {'field_id': 'access_blocked', 'prompt': 'Is access blocked?', 'type': 'boolean', 'constraint': ''},
+        ],
+        'policy_answers': {'access_blocked': false, 'affected_sites': 0},
+        'field_errors': [
+          {'field_id': 'affected_sites', 'code': 'invalid'},
+        ],
+      });
+      expect(resp.policyVersion, entry.key);
+      expect(resp.draftCard.categoryId, entry.value);
+      expect(resp.draftCard.responsibleDepartmentId, 'D028');
+      expect(resp.policyAnswers['access_blocked'], isFalse);
+      expect(resp.policyAnswers['affected_sites'], 0);
+      expect(resp.fieldDefinitions.single.type, 'boolean');
+      expect(resp.fieldErrors.single.code, 'invalid');
+    }
+  });
+
+  test('legacy draft payload needs no policy metadata', () {
+    final resp = DraftSessionResponse.fromJson({'draft_id': 'old', 'status': 'DRAFT'});
+    expect(resp.policyVersion, isNull);
+    expect(resp.policyAnswers, isEmpty);
+    expect(resp.fieldDefinitions, isEmpty);
+    expect(resp.fieldErrors, isEmpty);
+  });
+
   test('parses goal-agent confirmation fields', () {
     final resp = DraftSessionResponse.fromJson({
       'draft_id': 'd1',

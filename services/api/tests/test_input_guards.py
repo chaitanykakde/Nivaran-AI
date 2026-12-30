@@ -16,19 +16,29 @@ client = TestClient(app)
 
 # --- input validation at the API entry points ---------------------------
 
+
 def test_start_junk_input_asks_for_description_no_error():
-    r = client.post("/api/intake/session/start", json={"channel": "WEB", "message_id": "g1", "text": "hi"})
+    r = client.post(
+        "/api/intake/session/start",
+        json={"channel": "WEB", "message_id": "g1", "text": "hi"},
+    )
     assert r.status_code == 200
     b = r.json()
     assert b["status"] == "NEEDS_INFO"
-    assert b["draft_card"]["category_id"] is None   # no LLM/classify ran on junk
-    assert b["questions"]                            # asks the user to describe
-    assert b["stream_token"]                         # conversation continues
+    assert b["draft_card"]["category_id"] is None  # no LLM/classify ran on junk
+    assert b["questions"]  # asks the user to describe
+    assert b["stream_token"]  # conversation continues
 
 
 def test_start_accepts_real_complaint():
-    r = client.post("/api/intake/session/start", json={
-        "channel": "WEB", "message_id": "g2", "text": "Garbage not collected and drain blocked near market"})
+    r = client.post(
+        "/api/intake/session/start",
+        json={
+            "channel": "WEB",
+            "message_id": "g2",
+            "text": "Garbage not collected and drain blocked near market",
+        },
+    )
     assert r.status_code == 200
 
 
@@ -49,6 +59,7 @@ def test_analyze_accepts_and_dedups():
 
 
 # --- rate limiting -------------------------------------------------------
+
 
 def test_rate_limit_returns_429_over_limit():
     async def ok(request):
@@ -77,10 +88,45 @@ def test_rate_limit_can_be_disabled_for_testing(monkeypatch):
 
 # --- TTL cache -----------------------------------------------------------
 
+
 def test_ttl_cache_get_set_and_expiry():
     c = TTLCache(ttl=0.05)
     c.set("k", 123)
     assert c.get("k") == 123
     import time
+
     time.sleep(0.08)
     assert c.get("k") is None
+
+
+def test_reference_reads_do_not_exhaust_intake_or_bypass_their_own_limit():
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    mini = Starlette(
+        routes=[
+            Route("/api/reference/categories", ok),
+            Route("/api/intake/chat", ok, methods=["POST"]),
+        ]
+    )
+    mini.add_middleware(RateLimitMiddleware, limit=2, reference_limit=3)
+    client = TestClient(mini)
+    assert all(
+        client.get("/api/reference/categories").status_code == 200 for _ in range(3)
+    )
+    assert client.get("/api/reference/categories").status_code == 429
+    assert client.post("/api/intake/chat").status_code == 200
+    assert client.post("/api/intake/chat").status_code == 200
+    assert client.post("/api/intake/chat").status_code == 429
+
+
+def test_health_is_available_after_request_allowance_is_exhausted():
+    async def ok(request):
+        return PlainTextResponse("ok")
+
+    mini = Starlette(routes=[Route("/api/health", ok), Route("/x", ok)])
+    mini.add_middleware(RateLimitMiddleware, limit=1)
+    client = TestClient(mini)
+    assert client.get("/x").status_code == 200
+    assert client.get("/x").status_code == 429
+    assert all(client.get("/api/health").status_code == 200 for _ in range(3))

@@ -7,21 +7,25 @@ citizen-facing fields are PII-scrubbed; system IDs are inferred, never entered.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
+from uuid import UUID
 
 from .notices import VerifiedNotice
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from .enums import (
-    CategoryCode,
     Channel,
-    DepartmentCode,
     DraftStatus,
     FeedbackDecision,
     GrievanceStatus,
     PrivacyMode,
     TranscriptSource,
     Urgency,
+)
+from .policy import (
+    CategoryId, DepartmentId, PolicyAnswer, PolicyFieldDefinition, PolicyFieldError,
+    PolicyFieldId, PolicyVersion,
 )
 
 
@@ -31,9 +35,9 @@ from .enums import (
 class DraftCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    category_id: CategoryCode | None = None
+    category_id: CategoryId | None = None
     category_label: str | None = None
-    responsible_department_id: DepartmentCode | None = None
+    responsible_department_id: DepartmentId | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
     address: str | None = None
@@ -50,7 +54,7 @@ class DraftCard(BaseModel):
     intake_confidence: str | None = None
     location_confidence: str | None = None
     is_compound: bool = False
-    secondary_category_ids: list[str] = Field(default_factory=list)
+    secondary_category_ids: list[CategoryId] = Field(default_factory=list)
 
 
 # --- /start, /reply, /edit requests ---------------------------------------
@@ -59,6 +63,7 @@ class DraftCard(BaseModel):
 class StartSessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    draft_access_token: str | None = Field(default=None,min_length=43,max_length=128,pattern=r"^[A-Za-z0-9_-]+$")
     channel: Channel
     message_id: str = Field(..., description="Client message id for idempotency.")
     text: str
@@ -80,7 +85,7 @@ class EditRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    category_id: CategoryCode | None = None
+    category_id: CategoryId | None = None
     broad_location_locality: str | None = None
     broad_location_taluka: str | None = Field(default=None, max_length=120)
     address: str | None = Field(default=None, max_length=160)
@@ -91,10 +96,33 @@ class EditRequest(BaseModel):
     scrubbed_summary: str | None = None
 
 
+class PolicyAnswersRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy_answers: dict[PolicyFieldId, PolicyAnswer | None]
+    policy_version: PolicyVersion | None = None
+    receipt_token: str | None = None
+
+
 # --- Responses ------------------------------------------------------------
 
 
-class DraftSessionResponse(BaseModel):
+class _PolicyResponse(BaseModel):
+    """Keep legacy JSON shapes until a policy-aware reader supplies metadata."""
+
+    policy_version: PolicyVersion | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_policy_metadata(self, handler):
+        data = handler(self)
+        if self.policy_version is None:
+            data.pop("policy_version", None)
+            for key in ("field_definitions", "policy_answers", "field_errors"):
+                if key in data and not data[key]:
+                    data.pop(key)
+        return data
+
+
+class DraftSessionResponse(_PolicyResponse):
     """Returned on /start, /reply, /edit (and future SSE events)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -123,9 +151,14 @@ class DraftSessionResponse(BaseModel):
     ui_actions: list[dict] = Field(default_factory=list)
     attachments: list[dict] = Field(default_factory=list)
     receipt: ConfirmCommitResponse | None = None
+    # Optional until the versioned policy engine supplies these values.
+    reminders: list[str] = Field(default_factory=list)
+    field_definitions: list[PolicyFieldDefinition] = Field(default_factory=list)
+    policy_answers: dict[PolicyFieldId, PolicyAnswer] = Field(default_factory=dict)
+    field_errors: list[PolicyFieldError] = Field(default_factory=list)
 
 
-class ConfirmCommitResponse(BaseModel):
+class ConfirmCommitResponse(_PolicyResponse):
     """Returned ONLY when the citizen confirms the draft."""
 
     model_config = ConfigDict(extra="forbid")
@@ -168,16 +201,47 @@ class CaseStage(BaseModel):
     detail: str | None = None
 
 
-class GrievanceStatusResponse(BaseModel):
+class EscalationEventSummary(BaseModel):
+    event_id: UUID
+    kind: str
+    reason: str
+    from_level: str | None = None
+    to_level: Literal["DUTY", "SUPERVISOR", "SENIOR"]
+    level_started_at: datetime
+    level_due_at: datetime
+    service_due_at: datetime
+    policy_version: PolicyVersion
+    occurred_at: datetime
+
+
+class EscalationNotificationSummary(BaseModel):
+    kind: str
+    level: Literal["DUTY", "SUPERVISOR", "SENIOR"]
+    level_due_at: datetime
+    delivered_at: datetime
+
+
+class EscalationSummary(BaseModel):
+    level: Literal["DUTY", "SUPERVISOR", "SENIOR"]
+    level_started_at: datetime
+    level_due_at: datetime
+    service_due_at: datetime
+    policy_version: PolicyVersion
+    intervention_required: bool
+    history: list[EscalationEventSummary] = Field(default_factory=list)
+    notifications: list[EscalationNotificationSummary] = Field(default_factory=list)
+
+
+class GrievanceStatusResponse(_PolicyResponse):
     """Public, read-only lookup by #GRV. No identity is exposed."""
 
     model_config = ConfigDict(extra="forbid")
 
     grievance_id: str
     status: GrievanceStatus
-    category_id: CategoryCode | None = None
+    category_id: CategoryId | None = None
     category_label: str | None = None
-    responsible_department_id: DepartmentCode | None = None
+    responsible_department_id: DepartmentId | None = None
     broad_location_taluka: str | None = None
     priority: Urgency | None = None
     scrubbed_summary: str | None = None
@@ -195,9 +259,13 @@ class GrievanceStatusResponse(BaseModel):
     stages: list[CaseStage] = Field(default_factory=list)
     expected_by: datetime | None = None
     last_update_at: datetime | None = None
+    escalation: EscalationSummary | None = None
     handled_by: str | None = None
     handling_reason_code: str | None = None
     department_reason_code: str | None = None
+    field_definitions: list[PolicyFieldDefinition] = Field(default_factory=list)
+    policy_answers: dict[PolicyFieldId, PolicyAnswer] = Field(default_factory=dict)
+    field_errors: list[PolicyFieldError] = Field(default_factory=list)
 
 
 class FeedbackRequest(BaseModel):

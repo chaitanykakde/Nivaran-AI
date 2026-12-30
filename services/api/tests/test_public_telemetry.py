@@ -88,7 +88,7 @@ def api(monkeypatch):
                    idempotency_key text UNIQUE,aggregate_type text);
                 CREATE TABLE incident_work_orders(id uuid,incident_id uuid,created_at timestamptz DEFAULT now(),is_redacted bool DEFAULT false,
                    department_id text DEFAULT 'D002',taluka_id text,work_round int DEFAULT 1,
-                   status text DEFAULT 'ASSIGNED',due_at timestamptz,updated_at timestamptz DEFAULT now(),completion_note text);
+                   superseded_by uuid,status text DEFAULT 'ASSIGNED',due_at timestamptz,updated_at timestamptz DEFAULT now(),completion_note text);
                 CREATE TABLE sla_alert_log(work_order_id uuid,deadline_version timestamptz,tier text,
                    audience_key text,created_at timestamptz);
             """)
@@ -232,6 +232,29 @@ def test_hackathon_mode_lists_all_filed_statuses_without_publishing_history(api,
     assert client.get(base+PRIVATE).status_code == 404
     assert all(item["id"] != PRIVATE for item in client.get(base+"recent").json()["cases"])
 
+
+
+def test_unmask_switch_opens_protected_cases_only_in_test_mode(api, monkeypatch):
+    client, _ = api
+    base = "/api/public/telemetry/"
+    monkeypatch.setenv("NIVARAN_TELEMETRY_UNMASK_TEST_CASES", "1")
+    recent = client.get(base+"recent").json()["cases"]
+    alias = next(case["id"] for case in recent if case["shielded"])
+    assert client.get(base+LOCKED).status_code == 404
+
+    monkeypatch.setenv("NIVARAN_TELEMETRY_PUBLISH_ALL_TEST_CASES", "1")
+    cases = client.get(base+"recent").json()["cases"]
+    assert not any(case["shielded"] or case["id"].startswith("ANON-") for case in cases)
+    for code in (LOCKED, alias):
+        opened = client.get(base+code).json()
+        assert opened["case"]["status"] == "IN_REVIEW" and opened["case"]["taluka"]
+        assert opened["events"] and all(e["transition"] != "LOCKED" for e in opened["events"])
+        assert PII not in str(opened)
+
+    monkeypatch.setenv("NIVARAN_TELEMETRY_UNMASK_TEST_CASES", "0")
+    assert client.get(base+LOCKED).status_code == 404
+    masked = client.get(base+alias).json()
+    assert masked["case"]["shielded"] and LOCKED not in str(masked)
 
 
 def test_work_order_assignment_is_a_replay_stage(api):

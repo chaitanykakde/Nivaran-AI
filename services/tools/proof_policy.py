@@ -2,7 +2,7 @@
 
 
 def proof_context(db, incident_id):
-    return db.execute(
+    context = db.execute(
         """SELECT max(g.disputed_at) AS disputed_at,
                   COALESCE(bool_or(EXISTS (
                       SELECT 1 FROM grievance_attachments a
@@ -11,9 +11,23 @@ def proof_context(db, incident_id):
            FROM grievances g WHERE g.incident_id=%s AND NOT g.is_historical""",
         (incident_id,),
     ).fetchone()
+    from nivaran_catalog.live_policy import enabled, current
+    if enabled():
+        engine = current(db,lock=True)
+        if engine:
+            row = db.execute("""SELECT bool_or(ext_metadata->'policy_decision'->>'evidence_mode'='before_after') paired,
+                             bool_and(ext_metadata->'policy_decision'->>'evidence_mode'='officer_note') documented
+                             FROM grievances WHERE incident_id=%s AND NOT is_historical""",(incident_id,)).fetchone()
+            context = dict(context)
+            context["evidence_mode"] = "before_after" if row["paired"] else "officer_note" if row["documented"] else "original"
+    return context
 
 
 def requires_proof(context):
+    if context.get("evidence_mode") == "before_after":
+        return True
+    if context.get("evidence_mode") == "officer_note":
+        return bool(context["disputed_at"])
     return bool(context["has_before"] or context["disputed_at"])
 
 

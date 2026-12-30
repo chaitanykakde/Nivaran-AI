@@ -13,9 +13,10 @@ from typing import Literal
 from uuid import UUID
 from datetime import datetime, timezone
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
-from .enums import CategoryCode, DepartmentCode, Urgency
+from .enums import Urgency
+from .policy import CategoryId, DepartmentId, PolicyVersion
 
 EVENT_TYPE_GRIEVANCE_SUBMITTED = "grievance.submitted"
 MESSAGING_SCHEMA_VERSION = "1.0"
@@ -30,13 +31,21 @@ class GrievanceSubmittedPayload(BaseModel):
 
     grievance_id: str
     draft_id: str
-    category_id: CategoryCode
-    department_id: DepartmentCode
+    category_id: CategoryId
+    department_id: DepartmentId
     broad_location_taluka: str | None = None
     priority: Urgency = Urgency.MEDIUM
     sensitive: bool = False
     identity_hiding: bool = False
+    policy_version: PolicyVersion | None = None
     langfuse_trace_url: str | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_policy_metadata(self, handler):
+        data = handler(self)
+        if self.policy_version is None:
+            data.pop("policy_version", None)
+        return data
 
 
 class GrievanceSubmittedEvent(BaseModel):
@@ -64,6 +73,14 @@ class IncidentWorkflowEvent(BaseModel):
     incident_id: UUID
     work_round: int = Field(ge=1)
     workflow_version: int = Field(ge=1)
+    policy_version: PolicyVersion | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_policy_metadata(self, handler):
+        data = handler(self)
+        if self.policy_version is None:
+            data.pop("policy_version", None)
+        return data
 
 
 class WorkOrderSubmitted(IncidentWorkflowEvent):

@@ -29,6 +29,7 @@ class IntakeTurnState(TypedDict, total=False):
     asked_slot: str | None
     action_ready: bool
     result: object
+    deadline: float
 
 
 IntakeNode = Callable[[IntakeTurnState], dict]

@@ -37,6 +37,8 @@ def submit(db, order, note, *, answers=None, brief_version=None):
         raise HTTPException(409,"A prerequisite department has outstanding work")
     iid=order["incident_id"]
     context = proof_context(db, iid)
+    if context.get("evidence_mode") == "before_after" and not context["has_before"]:
+        raise HTTPException(409, "Current policy requires a before photo as well as a fresh after-repair photo. Ask Addressal to review the missing baseline.")
     memory = verification_brief(db, iid, order["work_round"])
     brief = memory["verification_brief"] if memory else None
     if answers is not None and (not memory or memory["brief_version"] != brief_version):
@@ -45,7 +47,7 @@ def submit(db, order, note, *, answers=None, brief_version=None):
     safe_note = completion_text(note, answers, checklist)
     submission_key = sha256(safe_note.encode()).hexdigest()
     rows = available_proof(db, order["id"], context["disputed_at"])
-    if (requires_proof(context) or requires_visual_checklist(brief, order["department_id"])) and not rows:
+    if (requires_proof(context) or (context.get("evidence_mode") != "officer_note" and requires_visual_checklist(brief, order["department_id"]))) and not rows:
         raise HTTPException(409, "Upload a fresh after-repair photo before submitting this work order")
     if not memory:
         # Orders created before the rollout carry officer-authored instructions.
@@ -93,7 +95,7 @@ def submit(db, order, note, *, answers=None, brief_version=None):
 
         if not db.execute(
             """SELECT 1 FROM incident_work_orders WHERE incident_id=%s AND work_round=%s
-               AND status NOT IN ('WORK_COMPLETED','WAIVED','VERIFIED_PASS')""",
+               AND superseded_by IS NULL AND status NOT IN ('WORK_COMPLETED','WAIVED','VERIFIED_PASS')""",
             (iid, event.work_round),
         ).fetchone():
             mark_ready_for_approval(db, iid)

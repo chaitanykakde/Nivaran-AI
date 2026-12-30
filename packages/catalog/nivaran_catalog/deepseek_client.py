@@ -8,12 +8,27 @@ and DEEPSEEK_MODEL=deepseek-v4-pro.
 from __future__ import annotations
 
 import os
+import time
+from functools import lru_cache
 from typing import Any
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api-cdn.thehive.ai/api/v3"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-ai/deepseek-v4.1-flash-1214"
 
 _LAST_GOOD_INDEX = 0
+
+
+@lru_cache(maxsize=4)
+def _client(pid: int, base_url: str):
+    """One thread-safe connection pool per process/origin, never per API key."""
+    import atexit
+
+    import httpx
+
+    client = httpx.Client(limits=httpx.Limits(max_connections=20, max_keepalive_connections=10,
+                                            keepalive_expiry=30))
+    atexit.register(client.close)
+    return client
 
 
 def deepseek_api_keys() -> list[str]:
@@ -73,7 +88,7 @@ def post_deepseek_chat(
     max_tokens: int = 1024,
     images: tuple[str, ...] = (),
 ):
-    """POST a JSON chat completion, rotating keys on quota/auth failure."""
+    """Reuse connections and share one request budget across key failover."""
     import httpx
 
     keys = deepseek_api_keys()
@@ -106,25 +121,32 @@ def post_deepseek_chat(
 
     global _LAST_GOOD_INDEX
     start = _LAST_GOOD_INDEX % len(keys)
-    order = list(range(start, len(keys))) + list(range(0, start))
+    order = list(range(start, len(keys))) + list(range(start))
     last: Exception | None = None
     chat_url = deepseek_chat_url()
+    deadline = time.monotonic() + timeout
+    client = _client(os.getpid(), deepseek_base_url())
     for idx in order:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         headers = {
             "Authorization": f"Bearer {keys[idx]}",
             "content-type": "application/json",
         }
         try:
-            resp = httpx.post(chat_url, json=body, headers=headers, timeout=timeout)
+            resp = client.post(chat_url, json=body, headers=headers,
+                               timeout=httpx.Timeout(remaining, connect=min(5.0, remaining)))
             resp.raise_for_status()
             _LAST_GOOD_INDEX = idx
             return resp
         except Exception as exc:  # noqa: BLE001 - rotate on quota/auth/transport failure
             last = exc
-            if not _should_failover(exc) and idx == order[-1]:
+            if not _should_failover(exc) and not isinstance(exc, httpx.TransportError):
                 break
             continue
-    raise RuntimeError(f"all DeepSeek API keys failed: {last}")
+    # Never propagate provider response text or credentials into application logs.
+    raise RuntimeError(f"DeepSeek request unavailable ({type(last).__name__ if last else 'budget exhausted'})") from None
 
 
 def deepseek_message_text(payload: dict[str, Any]) -> str:

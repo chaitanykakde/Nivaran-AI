@@ -30,7 +30,7 @@ def central(principal: OfficerPrincipal, *, write: bool = False) -> None:
 
 def department(principal: OfficerPrincipal) -> None:
     if principal.role != "OFFICER" or not principal.department_id:
-        raise HTTPException(403, "Department Resolver Officer access required")
+        raise HTTPException(403, "Duty Officer, Supervisor or Senior Officer access required")
 
 
 def incident(db, code: str, *, lock: bool = False):
@@ -51,6 +51,9 @@ def protected(db, row) -> bool:
 
 def central_incident(db, code: str, principal: OfficerPrincipal, *, write: bool = False):
     central(principal, write=write)
+    if write:
+        from nivaran_catalog.live_policy import current
+        current(db,lock=True)
     row = incident(db, code, lock=write)
     if protected(db, row) and not principal.can_view_sensitive:
         raise HTTPException(403, "Protected incident access required")
@@ -98,7 +101,7 @@ def audit(db, row, principal: OfficerPrincipal, action: str, **metadata) -> None
 
 def work_orders(db, incident_id, round_number):
     return db.execute(
-        "SELECT * FROM incident_work_orders WHERE incident_id=%s AND work_round=%s ORDER BY created_at,id",
+        "SELECT * FROM incident_work_orders WHERE incident_id=%s AND work_round=%s AND superseded_by IS NULL ORDER BY created_at,id",
         (incident_id, round_number),
     ).fetchall()
 
@@ -154,6 +157,15 @@ def add_orders(db, row, principal, departments, instructions, redacted, *, autom
 def transfer(db, row, principal, reason, department_id=None, *, returned_order=None):
     if row["status"] in ("CLOSED", "RESOLVED", "RESOLVED_PENDING_ACK"):
         raise HTTPException(409, "Resolved incident cannot be transferred")
+    from services.tools.task_ownership import enabled as task_review_enabled
+    if task_review_enabled():
+        if returned_order:
+            db.execute("UPDATE incident_work_orders SET status='RETURNED',updated_at=now() WHERE id=%s",(returned_order["id"],))
+            db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE',status='IN_REVIEW',updated_at=now() WHERE incident_id=%s",(row["incident_id"],))
+            audit(db,row,principal,"task_returned",work_order_id=str(returned_order["id"]),reason=scrub_text(reason))
+            return {"status":"IN_REVIEW","task_only":True}
+        if work_orders(db,row["incident_id"],row["work_round"]):
+            raise HTTPException(409,"Choose the individual task to reassign. Other teams can continue their work.")
     count = row["transfer_count"] + 1
     dest = "D020" if count >= 2 else department_id or row["department_id"]
     if not db.execute("SELECT 1 FROM department_directory WHERE department_id=%s", (dest,)).fetchone():
@@ -201,6 +213,12 @@ def reopen_resolution(db, row, principal, reason):
            citizen_feedback='NONE', updated_at=now()
            WHERE incident_id=%s AND NOT is_historical""", (iid,),
     )
+    from services.tools.policy_runtime import refresh_incident
+    refresh_incident(db,iid)
+    from services.tools.escalation import enabled as escalation_enabled, dispute
+    if escalation_enabled():
+        for member in db.execute("SELECT grievance_id FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id",(iid,)).fetchall():
+            dispute(db,member["grievance_id"],trigger=f"officer-reopen:{row['workflow_version']+1}")
     audit(db, row, principal, "incident_resolution_reopened", reason=scrub_text(reason))
     return {"status": "REOPENED"}
 
@@ -223,6 +241,8 @@ def approve(db, row, principal, note):
     ):
         raise HTTPException(409, "Complete or waive all current work orders before approval")
     context = proof_context(db, row["incident_id"])
+    if context.get("evidence_mode") == "before_after" and not context["has_before"]:
+        raise HTTPException(409, "Current policy requires a before photo as well as fresh after-repair proof")
     memory = verification_brief(db, row["incident_id"], row["work_round"])
     brief = memory["verification_brief"] if memory else None
     photo_policy = requires_proof(context)
@@ -231,7 +251,7 @@ def approve(db, row, principal, note):
         raise HTTPException(409, "This incident requires after-repair proof before approval")
     cutoff = context["disputed_at"]
     for order in completed:
-        if (photo_policy or requires_visual_checklist(brief, order["department_id"])) and not db.execute(
+        if (photo_policy or (context.get("evidence_mode") != "officer_note" and requires_visual_checklist(brief, order["department_id"]))) and not db.execute(
             """SELECT 1 FROM grievance_attachments WHERE work_order_id=%s AND kind='resolution_proof'
                AND (%s::timestamptz IS NULL OR uploaded_at>%s)""",
             (order["id"], cutoff, cutoff),
@@ -251,8 +271,11 @@ def can_resolve_directly(row, orders):
 
 
 def direct_proof_required(db, row, prior_orders):
-    if requires_proof(proof_context(db, row["incident_id"])):
+    context = proof_context(db, row["incident_id"])
+    if requires_proof(context):
         return True
+    if context.get("evidence_mode") == "officer_note":
+        return False
     if not prior_orders or os.getenv("NIVARAN_AGENT_WORKFLOW") != "1":
         return False
     memory = verification_brief(db, row["incident_id"], prior_orders[0]["work_round"])

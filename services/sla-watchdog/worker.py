@@ -89,6 +89,16 @@ def flag_at_risk(conn, limit: int = 100, *, grievance_id: str | None = None) -> 
 
 
 def scan_once() -> int:
+    from services.tools.escalation import enabled as escalation_enabled, scan
+    from services.tools import reminders
+    reminded=0
+    if reminders.enabled():
+        with connect() as db:
+            reminded=reminders.scan(db)
+    escalated = reminded
+    if escalation_enabled():
+        with connect() as db:
+            escalated += scan(db)
     if os.getenv("NIVARAN_AGENT_WORKFLOW") == "1":
         from psycopg.rows import dict_row
         from services.tools.handoffs import scan_handoffs
@@ -96,7 +106,7 @@ def scan_once() -> int:
 
         with connect() as conn:
             conn.row_factory = dict_row
-            return scan_handoffs(conn) + scan_orders(conn)
+            return escalated + scan_handoffs(conn) + scan_orders(conn)
     marked = 0
     with connect() as conn:
         at_risk = flag_at_risk(conn)
@@ -154,7 +164,7 @@ def scan_once() -> int:
                 (gid,),
             )
             marked += 1
-    return marked
+    return marked + escalated
 
 
 def main() -> int:

@@ -631,7 +631,7 @@ TOOL_SCHEMAS = [
         "parameters": {
             "draft_id": "string",
             "intent": "NEW_GRIEVANCE|RESOLUTION_FEEDBACK|STATUS_INQUIRY|DRAFT_CORRECTION|OUT_OF_JURISDICTION|OUT_OF_SCOPE|UNCLEAR_OR_NON_CIVIC",
-            "primary_category_id": "C001-C030",
+            "primary_category_id": "ID from the current search_category_catalog results",
             "secondary_category_ids": "list[string]",
             "taluka_id": "T001-T016 or null",
             "address": "street, ward, colony, road, locality, or named spot",

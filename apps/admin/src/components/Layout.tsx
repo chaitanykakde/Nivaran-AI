@@ -1,3 +1,4 @@
+import { departmentRoleLabel } from '../lib/officerLabels'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import clsx from 'clsx'
@@ -18,6 +19,8 @@ import {
   ChevronDown,
   LogOut,
   ShieldCheck,
+  Bell,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { useTheme } from '../lib/theme'
 import { useI18n, LANGS } from '../i18n'
@@ -33,7 +36,7 @@ function Brand() {
   const { t } = useI18n()
   return (
     <div className="flex items-center gap-3 px-2 pt-1">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm ring-1 ring-inset ring-white/15">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-white">
         <NivaranMark className="h-10 w-10" />
       </div>
       <div className="min-w-0 leading-tight">
@@ -68,7 +71,7 @@ function NavItem({
         clsx(
           'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition duration-150',
           isActive
-            ? 'bg-brand-600 text-white shadow-sm ring-1 ring-inset ring-white/10'
+            ? 'bg-brand-50 text-brand-800'
             : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-200',
         )
       }
@@ -96,7 +99,7 @@ function UserCard() {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3 w-3" />
-            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Addressal Officer (Central Desk)' : t.live.officer}
+            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Addressal Officer (Central Desk)' : departmentRoleLabel(session?.department_level)}
           </div>
         </div>
       </div>
@@ -130,6 +133,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/grievances" icon={FileWarning} label={t.nav.grievances} onClick={onNavigate} />
         <NavItem to="/cases" icon={Archive} label={t.nav.cases} onClick={onNavigate} />
         <NavItem to="/activity" icon={ScrollText} label={t.nav.logs} onClick={onNavigate} />
+        <NavItem to="/escalations" icon={Bell} label="Follow-up" onClick={onNavigate} />
+        <NavItem to="/policies" icon={SlidersHorizontal} label="Policy updates" onClick={onNavigate} />
         <NavItem to="/settings" icon={Settings} label={t.nav.settings} onClick={onNavigate} />
       </nav>
 
@@ -230,7 +235,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   }
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-zinc-200 bg-white/80 px-4 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/70">
+    <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-zinc-200 bg-white px-4 dark:border-zinc-800 dark:bg-zinc-950/70">
       <button
         onClick={onMenu}
         className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 lg:hidden"
@@ -281,7 +286,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation()
 
   return (
-    <div className="flex h-full">
+    <div className="console-shell flex h-full">
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:block">
         <Sidebar />
@@ -291,10 +296,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div
-            className="absolute inset-0 bg-zinc-900/50 backdrop-blur-sm"
+            className="absolute inset-0 bg-zinc-900/35"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="absolute left-0 top-0 h-full w-72 border-r border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+          <aside className="absolute left-0 top-0 h-full w-72 border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
             <button
               onClick={() => setMobileOpen(false)}
               className="absolute right-3 top-3 rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"

@@ -741,3 +741,43 @@ def test_unclear_supply_is_clarified_before_requesting_location():
     clarified = _reply(svc, repo, opened.draft_id, "The municipal water pipe is leaking.")
     assert clarified.draft_card.category_id == "C003"
     assert [action["type"] for action in clarified.ui_actions] == ["REQUEST_LOCATION"]
+
+
+def test_prefetched_reads_do_not_choose_category_or_location_without_model(monkeypatch):
+    import json
+    from domain.goal_llm import LiveGoalLLM
+
+    prompts = []
+    def respond(self, prompt, **kwargs):
+        prompts.append(json.loads(prompt.split('STATE:\n', 1)[1]))
+        return _say('Please describe the issue.', intent='UNCLEAR_OR_NON_CIVIC')
+    monkeypatch.setattr(LiveGoalLLM, 'complete', respond)
+    repo = InMemoryRepository()
+    svc = DraftService(repo, InMemoryPublisher(), intake_agent=GoalIntakeAgent(repo, LiveGoalLLM()))
+    result = _start(svc, 'Water supply issue at Municipal School in Mahur taluka')
+    state = prompts[0]
+    assert state['prefetched_category_search']['results']
+    assert state['prefetched_taluka']
+    assert state['primary_category_id'] is None
+    assert result.draft_card.category_id is None
+
+
+def test_shared_turn_budget_stops_model_loop_and_preserves_safe_fallback(monkeypatch):
+    import domain.goal_agent as module
+    from domain.goal_llm import LiveGoalLLM
+
+    clock = [100.0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setenv('NIVARAN_INTAKE_TURN_TIMEOUT_S', '1')
+    calls = []
+    def respond(self, prompt, **kwargs):
+        calls.append(kwargs['request_timeout'])
+        clock[0] += 2
+        return _tools(('search_category_catalog', {'query': 'water supply'}))
+    monkeypatch.setattr(LiveGoalLLM, 'complete', respond)
+    repo = InMemoryRepository()
+    svc = DraftService(repo, InMemoryPublisher(), intake_agent=GoalIntakeAgent(repo, LiveGoalLLM()))
+    result = _start(svc, 'Water supply issue at Municipal School in Mahur taluka')
+    assert len(calls) == 1
+    assert result.fallback_reason
+    assert result.status.value != 'SUBMITTED'

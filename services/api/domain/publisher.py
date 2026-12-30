@@ -25,6 +25,7 @@ def submission_event(grievance: GrievanceRecord) -> GrievanceSubmittedEvent:
             priority=grievance.priority,
             sensitive=grievance.sensitive,
             identity_hiding=grievance.identity_hiding,
+            policy_version=(grievance.ext_metadata or {}).get("policy_version"),
         )
     )
 

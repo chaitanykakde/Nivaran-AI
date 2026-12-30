@@ -385,3 +385,96 @@ class TelegramBotHelpersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_telegram_source_is_set_by_adapter(monkeypatch):
+    sent = []
+    def request(method, path, **kwargs):
+        sent.append(kwargs['payload'])
+        return 200, {}
+    monkeypatch.setattr(bot, 'nivaran_json', request)
+    bot.nivaran_start('Synthetic water report', 'en', 'source-fixture')
+    assert sent[0]['channel'] == 'TELEGRAM'
+
+
+def test_reply_timeout_keeps_existing_draft_and_does_not_start_another(monkeypatch):
+    chat=88001
+    original={'draft_id':'existing-draft','stream_token':'private-token','status':'chatting','language_code':'en'}
+    monkeypatch.setitem(bot.SESSIONS,chat,original)
+    calls=[];sent=[]
+    def unavailable(text,lang,message_id,sess=None):
+        calls.append((message_id,sess))
+        raise TimeoutError('private-token must not be logged')
+    monkeypatch.setattr(bot,'nivaran_chat',unavailable)
+    monkeypatch.setattr(bot,'send_message',lambda *args,**kwargs:sent.append(args))
+    bot.handle_text(chat,'The leak is beside the school','stable-message')
+    assert bot.SESSIONS[chat] is original
+    assert calls==[('stable-message',original)] and sent
+
+
+def test_initial_stream_failure_reuses_the_same_message_and_access_capability(monkeypatch,caplog):
+    bodies=[]
+    monkeypatch.setattr(bot,'api_bases',lambda:['https://example.invalid'])
+    def stream(url,body,lang):
+        bodies.append(dict(body))
+        raise TimeoutError('private-provider-details')
+    def fallback(method,path,**kwargs):
+        bodies.append(dict(kwargs['payload']))
+        return 200,{'draft_id':'same-draft','stream_token':kwargs['payload']['draft_access_token']}
+    monkeypatch.setattr(bot,'_read_chat_stream',stream)
+    monkeypatch.setattr(bot,'nivaran_json',fallback)
+    result=bot.nivaran_chat('Synthetic water leak','en','stable-message')
+    assert bodies[0]==bodies[1]
+    assert bodies[0]['channel']=='TELEGRAM'
+    assert len(bodies[0]['draft_access_token'])>=43
+    assert result['stream_token']==bodies[0]['draft_access_token']
+    assert 'private-provider-details' not in caplog.text
+
+
+def test_upstream_failure_logs_neither_stream_token_nor_error_body(monkeypatch,caplog):
+    monkeypatch.setattr(bot,'api_bases',lambda:['https://example.invalid'])
+    monkeypatch.setattr(bot.time,'sleep',lambda *_:None)
+    def unavailable(*args,**kwargs):raise OSError('private-token-from-url')
+    monkeypatch.setattr(bot,'http_json',unavailable)
+    import pytest
+    with pytest.raises(bot.IntakeRequestError):
+        bot.nivaran_json('POST','/reply?stream_token=private-token-from-url')
+    assert 'private-token-from-url' not in caplog.text
+
+
+def test_handler_never_sends_or_logs_raw_upstream_exception(monkeypatch,caplog):
+    delivered=[]
+    monkeypatch.setattr(bot,'PROCESSED',set())
+    def failure(*args,**kwargs):
+        raise RuntimeError('private-stream-token https://secret.invalid?key=provider-key')
+    monkeypatch.setattr(bot,'handle_text',failure)
+    monkeypatch.setattr(bot,'send_message',lambda *args,**kwargs:delivered.append(args))
+    bot.handle_update({'update_id':991001,'message':{'message_id':1,'chat':{'id':991002},'text':'Synthetic service report'}})
+    assert delivered
+    assert 'private-stream-token' not in repr(delivered)+caplog.text
+    assert 'provider-key' not in repr(delivered)+caplog.text
+    assert 'RuntimeError' in caplog.text
+
+
+def test_default_fallback_does_not_route_to_retained_pre_policy_api(monkeypatch):
+    assert bot.DEFAULT_API_FALLBACK==''
+    monkeypatch.setattr(bot,'NIVARAN_API','https://current.example')
+    monkeypatch.setattr(bot,'NIVARAN_API_FALLBACK','')
+    assert bot.api_bases()==['https://current.example']
+
+
+def test_interleaved_chats_keep_drafts_capabilities_and_replies_in_their_own_session(monkeypatch):
+    sessions={101:{'draft_id':'draft-a','stream_token':'token-a','status':'chatting','language_code':'en'},
+              202:{'draft_id':'draft-b','stream_token':'token-b','status':'chatting','language_code':'en'}}
+    monkeypatch.setattr(bot,'SESSIONS',sessions)
+    seen=[];replies=[]
+    def intake(text,language,message_id,sess=None):
+        seen.append((message_id,sess['draft_id'],sess['stream_token']))
+        return {'status':'NEEDS_INFO','citizen_message':'Please share the landmark.','draft_card':{},'questions':[], 'missing_required_fields':[]}
+    monkeypatch.setattr(bot,'nivaran_chat',intake)
+    monkeypatch.setattr(bot,'send_message',lambda chat_id,*args,**kwargs:replies.append(chat_id))
+    for chat,text,message in [(101,'Near the first school','a1'),(202,'Near the second market','b1'),(101,'Beside the first school gate','a2')]:
+        before=len(replies)
+        bot.handle_text(chat,text,message)
+        assert replies[before:] and set(replies[before:])=={chat}
+    assert seen==[('a1','draft-a','token-a'),('b1','draft-b','token-b'),('a2','draft-a','token-a')]

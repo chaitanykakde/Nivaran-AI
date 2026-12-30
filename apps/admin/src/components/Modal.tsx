@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { X, Loader2 } from 'lucide-react'
 import { useI18n } from '../i18n'
 
@@ -11,20 +11,22 @@ export function ModalShell({
   children: React.ReactNode
   onClose: () => void
 }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(()=>{dialog.current?.showModal()},[])
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 animate-fade-in bg-zinc-900/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md animate-scale-in rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h4 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h4>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <dialog ref={dialog} className="console-dialog" aria-labelledby={titleId}
+      onCancel={event=>{event.preventDefault();onClose()}}
+      onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
+      <div className="console-dialog-content">
+        <header><h2 id={titleId}>{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close dialog"><X size={18}/></button>
+        </header>
         {children}
       </div>
-    </div>
+    </dialog>
   )
+
 }
 
 /**

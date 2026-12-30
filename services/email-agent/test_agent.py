@@ -307,6 +307,19 @@ class AgentTest(unittest.TestCase):
             self.assertNotIn(CITIZEN, saved)
         self.assertEqual(list(agent.State(self.state.path).submitted.values()), ["GRV-2026-000123"])
 
+    def test_same_mail_thread_keeps_different_senders_and_replies_separate(self):
+        api = FakeApi(start=[resp(draft_id="draft-a", stream_token="token-a"),
+                             resp(draft_id="draft-b", stream_token="token-b")], reply=resp())
+        bot, box = self.start(api)
+        self.deliver(bot, box, make("First water report", mid="<a1@example.com>", Reply_To="elsewhere@example.net"))
+        self.deliver(bot, box, make("Second road report", sender="Bhavesh <bhavesh@example.com>", mid="<b1@example.com>"))
+        self.deliver(bot, box, make("Nanded near the school", mid="<a2@example.com>"))
+        self.assertEqual([mail["To"] for mail in self.sent], [CITIZEN, "bhavesh@example.com", CITIZEN])
+        self.assertEqual([mail["In-Reply-To"] for mail in self.sent], ["<a1@example.com>", "<b1@example.com>", "<a2@example.com>"])
+        self.assertEqual(len(bot.conversation.sessions), 2)
+        replies = [call for call in api.calls if call[0] == "reply"]
+        self.assertEqual(replies[0][1]["draft_id"], "draft-a")
+
 
 class MailboxTest(unittest.TestCase):
     def test_fetch_reads_uid_and_thread(self):
@@ -323,5 +336,15 @@ class MailboxTest(unittest.TestCase):
         self.assertEqual([row[:2] for row in box._fetch([5, 6], "BODY.PEEK[]")], [(5, "99"), (6, "98")])
 
 
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_email_source_is_set_by_adapter(monkeypatch):
+    api = agent.IntakeApi()
+    sent = []
+    monkeypatch.setattr(api, '_call', lambda method, path, data: sent.append(data) or {})
+    api.start('Synthetic water report', 'en')
+    assert sent[0]['channel'] == 'EMAIL'

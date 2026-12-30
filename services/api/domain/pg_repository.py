@@ -135,11 +135,21 @@ class PostgresRepository(Repository):
     def get_draft(self, draft_id: str) -> DraftRecord | None:
         with self._conn() as c:
             r = c.execute("SELECT * FROM intake_drafts WHERE draft_id=%s", (draft_id,)).fetchone()
-        return self._row_to_draft(r) if r else None
+        draft = self._row_to_draft(r) if r else None
+        if draft is not None:
+            from nivaran_catalog.live_policy import current
+            from .policy_intake import apply
+            reviewed_version = draft.ext_metadata.get("policy_version")
+            apply(draft,current())
+            if reviewed_version is None:
+                draft.ext_metadata.pop("policy_version",None)
+            else:
+                draft.ext_metadata["policy_version"] = reviewed_version
+        return draft
 
     def save_draft(self, draft: DraftRecord) -> DraftRecord:
         with self._conn() as c:
-            c.execute(
+            saved = c.execute(
                 """UPDATE intake_drafts SET status=%s, stream_token_hash=%s, loop_round=%s,
                    category_id=%s, responsible_department_id=%s, broad_location_taluka=%s,
                    broad_location_locality=%s, address=%s, nearby_landmark=%s,
@@ -149,7 +159,7 @@ class PostgresRepository(Repository):
                    language_code=%s, detected_language=%s, intake_confidence=%s, location_confidence=%s,
                    needs_location_triage=%s, clarification_attempts=%s, intent=%s, is_compound=%s,
                    secondary_category_ids=%s, joint_work_order=%s, ext_metadata=%s,
-                   updated_at=now() WHERE draft_id=%s AND status <> 'SUBMITTED'""",
+                   updated_at=now() WHERE draft_id=%s AND status <> 'SUBMITTED' RETURNING updated_at""",
                 (_s(draft.status), draft.stream_token_hash, draft.loop_round, draft.category_id,
                  draft.responsible_department_id, draft.broad_location_taluka, draft.broad_location_locality,
                  draft.address, draft.nearby_landmark, draft.latitude, draft.longitude, draft.location_source,
@@ -178,7 +188,9 @@ class PostgresRepository(Repository):
                      "identity_hiding": draft.identity_hiding,
                  }),
                  draft.draft_id),
-            )
+            ).fetchone()
+            if saved:
+                draft.updated_at = saved["updated_at"]
         return draft
 
     def get_draft_by_idempotency(self, idempotency_key: str) -> DraftRecord | None:
@@ -213,15 +225,16 @@ class PostgresRepository(Repository):
                 identity_hiding, scrubbed_summary, complaint_text, status, langfuse_trace_url,
                 submitted_at, updated_at, language_code, detected_language, intake_confidence,
                 location_confidence, needs_location_triage, is_compound, secondary_category_ids,
-                joint_work_order, citizen_id, ext_metadata)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                joint_work_order, citizen_id, ext_metadata,sla_due_at,human_review)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (g.grievance_id, g.draft_id, g.category_id, g.responsible_department_id, g.broad_location_taluka,
              g.broad_location_locality, g.address, g.nearby_landmark, g.latitude, g.longitude, g.location_source,
              g.taluka_id, _s(g.priority), _s(g.privacy_mode), g.anon_relay_token, g.sensitive,
              g.identity_hiding, g.scrubbed_summary, g.scrubbed_summary, _s(g.status), g.langfuse_trace_url,
              g.submitted_at, g.updated_at, g.detected_language, g.detected_language, g.intake_confidence,
              g.location_confidence, g.needs_location_triage, g.is_compound, g.secondary_category_ids,
-             g.joint_work_order, g.citizen_id, Json(g.ext_metadata or {})),
+             g.joint_work_order, g.citizen_id, Json(g.ext_metadata or {}),g.sla_due_at,
+             bool((g.ext_metadata or {}).get("policy_decision",{}).get("requires_review"))),
         )
 
     def commit_submission(
@@ -229,6 +242,18 @@ class PostgresRepository(Repository):
     ) -> GrievanceSubmittedEvent | None:
         year = grievance.submitted_at.year
         with self._conn() as c, c.transaction():
+            from nivaran_catalog import live_policy
+            engine = live_policy.current(c,lock=True)
+            if engine:
+                if grievance.ext_metadata.get("policy_version") != engine.version:
+                    raise live_policy.PolicyRuntimeChanged("Policy changed during confirmation")
+                from dataclasses import asdict
+                decision = live_policy.assess(engine,asdict(grievance))
+                grievance.responsible_department_id = decision.department_id
+                grievance.sla_due_at = decision.sla_due_at
+                grievance.sensitive,grievance.identity_hiding = decision.sensitive,decision.identity_hiding
+                grievance.privacy_mode = PrivacyMode(decision.privacy_mode)
+                grievance.ext_metadata["policy_decision"] = decision.model_dump(mode="json")
             updated = c.execute(
                 """
                 UPDATE intake_drafts SET status = 'SUBMITTED', stream_token_hash = NULL, updated_at = NOW()
@@ -244,6 +269,10 @@ class PostgresRepository(Repository):
             gid = grievance.grievance_id
             event = submission_event(grievance)
             self._insert_grievance(c, grievance)
+            c.execute("""INSERT INTO submission_operations(draft_id,recovery_hash,grievance_id)
+                         VALUES (%s,%s,%s)""",(draft.draft_id,hash_token(raw_receipt),gid))
+            from services.tools.escalation import sync_id
+            sync_id(c,gid)
             c.execute(
                 "UPDATE grievance_attachments SET grievance_id = %s WHERE draft_id = %s",
                 (gid, draft.draft_id),
@@ -268,18 +297,52 @@ class PostgresRepository(Repository):
         with self._conn() as c:
             r = c.execute(
                 """
-                SELECT g.*, i.incident_code AS joined_incident_code
+                SELECT g.*, i.incident_code AS joined_incident_code, c.sensitive AS current_sensitive,c.identity_hiding AS current_hidden
                 FROM grievances g
                 LEFT JOIN incidents i ON i.incident_id = g.incident_id
+                JOIN category_master c ON c.category_id=g.category_id
                 WHERE g.grievance_id = %s
                 """,
                 (grievance_id,),
             ).fetchone()
         return self._row_to_grievance(r) if r else None
 
+    def draft_reminders(self, draft_id: str):
+        from services.tools.reminders import enabled
+        if not enabled():
+            return []
+        with self._conn() as db:
+            rows=db.execute("""SELECT stage FROM draft_reminders WHERE draft_id=%s AND delivered_at IS NOT NULL
+                              ORDER BY created_at DESC LIMIT 1""",(draft_id,)).fetchall()
+        return ["Your report is still saved. Please review it and confirm when you are ready." if row["stage"]=="AWAITING_CONFIRM"
+                else "Your report is still saved. Please add the remaining details when you can." for row in rows]
+
+    def recover_submission(self, draft_id: str, token: str):
+        with self._conn() as db:
+            row=db.execute("""SELECT o.grievance_id FROM submission_operations o JOIN receipt_tokens r USING(grievance_id)
+                            WHERE o.draft_id=%s AND o.recovery_hash=%s AND r.token_hash=%s
+                              AND r.expires_at>now() AND NOT r.revoked""",(draft_id,hash_token(token),hash_token(token))).fetchone()
+        return self.get_grievance(row["grievance_id"]) if row else None
+
+    def escalation_status(self, grievance_id: str):
+        from services.tools.escalation import enabled, snapshot
+        if not enabled():
+            return None
+        with self._conn() as db:
+            state = snapshot(db,grievance_id)
+            if not state:
+                return None
+            # Citizen projection has no assignment keys or staff/contact identifiers.
+            result = {key:state[key] for key in ('level','level_started_at','level_due_at','service_due_at',
+                      'policy_version','intervention_required','history')}
+            result['notifications'] = db.execute("""SELECT kind,level,level_due_at,delivered_at
+                                 FROM escalation_notifications WHERE grievance_id=%s AND audience='CITIZEN'
+                                 ORDER BY delivered_at DESC,notification_id LIMIT 50""",(grievance_id,)).fetchall()
+            return result
+
     def list_grievances_by_citizen(self, citizen_id: str) -> list[GrievanceRecord]:
         with self._conn() as c:
-            rows = c.execute("SELECT * FROM grievances WHERE citizen_id = %s", (citizen_id,)).fetchall()
+            rows = c.execute("SELECT g.*,c.sensitive AS current_sensitive,c.identity_hiding AS current_hidden FROM grievances g JOIN category_master c USING(category_id) WHERE citizen_id = %s", (citizen_id,)).fetchall()
         return [self._row_to_grievance(row) for row in rows]
 
     def link_grievance_citizen(self, grievance_id: str, citizen_id: str) -> bool:
@@ -292,6 +355,10 @@ class PostgresRepository(Repository):
         return result.rowcount == 1
 
     def _row_to_grievance(self, r: dict) -> GrievanceRecord:
+        from nivaran_catalog.live_policy import enabled
+        if enabled() and (r.get("current_sensitive") or r.get("current_hidden")):
+            r = {**r,"sensitive":r["sensitive"] or r.get("current_sensitive",False),
+                 "identity_hiding":r["identity_hiding"] or r.get("current_hidden",False),"privacy_mode":"MASKED_RELAY"}
         return GrievanceRecord(
             citizen_id=str(r["citizen_id"]) if r.get("citizen_id") else None,
             category_label=None,
@@ -375,12 +442,16 @@ class PostgresRepository(Repository):
             gid = grievance.grievance_id
             disputed = status == GrievanceStatus.DISPUTED
             with self._conn() as c, c.transaction():
+                from nivaran_catalog.live_policy import current
+                current(c,lock=True)
                 incident = c.execute(
                     """SELECT i.* FROM incidents i JOIN grievances g USING (incident_id)
                        WHERE g.grievance_id=%s FOR UPDATE OF i""", (gid,),
                 ).fetchone()
                 if not incident:
                     return False
+                from services.tools.escalation import refresh_before_feedback
+                refresh_before_feedback(c,gid)
                 row = c.execute(
                     """UPDATE grievances SET status=%s, citizen_feedback=%s,
                        updated_at=now(), dispute_count=dispute_count+%s,
@@ -413,6 +484,12 @@ class PostgresRepository(Repository):
                                        AND NOT is_historical AND status<>'CLOSED'""",(incident["incident_id"],)).fetchone():
                     c.execute("UPDATE incidents SET status='CLOSED',updated_at=now() WHERE incident_id=%s",
                               (incident["incident_id"],))
+                if disputed:
+                    from services.tools.policy_runtime import refresh_incident
+                    refreshed = c.execute("SELECT incident_id FROM grievances WHERE grievance_id=%s",(gid,)).fetchone()
+                    refresh_incident(c,refreshed["incident_id"])
+                    from services.tools.escalation import dispute
+                    dispute(c,gid)
                 c.execute("""INSERT INTO audit_logs(actor,actor_type,action,grievance_id,incident_id)
                              SELECT 'CITIZEN','SYSTEM_WORKER',%s,grievance_id,incident_id
                              FROM grievances WHERE grievance_id=%s""",
@@ -422,6 +499,14 @@ class PostgresRepository(Repository):
         gid = grievance.grievance_id
         dispute = status == GrievanceStatus.DISPUTED
         with self._conn() as c, c.transaction():
+            from nivaran_catalog.live_policy import current
+            current(c,lock=True)
+            if dispute:
+                parent = c.execute("SELECT incident_id FROM grievances WHERE grievance_id=%s",(gid,)).fetchone()
+                if parent and parent["incident_id"]:
+                    c.execute("SELECT 1 FROM incidents WHERE incident_id=%s FOR UPDATE",(parent["incident_id"],))
+            from services.tools.escalation import refresh_before_feedback
+            refresh_before_feedback(c,gid)
             row = c.execute(
                 """
                 UPDATE grievances
@@ -447,6 +532,9 @@ class PostgresRepository(Repository):
                    VALUES ('CITIZEN', 'SYSTEM_WORKER', %s, %s)""",
                 ("grievance.feedback.dispute" if dispute else "grievance.feedback.confirm", gid),
             )
+            if dispute:
+                from services.tools.escalation import dispute as escalate_dispute
+                escalate_dispute(c,gid)
             if dispute and row["incident_id"]:
                 c.execute(
                     """UPDATE incidents SET status = 'PARTIALLY_RESOLVED', resolved_at = NULL,

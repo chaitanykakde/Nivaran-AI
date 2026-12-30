@@ -254,6 +254,7 @@ for (const width of [320, 390, 1440])
       ),
     ).toBeTruthy();
     await expect(page.locator("input[type=range]")).toHaveCount(5);
+    await page.locator(".landing-detail").nth(1).locator("summary").click();
     const range = page.locator("input[type=range]").first();
     await range.scrollIntoViewIfNeeded();
     await range.focus();
@@ -330,6 +331,9 @@ test("anonymous creation, dictation draft, location, photos, correction, receipt
   await page.getByRole("button", { name: "Remove photo 1" }).click();
   await page.getByRole("button", { name: "Continue without photos" }).click();
   await page.getByRole("button", { name: "Edit details", exact: true }).click();
+  const urgency = page.getByRole("dialog").getByRole("combobox", {name:"Urgency",exact:true});
+  await expect(urgency).toHaveCSS("border-radius", "10px");
+  await expect(urgency.getByRole("option", {name:"Normal",exact:true})).toHaveAttribute("value","MEDIUM");
   await page
     .getByRole("textbox", { name: "Exact address / place", exact: true })
     .fill("Ward 4 school gate");
@@ -447,6 +451,7 @@ test("comparison images wait until they approach the viewport", async ({
   await page.goto("/");
   await expect(page.locator(".hero h1")).toBeVisible();
   expect(images).toHaveLength(0);
+  await page.locator(".landing-detail").nth(1).locator("summary").click();
   await page.locator(".comparison").first().scrollIntoViewIfNeeded();
   await expect.poll(() => images.length).toBeGreaterThan(0);
   expect(new Set(images).size).toBeLessThan(5);
@@ -715,7 +720,10 @@ test("mobile loads responsive WebP images and can scroll with hidden scrollbars"
   await fixtures(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  const hero = page.locator(".hero img").first();
+  await expect(page.locator(".hero-photo")).not.toBeVisible();
+  await page.locator(".landing-detail").last().locator("summary").click();
+  const hero = page.locator(".municipal img").first();
+  await hero.scrollIntoViewIfNeeded();
   await expect(hero).toBeVisible();
   await expect
     .poll(() =>

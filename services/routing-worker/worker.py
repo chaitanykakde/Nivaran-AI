@@ -61,6 +61,8 @@ def inherit_sibling_lane(
 
 
 def _route_rows(conn, rows) -> int:
+    from nivaran_catalog import live_policy
+    live_policy.current(conn,lock=True)
     processed = 0
     catalog = CatalogProvider(db_loader=lambda: load_catalog_from_db(conn), ttl_seconds=15)
     for event_id, payload in rows:
@@ -98,12 +100,12 @@ def _route_rows(conn, rows) -> int:
                 parent = cursor.execute(
                     "SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE", (record["incident_id"],),
                 ).fetchone()
-                if parent and parent["status"] in ("OPEN", "IN_REVIEW", "REOPENED") and route(cursor, parent):
+                if not parent or parent["status"] not in ("OPEN", "IN_REVIEW", "REOPENED") or route(cursor, parent):
                     cursor.execute("UPDATE outbox_events SET status='SENT',sent_at=now() WHERE event_id=%s", (event_id,))
                     processed += 1
             continue
         disputed = record.get("status") in {"DISPUTED", "REOPENED"}
-        if record.get("routing_lane") and not disputed:
+        if record.get("routing_lane") and not disputed and not data.get("policy_version"):
             conn.execute(
                 "UPDATE outbox_events SET status = 'SENT', sent_at = NOW() WHERE event_id = %s",
                 (event_id,),
@@ -126,6 +128,8 @@ def _route_rows(conn, rows) -> int:
             secondary_category_ids=list(record.get("secondary_category_ids") or []),
             misconduct=bool(meta.get("misconduct")) or alleges_misconduct(complaint),
         )
+        from services.tools.policy_runtime import overlay_routing
+        decision = overlay_routing(conn,record,decision)
         lane = decision.lane
         reason = decision.reason_code
         confidence = record.get("intake_confidence")

@@ -34,6 +34,9 @@ class VerificationBrief(Contract):
 
 
 class JudgeVerdict(Contract):
+    requires_human_review: bool = False
+    evidence_findings: list[str] = Field(default_factory=list,max_length=6)
+    location_match: Literal["SUPPORTED","UNCERTAIN","MISMATCH"] | None = None
     public_explanation: list[Note] = Field(default_factory=list,max_length=3)
     verdict: Literal["PASS", "REVISION_REQUESTED"]
     confidence: Confidence

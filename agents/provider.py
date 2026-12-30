@@ -4,9 +4,14 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel
+from nivaran_catalog.deepseek_client import (
+    deepseek_message_text,
+    deepseek_model,
+    post_deepseek_chat,
+)
+from pydantic import BaseModel, TypeAdapter
 
-from nivaran_catalog.deepseek_client import deepseek_message_text, deepseek_model, post_deepseek_chat
+_CONTEXT_JSON = TypeAdapter(dict[str, Any])
 
 
 @dataclass(frozen=True)
@@ -26,9 +31,11 @@ def generate(stage: str, prompt: str, context: dict, schema: type[BaseModel],
     request = (
         f"{prompt}\nReturn a JSON object matching this schema:\n"
         f"{json.dumps(schema.model_json_schema(),separators=(',',':'))}\n"
-        f"Case data:\n{json.dumps(context,ensure_ascii=False,separators=(',',':'))}"
+        f"Case data:\n{_CONTEXT_JSON.dump_json(context).decode('utf-8')}"
     )
-    timeout = float(os.getenv(f"NIVARAN_{stage.upper()}_TIMEOUT_S","8"))
+    # Inference runs outside the transaction. Keep this below the 60s job lease,
+    # while allowing ordinary provider responses that exceeded the old 8s limit.
+    timeout = min(40.0, max(1.0, float(os.getenv(f"NIVARAN_{stage.upper()}_TIMEOUT_S", "20"))))
     if images:
         from agents.vision import complete_vision
 

@@ -371,8 +371,10 @@ export default function App() {
             Report thoughtfully. Keep your receipt. Help make your neighbourhood
             better.
           </p>
-          <Link to="/track">{t("track")}</Link>
-          <Link to="/location-data">Location data and terms</Link>
+          <nav aria-label="Footer">
+            <Link to="/track">{t("track")}</Link>
+            <Link to="/location-data">Location data and terms</Link>
+          </nav>
         </footer>
       )}
     </>

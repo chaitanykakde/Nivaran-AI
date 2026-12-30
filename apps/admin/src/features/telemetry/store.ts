@@ -36,13 +36,16 @@ export function reduceTelemetry(state: Store, update: Update): Store {
   return { ...state, eventsByGrievance: { [update.id]: { context, events } } }
 }
 
-export function workflow(events: TelemetryEvent[], shielded: boolean) {
+/** Pass liveStatus only for the live view; a replay must show the recorded events alone. */
+export function workflow(events: TelemetryEvent[], shielded: boolean, liveStatus?: string | null) {
   let activeStage: Stage | null = null
   let flag = shielded ? 'LOCKED' : null
   let lane: 'AI' | 'HUMAN' | null = null
   let revision = false
   let reopened = false
   let addressalReview = false
+  let noticeResolution = false
+  let humanApproved = false
   const visited = new Set<Stage>()
   for (const event of events) {
     if (event.channel === 'OUTBOX' || event.channel === 'EMAIL' || event.kind === 'sla.warning') continue
@@ -51,7 +54,16 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
       visited.add('JUDGE')
       continue
     }
-    if (event.stage === 'CITIZEN') addressalReview = false
+    if (event.stage === 'CITIZEN') { addressalReview = false; revision = false }
+    // A transfer withdraws the department's work and returns the case to Addressal.
+    if (event.kind === 'officer.incident_transfer') {
+      visited.add('PLANNER')
+      activeStage = 'PLANNER'
+      lane = 'HUMAN'
+      revision = false
+      addressalReview = false
+      continue
+    }
     if (event.transition === 'DISPUTE_REOPEN' || event.kind === 'officer.incident_resolution_reopened' ||
         event.kind === 'grievance.feedback.dispute') {
       visited.clear()
@@ -60,6 +72,8 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
       if (!shielded) flag = 'DISPUTE_REOPEN'
       reopened = true
       addressalReview = false
+      noticeResolution = false
+      humanApproved = false
       lane = null
       revision = false
       continue
@@ -74,7 +88,11 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
     }
     if (event.kind === 'INCIDENT_PLANNER_REQUESTED' || event.kind === 'planner.apply' ||
         event.kind === 'planner.notice_resolution' || event.kind === 'planner.degraded') lane = 'AI'
-    if (event.kind === 'officer.incident_dispatch' || event.kind === 'officer.incident_takeover') lane = 'HUMAN'
+    if (event.kind === 'officer.incident_dispatch' || event.kind === 'officer.incident_takeover' ||
+        event.verdict === 'handoff_to_human') lane = 'HUMAN'
+    if (event.kind === 'planner.notice_resolution') noticeResolution = true
+    if (event.kind === 'officer.incident_dispatch' || event.kind === 'planner.apply') noticeResolution = false
+    if (event.kind === 'officer.incident_approve_resolution') humanApproved = true
     if (event.stage === 'JUDGE' && event.verdict === 'PASS') revision = false
     if (event.stage === 'JUDGE' && event.verdict === 'REVISION_REQUESTED') {
       revision = true
@@ -90,5 +108,19 @@ export function workflow(events: TelemetryEvent[], shielded: boolean) {
     if (!shielded && event.transition === 'DEGRADED') flag = 'DEGRADED'
     if (!shielded && flag === 'DISPUTE_REOPEN' && event.stage === 'PLANNER') flag = null
   }
-  return { activeStage, visited, flag, lane: shielded ? null : lane, revision, reopened, addressalReview }
+  // Policy updates add routing events after the last work event. The recorded
+  // case status decides who holds the case when those events lag behind it.
+  const before = (stage: Stage) => !activeStage || stages.indexOf(activeStage) < stages.indexOf(stage)
+  if (!shielded && (liveStatus === 'WAITING_ON_DEPT' || liveStatus === 'PARTIALLY_RESOLVED') && before('OPERATIONS')) {
+    activeStage = 'OPERATIONS'
+    visited.add(activeStage)
+    reopened = false
+  } else if (!shielded && ['IN_REVIEW', 'DISPUTED', 'REOPENED'].includes(liveStatus ?? '') && before('OPERATIONS')) {
+    // The backend always sends a disputed or reopened case to the human queue.
+    activeStage = 'PLANNER'
+    visited.add(activeStage)
+    lane = 'HUMAN'
+    if (liveStatus === 'IN_REVIEW') reopened = false
+  }
+  return { activeStage, visited, flag, lane: shielded ? null : lane, revision, reopened, addressalReview, noticeResolution, humanApproved }
 }

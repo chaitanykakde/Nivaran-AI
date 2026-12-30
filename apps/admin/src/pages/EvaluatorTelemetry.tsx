@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Play, Pause } from 'lucide-react'
+import { Play, Pause, Search } from 'lucide-react'
 import type { Stage } from '../features/telemetry/types'
 import { OperationsFeed } from '../features/telemetry/OperationsFeed'
 import { TelemetryStrip } from '../features/telemetry/TelemetryStrip'
@@ -14,11 +14,15 @@ const path = '/public/telemetry'
 export default function EvaluatorTelemetry() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
+  const [query, setQuery] = useState(id)
+  const [searchError, setSearchError] = useState('')
+  useEffect(() => { setQuery(id); setSearchError('') }, [id])
   const [following, setFollowing] = useState(!id)
   const { recent, error: recentError } = useRecentCases(following)
   const newest = recent?.cases[0]?.id
   const selected = (following ? newest ?? id : id).replace(/^#/, '').toUpperCase()
   const { entry, status, error, retry } = useTelemetryStream(selected)
+  useEffect(() => { if (following && selected) setQuery(selected) }, [following, selected])
   const [filter, setFilter] = useState<{ id: string; stage: Stage | '' }>()
   const filterStage = filter?.id === selected ? filter.stage : ''
   const filterByStage = (stage: Stage | '') => setFilter({ id: selected, stage })
@@ -38,11 +42,14 @@ export default function EvaluatorTelemetry() {
   const cursor = currentReplay?.cursor
   const visible = useMemo(() => (events ?? []).slice(0, cursor), [events, cursor])
   const lastResponse = [...visible].reverse().find(event => event.kind.startsWith('grievance.feedback.') || event.kind === 'officer.incident_resolution_reopened')
-  const flow = useMemo(() => workflow(visible, entry?.context.shielded ?? false), [visible, entry?.context.shielded])
+  const flow = useMemo(() => workflow(visible, entry?.context.shielded ?? false, currentReplay ? null : entry?.context.status),
+    [visible, entry?.context.shielded, entry?.context.status, currentReplay])
   function select(value: string) {
     setFollowing(false)
     setReplay(undefined)
-    navigate(path + '/' + encodeURIComponent(value.replace(/^#/, '').toUpperCase()))
+    const normalized = value.replace(/^#/, '').toUpperCase()
+    if (normalized === selected) retry()
+    navigate(path + '/' + encodeURIComponent(normalized))
   }
   function follow(enabled: boolean) {
     setFollowing(enabled)
@@ -59,11 +66,35 @@ export default function EvaluatorTelemetry() {
     setReplay({ id: selected, cursor: position, playing: false })
   }
   return <main className="telemetry-shell"><div className="telemetry-layout">
-    <TelemetryStrip recent={recent} context={entry?.context} selected={selected} following={following}
-      onFollow={follow} onSelect={select} status={currentReplay ? 'Replay' : selected ? status : 'Ready'} />
+    <TelemetryStrip context={entry?.context} following={following}
+      onFollow={follow} status={currentReplay ? 'Replay' : selected ? status : 'Ready'} />
+    <form className="telemetry-search" aria-label="Find a workflow" onSubmit={event => {
+      event.preventDefault()
+      const value = query.trim().replace(/^#/, '').toUpperCase()
+      if (!/^(?:(?:GRV|INC)-\d{4}-\d{1,10}|ANON-[A-F0-9]{32})$/.test(value)) {
+        setSearchError('Enter a complaint or incident number, such as GRV-2026-000076.')
+        return
+      }
+      setSearchError('')
+      select(value)
+    }}>
+      <label htmlFor="telemetry-search">Grievance or incident number</label>
+      <div><input list="telemetry-published-cases" id="telemetry-search" value={query} maxLength={65} placeholder="GRV-2026-000076"
+        aria-describedby="telemetry-search-help" aria-invalid={!!searchError}
+        onChange={event => { setQuery(event.target.value); setSearchError('') }} />
+        <button type="submit"><Search size={16} /> Open workflow</button></div>
+      <datalist id="telemetry-published-cases">{[...new Set(recent?.cases.flatMap(item => item.incident_id ? [item.id,item.incident_id] : [item.id]))].map(value => <option key={value} value={value} />)}</datalist>
+      <small id="telemetry-search-help">Only cases published for public viewing are available here.</small>
+      {searchError && <p role="alert" className="telemetry-error">{searchError}</p>}
+    </form>
     {recentError && <p role="status" className="telemetry-error">{recentError}</p>}
     {error && <div role="alert" className="telemetry-error">{error} <button onClick={retry}>Retry</button></div>}
-    {!selected && <p className="telemetry-empty" role="status">{recent ? 'No cases are published yet.' : 'Loading published cases…'}</p>}
+    {!selected && <p className="telemetry-empty" role="status">{recent ? 'No cases are published yet. The diagram below shows the available workflow; select a published case to see its actual progress.' : 'Loading published cases…'}</p>}
+    <details className="telemetry-architecture" aria-label="Current system architecture">
+      <summary>How this workflow works <span>Intake → policy checks → work → review → citizen</span></summary>
+      <p>Current guidelines set questions, routing, deadlines and privacy. Officer responsibility moves Duty Officer → Supervisor → Senior Officer → Addressal Officer when needed. Agent 1 may answer from an approved notice; field-work proof goes to the Judge, with Addressal approval for visual passes.</p>
+    </details>
+    {!entry && <WorkflowGraph {...flow} confirmed={false} filterStage={filterStage} onFilter={filterByStage} />}
     {entry && <>
       {count > 0 && <div className="telemetry-replay" aria-label="Replay controls">
         <button type="button" onClick={play}>

@@ -12,9 +12,22 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+def prepare_live_policy():
+    """Finish a registry-only activation before constructing intake/catalog readers."""
+    from nivaran_catalog.live_policy import enabled
+    if enabled():
+        from nivaran_db.conn import connect
+        from services.tools.policy_runtime import apply_active
+        with connect() as db:
+            apply_active(db)
+
+
+prepare_live_policy()
+
 from domain.draft_service import DraftServiceError
 from guards.ratelimit import RateLimitMiddleware
 from routers import admin, agent, attachments, citizen, grievances, incident_desks, intake, officer, official_notices, reference, speech, public_ai_logs, public_telemetry
+from routers import policies, escalations, recovery
 
 app = FastAPI(title="Nivaran AI API", version="0.1.0")
 
@@ -35,8 +48,9 @@ app.add_middleware(
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "api", "part": 1}
+    return {"status": "ok", "service": "api", "part": 1, **({"build":os.environ["NIVARAN_RELEASE_SHA"]} if os.getenv("NIVARAN_RELEASE_SHA") else {})}
 
 
 @app.exception_handler(DraftServiceError)
@@ -54,6 +68,9 @@ app.include_router(admin.router)
 app.include_router(incident_desks.router)
 app.include_router(officer.router)
 app.include_router(official_notices.router)
+app.include_router(policies.router)
+app.include_router(escalations.router)
+app.include_router(recovery.router)
 app.include_router(reference.router)
 app.include_router(speech.router)
 app.include_router(public_ai_logs.router)

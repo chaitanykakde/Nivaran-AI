@@ -97,6 +97,42 @@ class DraftCard {
       categoryId != null && AppConfig.sensitiveCategories.contains(categoryId);
 }
 
+/// Policy definitions are server-owned; native clients transport answers as JSON.
+class PolicyFieldDefinition {
+  const PolicyFieldDefinition({
+    required this.fieldId,
+    required this.prompt,
+    required this.type,
+    this.constraint = '',
+  });
+
+  final String fieldId;
+  final String prompt;
+  final String type;
+  final String constraint;
+
+  factory PolicyFieldDefinition.fromJson(Map<String, dynamic> json) =>
+      PolicyFieldDefinition(
+        fieldId: json['field_id'] as String,
+        prompt: json['prompt'] as String,
+        type: json['type'] as String,
+        constraint: json['constraint'] as String? ?? '',
+      );
+}
+
+class PolicyFieldError {
+  const PolicyFieldError({required this.fieldId, required this.code});
+
+  final String fieldId;
+  final String code;
+
+  factory PolicyFieldError.fromJson(Map<String, dynamic> json) =>
+      PolicyFieldError(
+        fieldId: json['field_id'] as String,
+        code: json['code'] as String,
+      );
+}
+
 class DraftSessionResponse {
   const DraftSessionResponse({
     required this.draftId,
@@ -117,6 +153,10 @@ class DraftSessionResponse {
     this.uiActions = const [],
     this.attachments = const [],
     this.googleAddressSuggestion,
+    this.policyVersion,
+    this.fieldDefinitions = const [],
+    this.policyAnswers = const {},
+    this.fieldErrors = const [],
   });
 
   final String draftId;
@@ -136,6 +176,10 @@ class DraftSessionResponse {
   final String? fallbackReason;
   final List<Map<String, dynamic>> uiActions;
   final List<DraftAttachment> attachments;
+  final String? policyVersion;
+  final List<PolicyFieldDefinition> fieldDefinitions;
+  final Map<String, dynamic> policyAnswers;
+  final List<PolicyFieldError> fieldErrors;
 
   /// Transient Google Maps street address. Display only; never stored.
   final String? googleAddressSuggestion;
@@ -164,6 +208,14 @@ class DraftSessionResponse {
       uiActions: _mapList(json['ui_actions']),
       attachments: _attachmentList(json['attachments']),
       googleAddressSuggestion: json['google_address_suggestion'] as String?,
+      policyVersion: json['policy_version'] as String?,
+      fieldDefinitions: _mapList(json['field_definitions'])
+          .map(PolicyFieldDefinition.fromJson).toList(),
+      policyAnswers: Map<String, dynamic>.from(
+        json['policy_answers'] as Map? ?? const {},
+      ),
+      fieldErrors: _mapList(json['field_errors'])
+          .map(PolicyFieldError.fromJson).toList(),
     );
   }
 
@@ -249,6 +301,7 @@ class ConfirmCommitResponse {
     this.submittedAt,
     this.privacyMode,
     this.citizenMessage,
+    this.policyVersion,
   });
 
   final String grievanceId;
@@ -257,6 +310,7 @@ class ConfirmCommitResponse {
   final DateTime? submittedAt;
   final String? privacyMode;
   final String? citizenMessage;
+  final String? policyVersion;
 
   factory ConfirmCommitResponse.fromJson(Map<String, dynamic> json) {
     return ConfirmCommitResponse(
@@ -266,6 +320,7 @@ class ConfirmCommitResponse {
       submittedAt: _parseDate(json['submitted_at']),
       privacyMode: json['privacy_mode'] as String?,
       citizenMessage: json['citizen_message'] as String?,
+      policyVersion: json['policy_version'] as String?,
     );
   }
 
@@ -350,6 +405,7 @@ class GrievanceStatus {
     this.handledBy,
     this.handlingReasonCode,
     this.departmentReasonCode,
+    this.policyVersion,
   });
 
   final String grievanceId;
@@ -375,6 +431,7 @@ class GrievanceStatus {
   final String? handledBy;
   final String? handlingReasonCode;
   final String? departmentReasonCode;
+  final String? policyVersion;
 
   factory GrievanceStatus.fromJson(Map<String, dynamic> json) {
     final rawPhotos = json['resolution_photos'];
@@ -415,6 +472,7 @@ class GrievanceStatus {
       handledBy: json['handled_by'] as String?,
       handlingReasonCode: json['handling_reason_code'] as String?,
       departmentReasonCode: json['department_reason_code'] as String?,
+      policyVersion: json['policy_version'] as String?,
     );
   }
 

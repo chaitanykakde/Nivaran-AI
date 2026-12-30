@@ -1,3 +1,4 @@
+import { PolicyFields } from "./PolicyFields";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import {
@@ -7,6 +8,9 @@ import {
   Download,
   ArrowRight,
   MapPin,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { api, ApiError, CaseMessage, CaseStatus, Receipt, caseId } from "./api";
 import GrievanceTimeline from "./GrievanceTimeline";
@@ -164,6 +168,7 @@ export default function Track({ lang }: { lang: Lang }) {
     receipts.find((r) => r.grievance_id === initial)?.receipt_token || "",
   );
   const [loadedReceipt, setLoadedReceipt] = useState("");
+  const [showReceipt, setShowReceipt] = useState(false);
   const [result, setResult] = useState<CaseStatus | null>(null);
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
@@ -173,14 +178,24 @@ export default function Track({ lang }: { lang: Lang }) {
   const currentRoute = useRef(initial);
   const handledRoute = useRef<string>();
   currentRoute.current = initial;
-  async function load(raw = id, proof = receipt) {
+  async function load(raw = id, proof = receipt.trim()) {
     if (task.busy) return;
     const startedFrom = currentRoute.current;
     setMessage("");
     setResult(null);
     await task.run(async () => {
       const normalized = caseId(raw);
-      const response = await api.status(normalized, proof);
+      const response = await api.status(normalized, proof).catch((error) => {
+        if (proof && error instanceof ApiError && [403, 422].includes(error.status))
+          throw new Error(
+            c(
+              "This receipt token does not match this grievance ID. Check it, or clear it to see the public status.",
+              "यह रसीद टोकन इस शिकायत क्रमांक से मेल नहीं खाता। इसे जाँचें, या सार्वजनिक स्थिति देखने के लिए हटाएँ।",
+              "हे पावती टोकन या तक्रार क्रमांकाशी जुळत नाही. ते तपासा, किंवा सार्वजनिक स्थिती पाहण्यासाठी काढून टाका.",
+            ),
+          );
+        throw error;
+      });
       if (!mounted.current || currentRoute.current !== startedFrom) return;
       handledRoute.current = normalized;
       setId(normalized);
@@ -262,15 +277,35 @@ export default function Track({ lang }: { lang: Lang }) {
   const workStage: Record<string, [string, string]> = {
     work: [
       c("With the department", "विभाग के पास", "विभागाकडे"),
-      c("The assigned department is working on your grievance.", "संबंधित विभाग आपकी शिकायत पर काम कर रहा है।", "संबंधित विभाग आपल्या तक्रारीवर काम करत आहे."),
+      c(
+        "The assigned department is working on your grievance.",
+        "संबंधित विभाग आपकी शिकायत पर काम कर रहा है।",
+        "संबंधित विभाग आपल्या तक्रारीवर काम करत आहे.",
+      ),
     ],
     verification: [
-      c("Department work submitted", "विभाग ने काम जमा किया", "विभागाने काम सादर केले"),
-      c("The department’s submission is being checked.", "विभाग की रिपोर्ट की जाँच हो रही है।", "विभागाच्या अहवालाची पडताळणी होत आहे."),
+      c(
+        "Department work submitted",
+        "विभाग ने काम जमा किया",
+        "विभागाने काम सादर केले",
+      ),
+      c(
+        "The department’s submission is being checked.",
+        "विभाग की रिपोर्ट की जाँच हो रही है।",
+        "विभागाच्या अहवालाची पडताळणी होत आहे.",
+      ),
     ],
     addressal_approval: [
-      c("Awaiting officer approval", "अधिकारी की मंज़ूरी की प्रतीक्षा", "अधिकाऱ्याच्या मंजुरीची प्रतीक्षा"),
-      c("An Addressal Officer will review the department’s work before asking you to confirm the outcome.", "समाधान की पुष्टि माँगने से पहले निवारण अधिकारी विभाग के काम की समीक्षा करेंगे।", "निकालाची पुष्टी मागण्यापूर्वी निवारण अधिकारी विभागाच्या कामाचा आढावा घेतील."),
+      c(
+        "Awaiting officer approval",
+        "अधिकारी की मंज़ूरी की प्रतीक्षा",
+        "अधिकाऱ्याच्या मंजुरीची प्रतीक्षा",
+      ),
+      c(
+        "An Addressal Officer will review the department’s work before asking you to confirm the outcome.",
+        "समाधान की पुष्टि माँगने से पहले निवारण अधिकारी विभाग के काम की समीक्षा करेंगे।",
+        "निकालाची पुष्टी मागण्यापूर्वी निवारण अधिकारी विभागाच्या कामाचा आढावा घेतील.",
+      ),
     ],
   };
   const currentWorkStage = workStage[result?.current_stage ?? ""];
@@ -313,29 +348,81 @@ export default function Track({ lang }: { lang: Lang }) {
           }}
           className="tracking-form"
         >
-          <label>
-            Grievance ID
-            <input
-              required
-              placeholder="GRV-2026-000123"
-              value={id}
-              onChange={(e) => setId(e.target.value)}
-            />
-          </label>
-          <label>
-            {t("receipt")} <small>(optional for public status)</small>
-            <input
-              type="password"
-              autoComplete="off"
-              value={receipt}
-              onChange={(e) => setReceipt(e.target.value)}
-              placeholder="For protected details and feedback"
-            />
-          </label>
-          <button className="button primary" disabled={task.busy}>
-            <Search size={18} />
-            {t("lookup")}
-          </button>
+          <div className="tracking-row">
+            <label>
+              Grievance ID
+              <input
+                required
+                placeholder="GRV-2026-000123"
+                value={id}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const saved = receipts.find(
+                    (r) => r.grievance_id === next.trim().toUpperCase(),
+                  );
+                  setId(next);
+                  // A saved token belongs to one case; never carry it to another.
+                  if (saved) setReceipt(saved.receipt_token || "");
+                  else if (receipts.some((r) => r.receipt_token === receipt))
+                    setReceipt("");
+                }}
+              />
+            </label>
+            <button className="button primary" disabled={task.busy}>
+              <Search size={18} />
+              {t("lookup")}
+            </button>
+          </div>
+          <div className="token-box">
+            <span className="token-icon" aria-hidden="true">
+              <KeyRound size={18} />
+            </span>
+            <div className="token-body">
+              <div className="token-heading">
+                <label htmlFor="track-receipt">{t("receipt")}</label>
+                <span className="token-tag">
+                  {c("Optional", "वैकल्पिक", "ऐच्छिक")}
+                </span>
+                {result && loadedReceipt && loadedReceipt === receipt.trim() && (
+                  <span className="token-tag token-verified" role="status">
+                    <ShieldCheck size={13} />
+                    {c("Verified", "सत्यापित", "पडताळले")}
+                  </span>
+                )}
+              </div>
+              <p id="track-receipt-hint">
+                {c(
+                  "Add it to see protected details, read officer messages and give feedback.",
+                  "सुरक्षित विवरण, अधिकारी के संदेश और प्रतिक्रिया के लिए इसे भरें।",
+                  "सुरक्षित तपशील, अधिकाऱ्यांचे संदेश आणि प्रतिसादासाठी हे भरा.",
+                )}
+              </p>
+              <div className="token-input">
+                <input
+                  id="track-receipt"
+                  aria-describedby="track-receipt-hint"
+                  type={showReceipt ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={receipt}
+                  onChange={(e) => setReceipt(e.target.value)}
+                  placeholder={c(
+                    "Paste your receipt token",
+                    "अपना रसीद टोकन पेस्ट करें",
+                    "आपले पावती टोकन पेस्ट करा",
+                  )}
+                />
+                <button
+                  type="button"
+                  aria-pressed={showReceipt}
+                  aria-label={c("Show token", "टोकन दिखाएँ", "टोकन दाखवा")}
+                  onClick={() => setShowReceipt((shown) => !shown)}
+                >
+                  {showReceipt ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+          </div>
         </form>
         <p className="tracking-security">
           <ShieldCheck size={16} />
@@ -371,6 +458,76 @@ export default function Track({ lang }: { lang: Lang }) {
           </Link>
         </section>
       )}
+      {result?.escalation && (
+        <section className="panel" aria-label="Escalation ownership">
+          <h2>
+            Responsible now: {result.escalation.intervention_required ? "Addressal Officer" : ({ DUTY: "Duty Officer", SUPERVISOR: "Supervisor", SENIOR: "Senior Officer" } as Record<string,string>)[result.escalation.level] || "Duty Officer"}
+          </h2>
+          <p>
+            Service deadline:{" "}
+            {new Date(result.escalation.service_due_at).toLocaleString()}
+          </p>
+          <p>
+            Officer’s response due:{" "}
+            {new Date(result.escalation.level_due_at).toLocaleString()}
+          </p>
+          {["RESOLVED", "CLOSED", "RESOLVED_PENDING_ACK"].includes(
+            result.status,
+          ) && (
+            <p>
+              Further deadline reminders are paused while this report is
+              completed or awaiting your response.
+            </p>
+          )}
+          {result.escalation.intervention_required && (
+            <p role="status">
+              The Senior Officer’s deadline has passed. The Addressal Officer needs to
+              review this now.
+            </p>
+          )}
+          <ol>
+            {result.escalation.history.map((event) => (
+              <li key={event.event_id}>
+                {new Date(event.occurred_at).toLocaleString()} ·{" "}
+                {(
+                  {
+                    DUTY_ASSIGNED: "Duty Officer assigned",
+                    ADVANCED: "Moved to the next responsible officer",
+                    POLICY_UPDATED: "Guidelines updated",
+                    INTERVENTION_REQUIRED: "Addressal Officer intervention required",
+                    RECONCILED: "Earlier deadline recorded",
+                  } as Record<string, string>
+                )[event.kind] || "Update recorded"}{" "}
+                · {event.kind === "INTERVENTION_REQUIRED" ? "Addressal Officer" : ({ DUTY: "Duty Officer", SUPERVISOR: "Supervisor", SENIOR: "Senior Officer" } as Record<string,string>)[event.to_level] || event.to_level}
+              </li>
+            ))}
+          </ol>
+          <p>
+            {result.escalation.notifications.length} updates are available in
+            your private complaint inbox.
+          </p>
+        </section>
+      )}
+      {result &&
+        !["RESOLVED", "CLOSED"].includes(result.status) &&
+        !!result.field_errors?.length && (
+          <PolicyFields
+            key={`${result.grievance_id}:${result.policy_version}:${JSON.stringify(result.policy_answers)}`}
+            policy={result}
+            busy={task.busy}
+            save={(answers) =>
+              task.run(async () => {
+                setResult(
+                  await api.casePolicyAnswers(
+                    result.grievance_id,
+                    answers,
+                    receipt,
+                  ),
+                );
+              })
+            }
+          />
+        )}
       {result && !task.busy && (
         <section className="panel status-panel">
           <div className="section-heading">
@@ -399,7 +556,8 @@ export default function Track({ lang }: { lang: Lang }) {
             </button>
           </div>
           <p className="status-next-step">
-            {currentWorkStage?.[1] || statusText[result.status] ||
+            {currentWorkStage?.[1] ||
+              statusText[result.status] ||
               c(
                 "See the latest status and available department updates below.",
                 "नवीनतम स्थिति और विभागीय अपडेट नीचे देखें।",
@@ -443,17 +601,37 @@ export default function Track({ lang }: { lang: Lang }) {
               Detailed stages are not available in this view.
             </div>
           )}
-          {Boolean(result.resolution_text) && !result.official_notices?.length && (
-            <div className="notice">{String(result.resolution_text)}</div>
-          )}
-          {result.status === "RESOLVED_PENDING_ACK" && result.official_notices?.map((notice) => (
-            <section className="notice official-notice" key={notice.notice_id}>
-              <h3>{notice.title}</h3>
-              <p>{notice.summary_en}</p>
-              <ul>{notice.citizen_next_steps.map((step) => <li key={step}>{step}</li>)}</ul>
-              <a href={notice.source_url} target="_blank" rel="noopener noreferrer">{local(lang, "Open official source", "आधिकारिक स्रोत खोलें", "अधिकृत स्रोत उघडा")}</a>
-            </section>
-          ))}
+          {Boolean(result.resolution_text) &&
+            !result.official_notices?.length && (
+              <div className="notice">{String(result.resolution_text)}</div>
+            )}
+          {result.status === "RESOLVED_PENDING_ACK" &&
+            result.official_notices?.map((notice) => (
+              <section
+                className="notice official-notice"
+                key={notice.notice_id}
+              >
+                <h3>{notice.title}</h3>
+                <p>{notice.summary_en}</p>
+                <ul>
+                  {notice.citizen_next_steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ul>
+                <a
+                  href={notice.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {local(
+                    lang,
+                    "Open official source",
+                    "आधिकारिक स्रोत खोलें",
+                    "अधिकृत स्रोत उघडा",
+                  )}
+                </a>
+              </section>
+            ))}
           {before.length > 0 && (
             <section>
               <h3>Citizen photos</h3>

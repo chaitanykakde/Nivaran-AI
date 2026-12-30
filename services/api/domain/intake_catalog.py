@@ -125,6 +125,12 @@ _CACHE: IntakeCatalog | None = None
 
 def load_intake_catalog() -> IntakeCatalog:
     global _CACHE
+    from nivaran_catalog import live_policy
+    engine = live_policy.current()
+    if engine is not None:
+        rows = engine.document["files"]["grievance_category_master.csv"]
+        return IntakeCatalog({r["category_id"]: CatalogCategory(r["category_id"],r["category"]+" / "+r["subcategory"],
+            r["responsible_department_id"],r["default_priority"],r["sensitive"],r["identity_hiding"]) for r in rows},dict(TALUKA_IDS))
     if _CACHE is not None:
         return _CACHE
     dsn = os.environ.get("DATABASE_URL")

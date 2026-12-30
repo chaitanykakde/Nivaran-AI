@@ -38,7 +38,7 @@ def run_once(*, fixture=None):
             return False
         event=IncidentWorkflowEvent.model_validate(job["payload"])
         members=db.execute(
-            """SELECT scrubbed_summary,intake_confidence,category_id,responsible_department_id,secondary_category_ids,precedent_ids,
+            """SELECT submitted_at,scrubbed_summary,intake_confidence,category_id,responsible_department_id,secondary_category_ids,precedent_ids,
                       taluka_id, sensitive OR identity_hiding OR is_compound OR disputed_at IS NOT NULL AS notice_blocked,
                       COALESCE(NULLIF(complaint_text, ''), scrubbed_summary) AS notice_question,
                       priority,broad_location_taluka,broad_location_locality,address,nearby_landmark,
@@ -55,6 +55,10 @@ def run_once(*, fixture=None):
             (list({category for member in members for category in
                    [member["category_id"],*(member["secondary_category_ids"] or [])]}),),
         ).fetchall()
+        from services.tools.agent_policy_context import effective_catalog
+        effective = effective_catalog(db,members)
+        if effective is not None:
+            catalog=effective
         incident_context = db.execute(
             "SELECT enrichment_snapshot,recurrence_count,sla_deadline::text FROM incidents WHERE incident_id=%s",
             (event.incident_id,),
@@ -63,6 +67,7 @@ def run_once(*, fixture=None):
         precedents = db.execute(
             """SELECT grievance_id,left(scrubbed_summary,350) AS summary,left(resolution_text,550) AS resolution
                FROM grievances WHERE grievance_id=ANY(%s) AND status IN ('RESOLVED','CLOSED')
+               AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
                AND NOT sensitive AND NOT identity_hiding AND NOT precedent_excluded""",(precedent_ids,),
         ).fetchall()
         photos = db.execute(
@@ -115,6 +120,8 @@ def run_once(*, fixture=None):
         generation(event.incident_id,"planner",usage,{"reason_code":result.reason_code,"confidence":result.confidence})
     with connect() as db:
         db.row_factory=dict_row
+        from nivaran_catalog.live_policy import current
+        current(db,lock=True)
         if not fence(db,job):
             return True
         incident=db.execute("SELECT * FROM incidents WHERE incident_id=%s FOR UPDATE",(event.incident_id,)).fetchone()

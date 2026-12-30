@@ -214,6 +214,13 @@ def main() -> int:
         submissions = relay_grievance_submissions()
         relayed = relay_route_ready()
         n = dispatch_batch()
+        from services.tools.escalation_notifications import dispatch
+        with connect() as db:
+            n += dispatch(db)
+            from services.tools import sla_notifications
+            n += sla_notifications.dispatch(db)
+            from services.tools import reminders
+            n += reminders.dispatch(db)
         audit_count = relay_ai_audits()
         if os.environ.get('CITIZEN_EMAIL_ENABLED') == '1':
             with connect() as conn:

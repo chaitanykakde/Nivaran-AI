@@ -99,6 +99,7 @@ def retrieve_tiered(
                 FROM grievances
                 WHERE status IN ('RESOLVED', 'CLOSED')
                   AND embedding IS NOT NULL
+                  AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
                   AND precedent_excluded = FALSE
@@ -127,6 +128,7 @@ def retrieve_tiered(
                 FROM grievances
                 WHERE status IN ('RESOLVED', 'CLOSED')
                   AND embedding IS NOT NULL
+                  AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
                   AND sensitive = FALSE
                   AND identity_hiding = FALSE
                   AND precedent_excluded = FALSE
@@ -212,7 +214,8 @@ def _lexical(conn, text: str, category_id: str, k: int, exclude: list[str] | Non
                COALESCE(resolution_text, '') AS resolution_text
         FROM grievances
         WHERE status IN ('RESOLVED', 'CLOSED')
-          AND sensitive = FALSE
+          AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
+                  AND sensitive = FALSE
           AND identity_hiding = FALSE
           AND precedent_excluded = FALSE
           AND category_id = %s

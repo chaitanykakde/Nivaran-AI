@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "municipal-grievance-mcp/**"
+      - "agents/**"
       - "services/**"
       - "packages/**"
       - "scripts/**"
@@ -12,6 +13,7 @@ on:
   pull_request:
     paths:
       - "municipal-grievance-mcp/**"
+      - "agents/**"
       - "services/**"
       - "packages/**"
       - "scripts/**"
@@ -20,6 +22,22 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      policy-postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: nivaran_policy_test
+          POSTGRES_USER: policy_test
+          POSTGRES_PASSWORD: synthetic_policy_test_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U policy_test -d nivaran_policy_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NIVARAN_POLICY_TEST_DSN: postgresql://policy_test:synthetic_policy_test_only@127.0.0.1:5432/nivaran_policy_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,7 +47,7 @@ jobs:
         run: |
           pip install ./packages/contracts ./packages/catalog ./packages/db \
             fastapi uvicorn websockets "psycopg[binary]" boto3 httpx httpx2 \
-            langgraph redis python-multipart pyyaml pytest pytest-asyncio
+            langgraph redis python-multipart pyyaml pytest pytest-asyncio pillow
           pip install -r municipal-grievance-mcp/requirements.txt
       # Offline and deterministic: conftest.py forces mock LLM/embeddings and no AWS.
       - name: Tests

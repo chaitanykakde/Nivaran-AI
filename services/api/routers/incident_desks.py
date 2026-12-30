@@ -226,7 +226,8 @@ def detail(db, i, *, order=None):
     precedents = db.execute(
         """SELECT grievance_id,scrubbed_summary,resolution_text FROM grievances
            WHERE grievance_id=ANY(%s) AND status IN ('RESOLVED','CLOSED')
-             AND NOT sensitive AND NOT identity_hiding AND NOT precedent_excluded""", (pids,),
+             AND category_id NOT IN (SELECT category_id FROM category_master WHERE sensitive OR identity_hiding)
+               AND NOT sensitive AND NOT identity_hiding AND NOT precedent_excluded""", (pids,),
     ).fetchall() if pids else []
     if redacted:
         row = {k:row[k] for k in ("incident_code","status","taluka_id","sla_deadline","remaining_hours","sla_risk","disputed")}
@@ -275,8 +276,10 @@ def detail(db, i, *, order=None):
         handoff = {"reason": returned.get("reason"), "department_id": returned_department,
                    "orders": returned_orders,
                    "attachments": [item for item in attachments if item["work_order_id"] in work_ids]}
+    from services.tools.escalation import snapshot
+    escalations = {member["grievance_id"]:snapshot(db,member["grievance_id"]) for member in members} if not redacted else {}
     direct = not order and desk.can_resolve_directly(i, orders)
-    return {"incident":row,"members":members,"attachments":attachments,"precedents":precedents,
+    return {"incident":row,"escalations":escalations,"members":members,"attachments":attachments,"precedents":precedents,
             "orders":orders,"verification_brief":brief, "returned_work":handoff,
             "direct_resolution":{"proof_required":desk.direct_proof_required(db, i, prior_orders)} if direct else None,
             "audit":audits, "advisory_label":ADVISORY}
@@ -321,6 +324,8 @@ def triage(code: str, req: Triage, p: P):
              category["identity_hiding"],category["sensitive"],category["identity_hiding"],
              category["sensitive"],category["identity_hiding"],desk.safe_alias(),i["incident_id"]),
         )
+        from services.tools.policy_runtime import refresh_incident
+        refresh_incident(db,i["incident_id"])
         desk.audit(db,i,p,"incident_triage",**req.model_dump(exclude_none=True))
         return {"updated":True}
 
@@ -375,6 +380,11 @@ async def resolve_direct(
             iid = incident["incident_id"]
             if not desk.can_resolve_directly(incident, desk.work_orders(db, iid, incident["work_round"])):
                 raise HTTPException(409, "Direct resolution is available during Addressal review without current work orders")
+            from nivaran_catalog.live_policy import enabled
+            if enabled():
+                context = proof_context(db,iid)
+                if context.get("evidence_mode") == "before_after" and not context["has_before"]:
+                    raise HTTPException(409, "Current policy requires both before and after evidence; review the missing baseline")
             if image is None and desk.direct_proof_required(db, incident, desk.previous_orders(db, incident)):
                 raise HTTPException(409, "Upload a fresh after-repair photo before sending this resolution to the citizen")
             if image is not None:
@@ -855,3 +865,23 @@ def citizen_reply(gid: str, req: CitizenMessage, request: Request):
             (thread["incident_id"],gid,thread["work_order_id"],thread["relay_alias"],scrub_text(req.body)),
         )
         return {"sent":True}
+
+
+class ReassignTask(BaseModel):
+    department_id: str = Field(pattern=r'^D[0-9]{3}$')
+    reason: str = Field(min_length=10,max_length=1500)
+
+
+@router.post('/api/officer/incidents/{code}/tasks/{order_id}/reassign')
+def reassign_task(code: str, order_id: UUID, req: ReassignTask, p: P):
+    from services.tools import task_ownership
+    if not task_ownership.enabled():
+        raise HTTPException(404,'Task reassignment is disabled')
+    with _connect() as db:
+        incident=desk.central_incident(db,code,p,write=True)
+        order=db.execute('SELECT * FROM incident_work_orders WHERE id=%s AND incident_id=%s FOR UPDATE',(order_id,incident['incident_id'])).fetchone()
+        if not order:
+            raise HTTPException(404,'Task not found')
+        result=task_ownership.move(db,incident,order,req.department_id,req.reason)
+        desk.audit(db,incident,p,'task_reassignment',work_order_id=str(order_id),department_id=req.department_id,blocked=result['blocked'])
+        return result

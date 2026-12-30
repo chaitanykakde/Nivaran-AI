@@ -9,6 +9,7 @@ from .locks import (
 )
 from .pii_scrubber import ScrubResult, embedding_text, scrub, scrub_text
 from .provider import CatalogProvider, CategoryPolicy, DepartmentRecord, TalukaRecord
+from .policy_evaluator import EvaluationContext, PolicyEvaluator, PolicyInputError
 from .talukas import (
     TALUKA_DEVANAGARI_ALIASES,
     TALUKA_IDS,
@@ -19,6 +20,9 @@ from .talukas import (
 )
 
 __all__ = [
+    "EvaluationContext",
+    "PolicyEvaluator",
+    "PolicyInputError",
     "FALLBACK_DEPARTMENT_ID",
     "LOCKED_CATEGORY_IDS",
     "RAG_PUBLIC_STATUSES",

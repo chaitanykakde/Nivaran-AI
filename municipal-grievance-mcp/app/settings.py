@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     confirmation_secret: SecretStr = Field(min_length=32)
     redis_url: str = 'redis://redis:6379/1'
     requests_per_minute: int = Field(default=30, ge=1, le=1000)
-    timeout_seconds: float = Field(default=20, gt=0, le=120)
+    timeout_seconds: float = Field(default=50, gt=0, le=120)
     allowed_hosts: list[str] = ['localhost', '127.0.0.1', 'localhost:*', '127.0.0.1:*']
 
 

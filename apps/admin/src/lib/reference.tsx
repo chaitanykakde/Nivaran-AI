@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from 'react'
 import { getRefCategories, getRefDepartments, getRefTalukas } from './api'
-import { CATEGORIES as SEED_CATEGORIES, DEPARTMENTS as SEED_DEPARTMENTS } from '../data/reference'
+import { CATEGORIES as SEED_CATEGORIES, DEPARTMENTS as SEED_DEPARTMENTS, TALUKAS } from '../data/reference'
 import type { RefCategory, RefDepartment, RefTaluka } from './types'
 
 interface ReferenceValue {
@@ -46,7 +46,7 @@ const Ctx = createContext<ReferenceValue | null>(null)
 export function ReferenceProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState<RefCategory[]>(FALLBACK_CATEGORIES)
   const [departments, setDepartments] = useState<RefDepartment[]>(FALLBACK_DEPARTMENTS)
-  const [talukas, setTalukas] = useState<RefTaluka[]>([])
+  const [talukas, setTalukas] = useState<RefTaluka[]>(TALUKAS.map((name,index)=>({taluka_id:'T'+String(index+1).padStart(3,'0'),taluka_name:name})))
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {

@@ -108,6 +108,7 @@ class DraftService:
         classifier=None,
         taluka_resolver=None,
         intake_agent=None,
+        policy_loader=None,
     ) -> None:
         self._repo = repo
         self._publisher = publisher
@@ -116,6 +117,8 @@ class DraftService:
         self._taluka_resolver = taluka_resolver
         self._intake_agent = intake_agent
         self._confirm_cache: dict[str, ConfirmCommitResponse] = {}
+        from nivaran_catalog.live_policy import current
+        self._policy_loader = policy_loader or current
 
     @staticmethod
     def _now() -> datetime:
@@ -431,12 +434,32 @@ class DraftService:
         )
 
     def _to_response(self, draft: DraftRecord, *, stream_token: str | None = None) -> DraftSessionResponse:
+        from .policy_intake import apply
+        engine = self._policy_loader()
+        previous_fields = set(draft.ext_metadata.get("policy_field_ids") or [])
+        previous_prompts = set(draft.ext_metadata.get("policy_prompts") or [])
+        base_missing = [f for f in draft.missing_fields if f not in previous_fields]
+        base_ready = draft.status == DraftStatus.AWAITING_CONFIRM or (
+            draft.ext_metadata.get("policy_base_ready") and not base_missing)
+        decision = apply(draft, engine)
+        if decision:
+            draft.ext_metadata["policy_base_ready"] = bool(base_ready)
+            followups = {error.field_id for error in decision.field_errors}
+            prompts = [field.prompt for field in decision.field_definitions if field.field_id in followups]
+            draft.ext_metadata["policy_field_ids"] = list(decision.required_fields)
+            draft.ext_metadata["policy_prompts"] = prompts
+            draft.missing_fields = list(dict.fromkeys([*base_missing,*[e.field_id for e in decision.field_errors]]))
+            draft.pending_questions = [q for q in draft.pending_questions if q not in previous_prompts] + prompts
+            if base_ready:
+                draft.status = DraftStatus.AWAITING_CONFIRM if decision.answers_complete or draft.sensitive or draft.identity_hiding else DraftStatus.NEEDS_INFO
+            self._repo.save_draft(draft)
         card = self._to_card(draft)
         questions = list(draft.pending_questions)
         message = (review_message(card, draft.detected_language or draft.language_code)
                    if draft.status == DraftStatus.AWAITING_CONFIRM else (questions[0] if questions else None))
         return DraftSessionResponse(
             draft_id=draft.draft_id,
+            reminders=getattr(self._repo,"draft_reminders",lambda draft_id:[])(draft.draft_id),
             status=draft.status,
             loop_round=draft.loop_round,
             stream_token=stream_token,
@@ -456,6 +479,10 @@ class DraftService:
             langfuse_trace_url=draft.ext_metadata.get("langfuse_trace_url"),
             ui_actions=list(draft.ext_metadata.get("ui_actions") or []),
             attachments=self._attachment_payloads(draft.draft_id),
+            policy_version=engine.version if engine else None,
+            field_definitions=list(decision.field_definitions) if decision else [],
+            policy_answers={k:v for k,v in draft.ext_metadata.get("policy_answers",{}).items() if v is not None} if decision else {},
+            field_errors=list(decision.field_errors) if decision else [],
         )
 
     def _attachment_payloads(self, draft_id: str) -> list[dict]:
@@ -474,6 +501,21 @@ class DraftService:
             )
         return rows
 
+    def policy_answers(self, draft, request):
+        from .policy_intake import clean_answers
+        engine = self._policy_loader()
+        if engine is None:
+            raise DraftServiceError("No managed policy is active",404)
+        if draft.status in {DraftStatus.SUBMITTED,DraftStatus.EXPIRED,DraftStatus.EXPIRED_TEST}:
+            raise DraftServiceError("Draft is no longer open",409)
+        try:
+            values = clean_answers(engine,request.policy_answers)
+        except ValueError as exc:
+            raise DraftServiceError(str(exc),422) from None
+        draft.ext_metadata["policy_answers"] = {**draft.ext_metadata.get("policy_answers",{}),**values}
+        self._repo.save_draft(draft)
+        return self._to_response(draft)
+
     @staticmethod
     def _is_photo_skip(text: str) -> bool:
         cleaned = (text or "").strip().lower().rstrip(".!?।").rstrip()
@@ -485,10 +527,14 @@ class DraftService:
         if existing is not None:
             if existing.citizen_id != citizen_id:
                 raise DraftServiceError("Message ID already in use", 409)
-            return self._to_response(existing, stream_token=None)
+            if req.draft_access_token:
+                from nivaran_contracts import verify_token
+                if not existing.stream_token_hash or not verify_token(req.draft_access_token,existing.stream_token_hash):
+                    raise DraftServiceError("This message belongs to a different saved draft",403)
+            return self._to_response(existing, stream_token=req.draft_access_token)
 
         now = self._now()
-        raw_token = generate_token()
+        raw_token = req.draft_access_token or generate_token()
         language = detect_intake_language(req.text, req.language_code)
         draft = DraftRecord(
             draft_id=str(uuid.uuid4()),
@@ -519,7 +565,17 @@ class DraftService:
         if self._intake_agent is None:
             self._recompute_slots(draft, latest_text=req.text)
 
-        self._repo.create_draft(draft)
+        try:
+            self._repo.create_draft(draft)
+        except Exception as exc:
+            from psycopg.errors import UniqueViolation
+            if not isinstance(exc,UniqueViolation):
+                raise
+            existing=self._repo.get_draft_by_idempotency(idempotency_key)
+            from nivaran_contracts import verify_token
+            if not existing or not req.draft_access_token or not verify_token(req.draft_access_token,existing.stream_token_hash or ""):
+                raise DraftServiceError("A saved draft already uses this message. Please reopen it.",409) from None
+            return self._to_response(existing,stream_token=req.draft_access_token)
         self._audit_intake_turn("draft.started", draft)
         return self._to_response(draft, stream_token=raw_token)
 
@@ -528,6 +584,33 @@ class DraftService:
             raise DraftServiceError("Draft is closed and cannot accept replies", 409)
         if req.message_id and req.message_id == draft.ext_metadata.get("last_message_id"):
             return self._to_response(draft)  # A retry of a turn that was already saved.
+        engine = self._policy_loader()
+        if engine and draft.ext_metadata.get("policy_version") != engine.version:
+            refreshed = self._to_response(draft)
+            if citizen_approved(req.text):
+                return refreshed  # Consent to an older review card is not new consent.
+        if engine and draft.status != DraftStatus.AWAITING_CONFIRM:
+            errors = draft.ext_metadata.get("policy_decision",{}).get("field_errors",[])
+            definitions = {f["field_id"]:f for f in draft.ext_metadata.get("policy_decision",{}).get("field_definitions",[])}
+            if errors:
+                field = errors[0]["field_id"]
+                definition = definitions.get(field,{})
+                text = req.text.strip()
+                value,recognized = text,True
+                if definition.get("type") == "boolean":
+                    normalized = text.lower().strip(".!?।")
+                    if normalized in {"yes","true","haan","हाँ","हो","होय"}: value = True
+                    elif normalized in {"no","false","nahi","नहीं","नाही"}: value = False
+                    else: recognized = False
+                elif definition.get("type") == "integer":
+                    try: value = int(text)
+                    except ValueError: recognized = False
+                elif definition.get("type") == "enum":
+                    recognized = text in definition.get("constraint","").split("|")
+                if recognized:
+                    from nivaran_contracts.schemas import PolicyAnswersRequest
+                    draft.ext_metadata["last_message_id"] = req.message_id
+                    return self.policy_answers(draft,PolicyAnswersRequest(policy_answers={field:value}))
         if draft.status == DraftStatus.AWAITING_CONFIRM and citizen_approved(req.text):
             return self._confirm_from_conversation(draft, req.text)
         draft.ext_metadata["last_message_id"] = req.message_id
@@ -591,7 +674,16 @@ class DraftService:
             raise DraftServiceError("Draft is closed and cannot be edited", 409)
 
         if req.category_id is not None:
-            draft.category_id = req.category_id.value
+            # A supported wire ID is not proof that its policy is active.
+            from domain.intake_catalog import load_intake_catalog
+
+            toolbox = getattr(self._intake_agent, "toolbox", None)
+            from nivaran_catalog.live_policy import enabled
+            catalog = load_intake_catalog() if enabled() else getattr(toolbox, "catalog", None) or load_intake_catalog()
+            category_id = str(req.category_id)
+            if catalog.get(category_id) is None:
+                raise DraftServiceError("Category is not in the current intake catalog", 422)
+            draft.category_id = category_id
         if req.confirm_suggested_location or any(value is not None for value in (
             req.broad_location_taluka, req.broad_location_locality, req.address, req.nearby_landmark,
         )):
@@ -957,9 +1049,17 @@ class DraftService:
         self._audit("draft.location_review_requested", draft_id=draft.draft_id)
         return self._to_response(draft)
 
-    def confirm(self, draft: DraftRecord) -> ConfirmCommitResponse:
+    def confirm(self, draft: DraftRecord, *, recovery_token: str | None = None) -> ConfirmCommitResponse:
         if draft.status == DraftStatus.SUBMITTED and draft.draft_id in self._confirm_cache:
             return self._confirm_cache[draft.draft_id]
+        from .policy_intake import apply
+        engine = self._policy_loader()
+        reviewed_version = draft.ext_metadata.get("policy_version")
+        decision = apply(draft,engine)
+        if decision and (reviewed_version != engine.version or
+                         (not decision.answers_complete and not (draft.sensitive or draft.identity_hiding))):
+            self._to_response(draft)
+            raise DraftServiceError("Policy changed or needs more information. Refresh the draft and review it again.",409)
         if draft.status != DraftStatus.AWAITING_CONFIRM:
             raise DraftServiceError("Draft is not ready to confirm", 409)
         if not draft.category_id:
@@ -1029,6 +1129,9 @@ class DraftService:
             # None (anonymous) otherwise. Reachable by tracking number regardless.
             citizen_id=getattr(draft, "citizen_id", None),
             ext_metadata={
+                "submission_channel": draft.channel,
+                "policy_answer_defaults": dict(draft.ext_metadata.get("policy_answer_defaults") or {}),
+                **({"policy_version":engine.version,"policy_answers":dict(draft.ext_metadata.get("policy_answers") or {})} if engine else {}),
                 "department_assignment_pending": True,
                 "suggested_department_id": draft.responsible_department_id or "D020",
                 "detected_language": draft.detected_language,
@@ -1054,10 +1157,21 @@ class DraftService:
                 "location_source": draft.location_source,
             },
         )
-        raw_receipt = generate_token()
-        event = self._repo.commit_submission(
-            draft, grievance, raw_receipt, now + timedelta(days=self._settings.receipt_ttl_days)
-        )
+        raw_receipt = recovery_token or generate_token()
+        if engine:
+            from dataclasses import asdict
+            from nivaran_catalog.live_policy import assess
+            result = assess(engine,asdict(grievance))
+            grievance.sla_due_at = result.sla_due_at
+            grievance.ext_metadata["policy_decision"] = result.model_dump(mode="json")
+        from nivaran_catalog.live_policy import PolicyRuntimeChanged
+        try:
+            event = self._repo.commit_submission(
+                draft, grievance, raw_receipt, now + timedelta(days=self._settings.receipt_ttl_days)
+            )
+        except PolicyRuntimeChanged:
+            self._to_response(draft)
+            raise DraftServiceError("Policy changed. Refresh and review this same draft again.",409) from None
         if event is None:
             raise DraftServiceError("Draft has already been submitted or changed", 409)
         grievance_id = grievance.grievance_id
@@ -1071,6 +1185,7 @@ class DraftService:
             citizen_message = tr("unmapped_takeaway", draft.language_code)
         response = ConfirmCommitResponse(
             grievance_id=grievance_id,
+            policy_version=grievance.ext_metadata.get("policy_version"),
             status=GrievanceStatus.SUBMITTED,
             receipt_token=raw_receipt,
             submitted_at=now,
@@ -1114,9 +1229,14 @@ class DraftService:
         protected = g.sensitive or g.identity_hiding
         return GrievanceStatusResponse(
             grievance_id=g.grievance_id,
+            escalation=getattr(self._repo,"escalation_status",lambda gid:None)(g.grievance_id) if include_citizen_photos else None,
             status=g.status,
             category_id=g.category_id,
             category_label=g.category_label or label_for(g.category_id),
+            policy_version=(g.ext_metadata or {}).get("policy_version"),
+            field_definitions=(g.ext_metadata or {}).get("policy_decision",{}).get("field_definitions",[]) if include_citizen_photos else [],
+            field_errors=(g.ext_metadata or {}).get("policy_decision",{}).get("field_errors",[]) if include_citizen_photos else [],
+            policy_answers={k:v for k,v in (g.ext_metadata or {}).get("policy_answers",{}).items() if v is not None} if include_citizen_photos else {},
             responsible_department_id=g.responsible_department_id,
             broad_location_taluka=g.broad_location_taluka,
             priority=g.priority,

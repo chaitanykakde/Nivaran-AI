@@ -362,7 +362,7 @@ const extra: ExtraDict = {
     allTalukas: 'All talukas',
     readOnly: 'Read-only',
     superAdmin: 'Super Admin',
-    officer: 'Department officer',
+    officer: 'Duty Officer',
     logout: 'Sign out',
     incidentQueue: 'Incident queue',
     incidentQueueSub: 'Clustered grievances (#INC) in your scope — expand to see member cases',

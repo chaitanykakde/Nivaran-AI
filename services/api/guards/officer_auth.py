@@ -24,6 +24,7 @@ class OfficerPrincipal:
     department_id: str | None
     taluka_scope: str | None
     can_view_sensitive: bool
+    department_level: str = "DUTY"
 
     @property
     def is_super_admin(self) -> bool:
@@ -59,6 +60,7 @@ def issue_token(principal: OfficerPrincipal, *, ttl_seconds: int = 8 * 3600) -> 
         "dept": principal.department_id,
         "taluka": principal.taluka_scope,
         "sens": principal.can_view_sensitive,
+        "level": principal.department_level,
         "exp": int(time.time()) + ttl_seconds,
     }
     body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
@@ -84,6 +86,7 @@ def parse_token(token: str) -> OfficerPrincipal:
         department_id=payload.get("dept"),
         taluka_scope=payload.get("taluka"),
         can_view_sensitive=bool(payload.get("sens")),
+        department_level=payload.get("level", "DUTY"),
     )
 
 
@@ -104,7 +107,7 @@ def authenticate(username: str, password: str) -> OfficerPrincipal:
                 row = conn.execute(
                     """
                     SELECT user_id, username, password_hash, role, department_id, taluka_scope,
-                           can_view_sensitive, is_active
+                           can_view_sensitive, is_active, department_level
                     FROM officer_accounts WHERE username = %s
                     """,
                     (username,),
@@ -120,6 +123,7 @@ def authenticate(username: str, password: str) -> OfficerPrincipal:
             department_id=row[4],
             taluka_scope=row[5],
             can_view_sensitive=bool(row[6]),
+            department_level=row[8] if len(row)>8 else "DUTY",
         )
 
     # Offline/dev fallback: shared token username is unused; password must match OFFICER_API_TOKEN.

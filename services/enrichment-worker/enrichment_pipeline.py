@@ -75,6 +75,8 @@ class EnrichmentPipeline:
     def process_event(self, conn, event, *, message_id: str, worker_name: str = "enrichment-worker") -> EnrichmentResult:
         if conn is None:
             raise RuntimeError("database connection required; refusing to ACK")
+        from nivaran_catalog import live_policy
+        active_policy = live_policy.current(conn,lock=True)
 
         gid = event.payload.grievance_id
         idem = f"enrich:{gid}:{event.event_id}"
@@ -129,6 +131,8 @@ class EnrichmentPipeline:
             misconduct=misconduct,
         )
 
+        from services.tools.policy_runtime import overlay_routing
+        decision = overlay_routing(conn,record,decision)
         scrubbed = scrub_text(raw_text)
         embed_input = embedding_text(scrubbed)
         digest = content_hash(embed_input)
@@ -185,8 +189,11 @@ class EnrichmentPipeline:
             misconduct=misconduct,
         )
 
+        decision = overlay_routing(conn,{**record,"context_health":context_health},decision)
         occurred_at = record.get("submitted_at") or datetime.now(timezone.utc)
         sla_deadline = record.get("sla_due_at") or occurred_at + timedelta(days=decision.sla_days)
+        if active_policy is not None:
+            sla_deadline = live_policy.assess(active_policy,{**record,"context_health":context_health}).sla_due_at
 
         advisory_xact_lock(conn, cluster_taluka, decision.category_id)
         original_incident = record.get("incident_id")
@@ -270,11 +277,16 @@ class EnrichmentPipeline:
             )
         if metrics:
             recurrence, workload = (future.result(timeout=2) for future in metrics)
+            from services.tools.task_ownership import enabled as stronger_review
+            if stronger_review():
+                from incident_metrics import cited_recurrence
+                recurrence=cited_recurrence(decision.category_id,taluka_id,to_pgvector_literal(vector) if vector else None,
+                                            EMBEDDING_VERSION,record.get("broad_location_locality"))
             snapshot = {**recurrence, **workload, "sla_days": decision.sla_days}
             conn.execute(
                 """UPDATE incidents SET recurrence_count=%s,is_chronic_hotspot=%s,
                    enrichment_snapshot=%s::jsonb,enriched_at=now() WHERE incident_id=%s""",
-                (recurrence["recurrence_count"],recurrence["recurrence_count"]>=3,json.dumps(snapshot),incident_uuid),
+                (recurrence["recurrence_count"],recurrence["recurrence_count"]>=3,json.dumps(snapshot,default=str),incident_uuid),
             )
         payload = {
             "schema_version": "1.0",

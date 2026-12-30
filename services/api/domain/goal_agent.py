@@ -10,19 +10,26 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 from nivaran_catalog.sentiment import normalize_sentiment
 from nivaran_catalog.talukas import talukas_named
-
 from nivaran_contracts.i18n import tr
-from nivaran_contracts.public_explanations import approved_explanation, explanation_prompt
-from domain.classify import LOW_CONFIDENCE_CATEGORIES, classify_all, compound_from_hits, extract_exact_place
-from domain.turn_progress import report_progress
-from domain.intake_graph import MAX_TOOL_STEPS, IntakeTurnState, build_intake_graph
+from nivaran_contracts.public_explanations import (
+    approved_explanation,
+    explanation_prompt,
+)
+
+from domain.classify import (
+    LOW_CONFIDENCE_CATEGORIES,
+    classify_all,
+    compound_from_hits,
+    extract_exact_place,
+)
 from domain.goal_llm import AgentLLMError, GoalLLM, LiveGoalLLM
-from domain.intent import detect_intent, wants_file_anyway
+from domain.intake_graph import MAX_TOOL_STEPS, IntakeTurnState, build_intake_graph
 from domain.intake_tools import (
     TOOL_SCHEMAS,
     IntakeToolbox,
@@ -30,7 +37,9 @@ from domain.intake_tools import (
     is_emergency_draft,
     spot_appears_in_report,
 )
+from domain.intent import detect_intent, wants_file_anyway
 from domain.records import DraftRecord
+from domain.turn_progress import report_progress
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +191,7 @@ def _system_prompt() -> str:
         "intent=OUT_OF_JURISDICTION. Do NOT file a ticket and do NOT invent a Nanded taluka. Politely explain that Nivaran-AI only serves "
         "Nanded district's 16 talukas, suggest reporting on Maharashtra's Aaple Sarkar portal (grievances.maharashtra.gov.in), their local "
         "municipal corporation portal, or CPGRAMS (pgportal.gov.in), and note that if the issue is actually inside Nanded they can share the Nanded taluka.\n"
-        "- Non-municipal / out-of-scope issue with NO real match in the 30 civic categories (e.g. private home Wi-Fi/broadband/ISP outage, mobile SIM network, "
+        "- Non-municipal / out-of-scope issue with NO real match in the currently active civic categories (e.g. private home Wi-Fi/broadband/ISP outage, mobile SIM network, "
         "private bank/e-commerce/personal dispute) -> intent=OUT_OF_SCOPE. NEVER force-fit an unrelated category like C015 Gram Panchayat for a private internet issue! "
         "Politely explain what Nanded civic issues Nivaran-AI handles (water supply, roads/potholes, streetlights, drainage, solid waste, public health, schools, parks, "
         "revenue/certificates, safety/harassment) and suggest the right place (e.g. their ISP / TRAI / National Consumer Helpline / CPGRAMS).\n"
@@ -203,11 +212,11 @@ def _system_prompt() -> str:
         "'Are you at the spot right now? You can tap Share Current Location below, or just type the area or a nearby landmark.'\n"
         "- NEVER call request_supporting_images and request_current_location in the same turn.\n"
         "- ONLY AFTER issue + taluka + 1 concrete spot are complete: if images_prompted=false, images_skipped=false, "
-        "attachment_count=0, and NOT a sensitive/emergency category (C010, C017, C018, C026, C030), call request_supporting_images (max_files=3), "
+        "attachment_count=0, and not flagged sensitive, identity-hiding or urgent under the active guidelines, call request_supporting_images (max_files=3), "
         "then STOP calling tools and ask once if they'd like to attach up to 3 optional photos or tap Skip to review and submit. "
         "Do NOT tell them to 'tap Confirm' in the same turn that you ask for photos!\n"
         "- If the citizen skips photos / says no / nahi / नको / skip, OR has attached photos and is ready to review, OR for sensitive/emergency "
-        "fast-track (C010, C017, C018, C026, C030): call prepare_confirmation_card and present the clean review summary. "
+        "fast-track (as identified by the active guidelines): call prepare_confirmation_card and present the clean review summary. "
         "If the citizen clearly declines during the active photo offer, set images_skipped=true using update_draft. "
         "Apply any location or issue correction in their message before review.\n"
         "- If asked for the taluka and the citizen says they do not know or asks to proceed, set needs_location_triage=true, location_confidence=LOW, "
@@ -244,6 +253,9 @@ class GoalIntakeAgent:
         )
 
     def _new_toolbox(self) -> IntakeToolbox:
+        from nivaran_catalog.live_policy import enabled
+        if enabled():
+            return IntakeToolbox(self.repo)
         catalog = getattr(self.toolbox, "catalog", None)
         return IntakeToolbox(self.repo, catalog=catalog)
 
@@ -262,7 +274,7 @@ class GoalIntakeAgent:
                 None, None, self._new_toolbox(),
             )
         named_talukas = talukas_named(scrubbed_turn)
-        has_alternative = re.search(r"\b(?:or|ya)\b|(?:किंवा|अथवा| या | की )", scrubbed_turn, re.I)
+        has_alternative = re.search(r"\b(?:or|ya)\b|(?:किंवा|अथवा| या | की )", scrubbed_turn, re.IGNORECASE)
         if len(named_talukas) > 1 and has_alternative:
             draft.ext_metadata["ambiguous_taluka"] = True
         elif len(named_talukas) == 1:
@@ -274,6 +286,7 @@ class GoalIntakeAgent:
         try:
             state = self._graph.invoke(
                 {"draft": draft, "text": scrubbed_turn, "toolbox": toolbox,
+                 "deadline": time.monotonic() + min(45.0, max(1.0, float(os.getenv("NIVARAN_INTAKE_TURN_TIMEOUT_S", "40")))),
                  "intent": draft.intent if draft.intent in {"NEW_GRIEVANCE", "DRAFT_CORRECTION"} else "NEW_GRIEVANCE"},
                 config={"recursion_limit": 2 * MAX_TOOL_STEPS + 3},
             )
@@ -309,7 +322,7 @@ class GoalIntakeAgent:
         location = toolbox.call("resolve_taluka", {"query": text}, draft)
         if location.get("status") == "OUT_OF_DISTRICT":
             return finish("OUT_OF_JURISDICTION")
-        if re.search(r"\b(?:wi-?fi|broadband|internet provider|sim card|online order|private bank)\b", text, re.I):
+        if re.search(r"\b(?:wi-?fi|broadband|internet provider|sim card|online order|private bank)\b", text, re.IGNORECASE):
             return finish("OUT_OF_SCOPE", "This service handles civic issues in Nanded district. Contact your provider for this issue.")
 
         patch: dict[str, Any] = {}
@@ -332,9 +345,8 @@ class GoalIntakeAgent:
             patch.update(needs_location_triage=True, location_confidence="LOW")
         if patch:
             toolbox.call("update_draft", {"patch": patch}, draft)
-        if not (draft.taluka_id or draft.broad_location_taluka or draft.needs_location_triage):
-            if draft.nearby_landmark or draft.address:
-                return finish("NEW_GRIEVANCE", tr("taluka", draft.detected_language), "taluka_id")
+        if not (draft.taluka_id or draft.broad_location_taluka or draft.needs_location_triage) and (draft.nearby_landmark or draft.address):
+            return finish("NEW_GRIEVANCE", tr("taluka", draft.detected_language), "taluka_id")
         return finish("NEW_GRIEVANCE")
 
     def _model_node(self, state: IntakeTurnState) -> dict:
@@ -343,7 +355,10 @@ class GoalIntakeAgent:
         prompt = self._prompt(draft, state["text"], state["toolbox"])
         try:
             if isinstance(self.llm, LiveGoalLLM):
-                payload = self.llm.complete(prompt, trace_ref=draft.draft_id)
+                remaining = state["deadline"] - time.monotonic()
+                if remaining <= 0:
+                    raise AgentLLMError("intake turn budget exhausted")
+                payload = self.llm.complete(prompt, trace_ref=draft.draft_id, request_timeout=remaining)
             else:
                 payload = self.llm.complete(prompt)
             if not isinstance(payload, dict):
@@ -416,15 +431,15 @@ class GoalIntakeAgent:
                 if patch.get("needs_location_triage") is not True or not triage_allowed:
                     patch.pop("needs_location_triage", None)
                 if draft.ext_metadata.get("ambiguous_taluka"):
-                    for field in ("taluka_id", "taluka", "broad_location_taluka"):
-                        patch.pop(field, None)
+                    for field_name in ("taluka_id", "taluka", "broad_location_taluka"):
+                        patch.pop(field_name, None)
                 elif not patch.get("needs_location_triage") and patch.get("taluka_id") in (None, "", "NULL", "UNKNOWN"):
                     patch.pop("taluka_id", None)
                 if isinstance(self.llm, LiveGoalLLM):
-                    for field in ("address", "nearby_landmark", "locality", "broad_location_locality"):
-                        value = patch.get(field)
+                    for field_name in ("address", "nearby_landmark", "locality", "broad_location_locality"):
+                        value = patch.get(field_name)
                         if value and not spot_appears_in_report(str(value), draft.scrubbed_text):
-                            patch.pop(field)
+                            patch.pop(field_name)
                 args = {"patch": patch}
             toolbox.call(name, args, draft)
         new_actions = _ui_actions_from_log(toolbox.log[batch_start:])
@@ -461,7 +476,21 @@ class GoalIntakeAgent:
     def _prompt(self, draft: DraftRecord, scrubbed_turn: str, toolbox: IntakeToolbox) -> str:
         lister = getattr(toolbox.repo, "list_attachments_for_draft", None)
         attachment_count = len(lister(draft.draft_id)) if callable(lister) else 0
+        from nivaran_catalog.live_policy import current
+
+        from domain.policy_intake import apply
+        engine=current()
+        effective=apply(draft,engine) if engine else None
         state = {
+            "submission_channel": draft.channel,
+            # Suggestions only: no category/location decision is made here.
+            "prefetched_category_search": toolbox.search_category_catalog(scrubbed_turn, limit=5)
+                if not draft.category_id else None,
+            "prefetched_taluka": toolbox.resolve_taluka(scrubbed_turn)
+                if not draft.taluka_id else None,
+            "active_policy_version":engine.version if engine else "V1",
+            "active_category_count":len(toolbox.catalog.categories),
+            "effective_policy":effective.model_dump(mode="json") if effective else None,
             "draft_id": draft.draft_id,
             "intent": draft.intent,
             "primary_category_id": draft.category_id,
@@ -490,7 +519,7 @@ class GoalIntakeAgent:
             "recent_dialogue": list(draft.ext_metadata.get("dialogue") or [])[-8:],
             "tool_results": toolbox.log[-8:],
         }
-        return _system_prompt() + "\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
+        return _system_prompt() + "\nSTATE.submission_channel is already supplied by the app or adapter. Never ask where or through which channel the citizen is submitting. This is separate from the location of the problem, which must still be collected. A preferred reply channel is separate and existing policy answers take precedence.\nUse STATE.effective_policy for the responsible department, required details and privacy. It includes active local rules and takes precedence over a category default. Never invent categories outside the current search tool results. STATE.prefetched_category_search and STATE.prefetched_taluka are fresh read-tool results for latest_turn: use matching results directly without repeating that same search. If they are ambiguous or unsuitable, ask for clarification or search again. Suggestions never confirm a draft or authorize filing.\nSTATE:\n" + json.dumps(state, ensure_ascii=False)
 
     def _last_card(self, toolbox: IntakeToolbox) -> dict[str, Any] | None:
         for entry in reversed(toolbox.log):
@@ -669,4 +698,4 @@ def _ui_actions_from_log(log: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return actions
 
 
-__all__ = ["AgentTurn", "GoalIntakeAgent", "MAX_TOOL_STEPS"]
+__all__ = ["MAX_TOOL_STEPS", "AgentTurn", "GoalIntakeAgent"]

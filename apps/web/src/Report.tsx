@@ -1,3 +1,12 @@
+import {
+  pendingStart,
+  queueStart,
+  clearPendingStart,
+  pendingSubmission,
+  queueSubmission,
+  clearPendingSubmission,
+} from "./submissionQueue";
+import { PolicyFields } from "./PolicyFields";
 /// <reference types="vite/client" />
 import {
   FormEvent,
@@ -37,12 +46,7 @@ import { Lang, translator, local } from "./i18n";
 import { Notice, useTask, readStore, saveStore, readable } from "./shared";
 import ReplyPlayback from "./ReplyPlayback";
 import { useDictation } from "./useDictation";
-import {
-  clearSavedDraft,
-  readSavedDraft,
-  saveDraft,
-  Turn,
-} from "./savedDraft";
+import { clearSavedDraft, readSavedDraft, saveDraft, Turn } from "./savedDraft";
 type PhotoUpload = {
   file: File;
   state: "uploading" | "failed";
@@ -258,14 +262,18 @@ export default function Report({
     });
   }, [turns.length, draft?.status, receipt, visible]);
   function showReceipt(result: Receipt) {
+    clearPendingSubmission(owner);
     setReceipt(result);
     setDraft(null);
     onFiled(result);
     const saved = readStore<Receipt[]>("nivaran-react-receipts", []);
-    saveStore("nivaran-react-receipts", [
-      result,
-      ...saved.filter((entry) => entry.grievance_id !== result.grievance_id),
-    ].slice(0, 20));
+    saveStore(
+      "nivaran-react-receipts",
+      [
+        result,
+        ...saved.filter((entry) => entry.grievance_id !== result.grievance_id),
+      ].slice(0, 20),
+    );
   }
 
   function apply(result: Draft) {
@@ -290,9 +298,59 @@ export default function Report({
       setShowLocation(false);
     setLocationFailure(null);
     const reply = result.citizen_message || result.questions?.join("\n");
-    if (reply) setTurns((prev) => [...prev, { text: reply, user: false }]);
+    if (reply)
+      setTurns((prev) =>
+        prev[prev.length - 1]?.text === reply && !prev[prev.length - 1]?.user
+          ? prev
+          : [...prev, { text: reply, user: false }],
+      );
     return updated;
   }
+  useEffect(() => {
+    let active = true;
+    async function recover() {
+      const operation = pendingSubmission(owner);
+      if (!operation) {
+        const opening = pendingStart(owner);
+        if (opening)
+          try {
+            const recovered = await api.recoverStart(opening);
+            if (active) {
+              clearPendingStart(owner);
+              apply(recovered);
+            }
+          } catch (error) {
+            if (error instanceof ApiError && [404, 410].includes(error.status))
+              clearPendingStart(owner);
+          }
+        return;
+      }
+      try {
+        const result = await api.submitRecoverable(operation);
+        if (active) showReceipt(result);
+      } catch (error) {
+        if (!active) return;
+        if (
+          error instanceof ApiError &&
+          [401, 403, 409, 410, 422].includes(error.status)
+        ) {
+          clearPendingSubmission(owner);
+          setMessage(
+            "Please reopen your draft and review it before submitting again. Your report has not been submitted twice.",
+          );
+        } else
+          setMessage(
+            "We are waiting for a connection to check your submission. Keep this browser's saved data until your receipt appears.",
+          );
+      }
+    }
+    void recover();
+    window.addEventListener("online", recover);
+    return () => {
+      active = false;
+      window.removeEventListener("online", recover);
+    };
+  }, [owner]);
   async function send(value: string) {
     if (!value.trim() || task.busy || receipt) return;
     await task.run(async () => {
@@ -327,6 +385,7 @@ export default function Report({
             : {
                 ...body,
                 channel: "WEB",
+                draft_access_token: queueStart(owner, messageId).access_token,
                 language_code: source.current?.language || lang,
                 transcript_source: source.current?.source || "client_stt",
                 privacy_requested: privacy,
@@ -347,6 +406,7 @@ export default function Report({
         );
         if (chatRequest.current !== controller || controller.signal.aborted)
           return;
+        clearPendingStart(owner);
         source.current = null;
         pendingTurn.current = null;
         apply(result);
@@ -544,7 +604,11 @@ export default function Report({
   async function uploadToDraft(current: Draft, files: File[]) {
     setPendingPhotos((previous) => [
       ...previous.filter((item) => !files.includes(item.file)),
-      ...files.map((file): PhotoUpload => ({ file, state: "uploading", error: "" })),
+      ...files.map((file): PhotoUpload => ({
+        file,
+        state: "uploading",
+        error: "",
+      })),
     ]);
     await Promise.all(
       files.map(async (file) => {
@@ -587,7 +651,9 @@ export default function Report({
       const limit =
         typeof photoAction.max_files === "number" ? photoAction.max_files : 3;
       if (
-        pendingPhotos.length + selected.length + (draft.attachments?.length || 0) >
+        pendingPhotos.length +
+          selected.length +
+          (draft.attachments?.length || 0) >
         limit
       )
         throw new Error(`You can attach up to ${limit} photos.`);
@@ -662,12 +728,7 @@ export default function Report({
           <div>
             <p className="eyebrow">
               {anonymous || !account
-                ? local(
-                    lang,
-                    "Guest mode · no sign-in required",
-                    "अतिथि मोड · साइन-इन आवश्यक नहीं",
-                    "अतिथी मोड · साइन-इन आवश्यक नाही",
-                  )
+                ? local(lang, "Guest report", "अतिथि शिकायत", "अतिथी तक्रार")
                 : local(lang, "Citizen account", "नागरिक खाता", "नागरिक खाते")}
             </p>
             <h1>{t("chat")}</h1>
@@ -678,9 +739,7 @@ export default function Report({
             onClick={() => setShowGuide(true)}
           >
             <HelpCircle size={16} />
-            <span>
-              {local(lang, "How it works", "कैसे दर्ज करें", "कसे नोंदवावे")}
-            </span>
+            <span>{local(lang, "How it works", "कैसे दर्ज करें", "कसे नोंदवावे")}</span>
           </button>
         </div>
         <div className="chat-transcript" aria-busy={task.busy}>
@@ -702,63 +761,60 @@ export default function Report({
                   "आपल्या शब्दांत समस्या, ठिकाण आणि काय घडले ते सांगा.",
                 )}
               </p>
-              <div className="suggestions">
-                {[
-                  local(
-                    lang,
-                    "Water pipe leaking near Shivaji Chowk, Nanded",
-                    "शिवाजी चौक, नांदेड़ के पास पाइप लीक है",
-                    "नांदेडच्या शिवाजी चौकाजवळ पाण्याची गळती",
-                  ),
-                  local(
-                    lang,
-                    "Streetlights out near Hadgaon bus stand",
-                    "हदगांव बस स्टैंड के पास स्ट्रीट लाइट बंद हैं",
-                    "हदगाव बसस्थानकाजवळ पथदिवे बंद आहेत",
-                  ),
-                  local(
-                    lang,
-                    "Garbage piling up outside the market",
-                    "बाज़ार के बाहर कचरा जमा है",
-                    "बाजाराबाहेर कचरा साचला आहे",
-                  ),
-                  local(
-                    lang,
-                    "Report a confidential safety issue",
-                    "सुरक्षा की गोपनीय शिकायत",
-                    "सुरक्षेबद्दल गोपनीय तक्रार",
-                  ),
-                ].map((item) => (
-                  <button
-                    key={item}
-                    onClick={() => {
-                      setText(item);
-                      if (
-                        item.startsWith(
-                          local(
-                            lang,
-                            "Report a confidential",
-                            "सुरक्षा की गोपनीय",
-                            "सुरक्षेबद्दल गोपनीय",
-                          ),
+              <details className="intake-examples">
+                <summary>
+                  {local(lang, "Need an example?", "उदाहरण देखें", "उदाहरण पाहा")}
+                </summary>
+                <div className="suggestions">
+                  {[
+                    local(
+                      lang,
+                      "Water pipe leaking near Shivaji Chowk, Nanded",
+                      "शिवाजी चौक, नांदेड़ के पास पाइप लीक है",
+                      "नांदेडच्या शिवाजी चौकाजवळ पाण्याची गळती",
+                    ),
+                    local(
+                      lang,
+                      "Streetlights out near Hadgaon bus stand",
+                      "हदगांव बस स्टैंड के पास स्ट्रीट लाइट बंद हैं",
+                      "हदगाव बसस्थानकाजवळ पथदिवे बंद आहेत",
+                    ),
+                    local(
+                      lang,
+                      "Garbage piling up outside the market",
+                      "बाज़ार के बाहर कचरा जमा है",
+                      "बाजाराबाहेर कचरा साचला आहे",
+                    ),
+                    local(
+                      lang,
+                      "Report a confidential safety issue",
+                      "सुरक्षा की गोपनीय शिकायत",
+                      "सुरक्षेबद्दल गोपनीय तक्रार",
+                    ),
+                  ].map((item) => (
+                    <button
+                      key={item}
+                      onClick={() => {
+                        setText(item);
+                        if (
+                          item.startsWith(
+                            local(
+                              lang,
+                              "Report a confidential",
+                              "सुरक्षा की गोपनीय",
+                              "सुरक्षेबद्दल गोपनीय",
+                            ),
+                          )
                         )
-                      )
-                        setPrivacy(true);
-                      composer.current?.focus();
-                    }}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-              <p className="caption">
-                {local(
-                  lang,
-                  "Choose a topic, or describe the issue below.",
-                  "विषय चुनें या नीचे अपनी समस्या लिखें।",
-                  "विषय निवडा किंवा खाली आपली समस्या लिहा.",
-                )}
-              </p>
+                          setPrivacy(true);
+                        composer.current?.focus();
+                      }}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              </details>
             </div>
           )}
           <div
@@ -836,6 +892,28 @@ export default function Report({
               </div>
             )}
           </div>
+          {draft?.reminders?.map((reminder) => (
+            <p key={reminder} className="notice" role="status">
+              {reminder}
+            </p>
+          ))}
+          {draft && !receipt && (
+            <PolicyFields
+              key={`${draft.draft_id}:${draft.policy_version}:${JSON.stringify(draft.policy_answers)}`}
+              policy={draft}
+              busy={task.busy}
+              save={(answers) =>
+                task.run(async () => {
+                  apply(
+                    await api.draft(draft, "policy-answers", {
+                      policy_answers: answers,
+                      policy_version: draft.policy_version,
+                    }),
+                  );
+                })
+              }
+            />
+          )}
           {draft && !receipt && (
             <>
               {locationAction && (
@@ -1159,8 +1237,23 @@ export default function Report({
                   disabled={task.busy}
                   onClick={() =>
                     void task.run(async () => {
-                      const result = await api.confirm(draft);
-                      showReceipt(result);
+                      try {
+                        const result = draft.policy_version
+                          ? await api.submitRecoverable(
+                              queueSubmission(owner, draft),
+                            )
+                          : await api.confirm(draft);
+                        showReceipt(result);
+                      } catch (error) {
+                        if (
+                          error instanceof ApiError &&
+                          [401, 403, 409, 410, 422].includes(error.status)
+                        )
+                          clearPendingSubmission(owner);
+                        if (error instanceof ApiError && error.status === 409)
+                          apply(await api.resume(draft));
+                        throw error;
+                      }
                     })
                   }
                 >
@@ -1180,48 +1273,45 @@ export default function Report({
           )}
           {receipt && (
             <section className="receipt-card" role="status">
-              <Check size={30} />
-              <p className="eyebrow">GRIEVANCE SUBMITTED</p>
-              <h2>{receipt.grievance_id}</h2>
-              <p>
-                {readable(receipt.status)}. Save this receipt to track and
-                respond to the outcome.
+              <div className="receipt-header">
+                <div className="receipt-badge" aria-hidden="true">
+                  <Check size={20} strokeWidth={2.5} />
+                </div>
+                <div className="receipt-heading">
+                  <p className="eyebrow">GRIEVANCE SUBMITTED</p>
+                  <h2>{receipt.grievance_id}</h2>
+                </div>
+                <span className="receipt-status">{readable(receipt.status)}</span>
+              </div>
+              <p className="receipt-summary">
+                Your grievance has been registered. Use this reference number to
+                track progress and respond to updates.
               </p>
-              <label>
-                {t("receipt")}
-                <input
-                  readOnly
-                  value={receipt.receipt_token || ""}
-                  aria-label="Your receipt token"
-                />
-              </label>
-              <div className="actions">
-                <button className="button secondary" onClick={saveReceipt}>
-                  <Download size={17} />
-                  {t("save")}
-                </button>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    void task.run(async () => {
-                      await navigator.clipboard.writeText(
-                        JSON.stringify(receipt, null, 2),
-                      );
-                      setMessage("Receipt copied.");
-                    })
-                  }
-                >
-                  <Copy size={17} />
-                  Copy
-                </button>
+              <div className="receipt-actions">
                 <Link
                   className="button primary"
                   to={`/track?id=${encodeURIComponent(receipt.grievance_id)}`}
                 >
                   {t("track")}
                 </Link>
+                <button
+                  className="button secondary"
+                  onClick={() =>
+                    void task.run(async () => {
+                      await navigator.clipboard.writeText(receipt.grievance_id);
+                      setMessage("Reference number copied.");
+                    })
+                  }
+                >
+                  <Copy size={16} />
+                  Copy ID
+                </button>
+                <button className="button secondary" onClick={saveReceipt}>
+                  <Download size={16} />
+                  {t("save")}
+                </button>
                 <button className="text-button" onClick={newReport}>
-                  <Plus size={17} />
+                  <Plus size={16} />
                   {t("newReport")}
                 </button>
               </div>
@@ -1285,9 +1375,9 @@ export default function Report({
                   <span>
                     {local(
                       lang,
-                      "Hide my identity from the department (masked relay)",
-                      "विभाग से मेरी पहचान छिपाएँ (मास्क्ड रिले)",
-                      "विभागापासून माझी ओळख लपवा (मास्क्ड रिले)",
+                      "Hide my identity from the department",
+                      "विभाग से मेरी पहचान छिपाएँ",
+                      "विभागापासून माझी ओळख लपवा",
                     )}
                   </span>
                 </label>

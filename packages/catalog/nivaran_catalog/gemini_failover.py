@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 _LAST_GOOD_INDEX = 0
@@ -53,14 +54,18 @@ def post_gemini(
 
     global _LAST_GOOD_INDEX
     start = _LAST_GOOD_INDEX % len(keys)
-    order = list(range(start, len(keys))) + list(range(0, start))
+    order = list(range(start, len(keys))) + list(range(start))
     last: Exception | None = None
+    deadline = time.monotonic() + timeout
     for idx in order:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         headers = {"x-goog-api-key": keys[idx], "content-type": "application/json"}
         if extra_headers:
             headers.update(extra_headers)
         try:
-            resp = httpx.post(url, json=json_body, headers=headers, timeout=timeout)
+            resp = httpx.post(url, json=json_body, headers=headers, timeout=remaining)
             resp.raise_for_status()
             _LAST_GOOD_INDEX = idx
             return resp
@@ -69,4 +74,4 @@ def post_gemini(
             if not _should_failover(exc) and idx == order[-1]:
                 break
             continue
-    raise RuntimeError(f"all Gemini API keys failed: {last}")
+    raise RuntimeError(f"Gemini request unavailable ({type(last).__name__ if last else 'budget exhausted'})") from None

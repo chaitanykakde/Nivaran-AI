@@ -1,7 +1,14 @@
+import type {
+  CategoryId,
+  DepartmentId,
+  PolicyDraftMetadata,
+  PolicyVersion,
+} from "../../../packages/contracts/types/policy";
+
 export type Card = {
-  category_id?: string;
+  category_id?: CategoryId;
   category_label?: string;
-  responsible_department_id?: string;
+  responsible_department_id?: DepartmentId;
   broad_location_taluka?: string;
   broad_location_locality?: string;
   latitude?: number;
@@ -22,13 +29,14 @@ export type Attachment = {
   preview_url?: string;
   filename?: string;
 };
-export type Draft = {
+export type Draft = PolicyDraftMetadata & {
   draft_id: string;
   receipt?: Receipt | null;
   stream_token?: string;
   status: string;
   citizen_message?: string;
   questions?: string[];
+  reminders?: string[];
   intent?: string;
   ui_actions?: Array<{
     type?: string;
@@ -48,7 +56,24 @@ export type CaseStage = {
   detail?: string | null;
   due_at?: string | null;
 };
-export type CaseStatus = {
+export type Escalation = {
+  level: "DUTY" | "SUPERVISOR" | "SENIOR";
+  service_due_at: string;
+  level_due_at: string;
+  policy_version: string;
+  intervention_required: boolean;
+  history: Array<{
+    event_id: string;
+    kind: string;
+    to_level: string;
+    occurred_at: string;
+    level_due_at: string;
+  }>;
+  notifications: Array<{ kind: string; level: string; delivered_at: string }>;
+};
+export type CaseStatus = PolicyDraftMetadata & {
+  escalation?: Escalation | null;
+  policy_version?: PolicyVersion | null;
   grievance_id: string;
   status: string;
   category_label?: string;
@@ -69,6 +94,7 @@ export type CaseStatus = {
   [key: string]: unknown;
 };
 export type Receipt = {
+  policy_version?: PolicyVersion | null;
   grievance_id: string;
   receipt_token?: string;
   status: string;
@@ -342,6 +368,29 @@ export class CitizenApi {
       { query: { stream_token: draft.stream_token || "" } },
     );
   }
+  recoverStart(operation: {
+    message_id: string;
+    access_token: string;
+    channel: string;
+  }) {
+    const { message_id, access_token, channel } = operation;
+    return this.request<Draft>("/api/intake/session/recover-start", {
+      message_id,
+      access_token,
+      channel,
+    });
+  }
+  submitRecoverable(operation: {
+    draft_id: string;
+    stream_token: string;
+    recovery_token: string;
+  }) {
+    return this.request<Receipt>(
+      `/api/intake/session/${operation.draft_id}/submit`,
+      { recovery_token: operation.recovery_token },
+      { headers: { Authorization: `Bearer ${operation.stream_token}` } },
+    );
+  }
   confirm(draft: Draft) {
     return this.draft<Receipt>(draft, "confirm");
   }
@@ -357,6 +406,20 @@ export class CitizenApi {
           receipt_token: receipt,
         })
       : this.request<CaseStatus>(path, undefined, { auth: true });
+  }
+  casePolicyAnswers(
+    id: string,
+    answers: NonNullable<PolicyDraftMetadata["policy_answers"]>,
+    receipt: string,
+  ) {
+    return this.request<CaseStatus>(
+      `/api/grievances/${caseId(id)}/policy-answers`,
+      {
+        policy_answers: answers,
+        ...(receipt ? { receipt_token: receipt } : {}),
+      },
+      { auth: true },
+    );
   }
   feedback(id: string, decision: string, receipt: string, note: string) {
     return this.request(

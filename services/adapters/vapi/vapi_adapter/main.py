@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, suppress
 import hmac
 import json
 import logging
+import os
 
 import httpx
 from fastapi import FastAPI, Request
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse
 from .backend import IntakeBackend
 from .bridge import Bridge, ToolError
 from .config import Settings
+from .handover import uses_legacy
 
 MAX_BODY_BYTES = 256 * 1024
 
@@ -56,7 +58,10 @@ def create_app(settings: Settings | None = None, *, transport=None, clock=None):
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "service": "vapi-adapter"}
+        config = app.state.bridge.settings
+        return {"status": "ok", "service": "vapi-adapter",
+                "build": os.getenv("NIVARAN_RELEASE_SHA"), "cutover_at": config.cutover_at,
+                "legacy_expires_at": config.cutover_at + config.session_ttl_seconds if config.cutover_at else None}
 
     @app.post("/webhooks/vapi")
     async def webhook(request: Request):
@@ -84,6 +89,26 @@ def create_app(settings: Settings | None = None, *, transport=None, clock=None):
         except (ValueError, TypeError, KeyError):
             return response({"error": "invalid_webhook_envelope"}, 400)
         try:
+            if uses_legacy(message, bridge.settings, bridge.clock()):
+                # The bearer credential was already checked. Forward only to the
+                # explicitly configured loopback predecessor, with no redirects.
+                async with httpx.AsyncClient(
+                    timeout=bridge.settings.backend_timeout_seconds,
+                    follow_redirects=False, trust_env=False, transport=transport,
+                ) as client:
+                    try:
+                        legacy = await client.post(bridge.settings.legacy_url + "/webhooks/vapi",
+                                                   headers={"Authorization": expected}, json={"message": message})
+                        if legacy.status_code not in {200, 400, 401, 403, 413, 415}:
+                            raise ValueError
+                        result = legacy.json()
+                        if not isinstance(result, dict):
+                            raise ValueError
+                        return response(result, legacy.status_code)
+                    except (httpx.RequestError, ValueError):
+                        # Never create a replacement draft when an old call's
+                        # completion or confirmation outcome is uncertain.
+                        return response({"error": "previous_call_bridge_temporarily_unavailable"}, 503)
             return response(await bridge.handle(message))
         except ToolError as error:
             # Valid tool calls get Vapi's per-tool error envelope even for session errors.

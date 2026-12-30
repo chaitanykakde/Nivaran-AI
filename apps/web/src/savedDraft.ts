@@ -14,7 +14,13 @@ const KEY = "nivaran-react-draft";
 
 /** An unfinished report from this browser tab, if it belongs to this citizen. */
 export function readSavedDraft(owner: string): SavedDraft | null {
-  const saved = readStore<SavedDraft | null>(KEY, null);
+  let stored: SavedDraft | null = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(KEY) || "null");
+  } catch {
+    /* private storage may be disabled */
+  }
+  const saved = readStore<SavedDraft | null>(KEY, null) ?? stored;
   return saved?.owner === owner && Array.isArray(saved.turns) ? saved : null;
 }
 
@@ -30,6 +36,22 @@ export function saveDraft(value: SavedDraft, confidential: boolean) {
     clearSavedDraft();
     return;
   }
+  if (value.draft) {
+    try {
+      localStorage.setItem(
+        KEY,
+        JSON.stringify({
+          owner: value.owner,
+          draft: { ...value.draft, google_address_suggestion: null },
+          turns: [],
+          text: "",
+          pending: null,
+        }),
+      );
+    } catch {
+      /* Current tab still works. */
+    }
+  }
   saveStore(KEY, {
     ...value,
     draft: value.draft && { ...value.draft, google_address_suggestion: null },
@@ -39,6 +61,7 @@ export function saveDraft(value: SavedDraft, confidential: boolean) {
 export function clearSavedDraft() {
   try {
     sessionStorage.removeItem(KEY);
+    localStorage.removeItem(KEY);
   } catch {
     /* Storage can be disabled. */
   }

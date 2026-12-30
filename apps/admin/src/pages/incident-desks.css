@@ -1,5 +1,5 @@
 .desk-shell { min-height:100vh; display:grid; grid-template-columns:250px minmax(0,1fr); background:#f7f5ee; color:#182923; font-size:14px; }
-.desk-sidebar { display:flex; flex-direction:column; gap:24px; padding:22px 16px; background:#182923; color:#f7f5ee; min-height:100vh; }
+.desk-sidebar { min-width:0; display:flex; flex-direction:column; gap:24px; padding:22px 16px; background:#182923; color:#f7f5ee; min-height:100vh; }
 .desk-brand,.desk-scope,.desk-actions,.desk-row,.desk-clock,.desk-notice,.desk-back { display:flex; align-items:center; gap:8px; }
 .desk-brand { padding:0 6px; font-size:18px; font-weight:750; }
 .desk-brand img { width:32px; height:32px; }
@@ -10,7 +10,7 @@
 .desk-sidebar nav a[aria-current] { background:#17483e; color:#fff; }
 .desk-sidebar nav small { background:#475569; border-radius:9px; min-width:20px; text-align:center; }
 .desk-logout { display:flex; align-items:center; gap:8px; margin-top:auto; align-self:flex-start; }
-.desk-main { padding:32px clamp(16px,4vw,52px); width:100%; max-width:1500px; }
+.desk-main { min-width:0; padding:32px clamp(16px,4vw,52px); width:100%; max-width:1500px; }
 .desk-main h1 { font-size:clamp(25px,4vw,36px); line-height:1.15; font-weight:740; letter-spacing:-.028em; margin:0 0 20px; }
 .desk-main h2 { font-size:18px; font-weight:700; margin:0 0 12px; }
 .desk-main h3 { font-weight:700; margin:0 0 6px; }
@@ -62,7 +62,7 @@
 .desk-audit time { color:#475569; font-size:12px; }
 .desk-overlay { position:fixed; inset:0; background:#18292376; display:grid; place-items:center; z-index:50; padding:16px; }
 .desk-dialog { width:min(100%,520px); max-height:88vh; overflow:auto; }
-@media(max-width:850px) { .desk-shell { grid-template-columns:1fr; } .desk-sidebar { min-height:auto; gap:12px; } .desk-sidebar nav { display:flex; flex-wrap:wrap; } .desk-logout { margin-top:0; } .desk-split { grid-template-columns:1fr; } }
+@media(max-width:850px) { .desk-shell { grid-template-columns:1fr; } .desk-sidebar { min-width:0; min-height:auto; gap:12px; } .desk-sidebar nav { display:flex; flex-wrap:wrap; } .desk-logout { margin-top:0; } .desk-split { grid-template-columns:1fr; } }
 .desk-protected-columns{display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,3fr);gap:1rem;align-items:start}
 .desk-protected-list{display:grid;gap:.5rem}
 .desk-protected-list button{display:flex;justify-content:space-between;gap:.5rem;align-items:center}
@@ -72,7 +72,7 @@
 .desk-clock.desk-urgent progress{accent-color:#be123c}
 
 .desk-shell { background:#f7f5ee; }
-.desk-sidebar { position:sticky; top:0; height:100dvh; overflow:auto; gap:20px; padding:26px 18px; background:#111a2c; }
+.desk-sidebar { min-width:0; position:sticky; top:0; height:100dvh; overflow:auto; gap:20px; padding:26px 18px; background:#111a2c; }
 .desk-role { border:1px solid #354157; border-radius:12px; padding:13px; background:#1a2539; }
 .desk-sidebar nav a { align-items:center; min-height:44px; padding:10px 12px; border-radius:9px; }
 .desk-sidebar nav a span { display:flex; align-items:center; gap:10px; }
@@ -88,7 +88,7 @@
 .desk-main .desk-filters label:first-child { flex:1 1 190px; }
 .desk-main .desk-filters select { max-width:100%; }
 @media(max-width:850px) {
-  .desk-sidebar { position:static; height:auto; padding:16px; }
+  .desk-sidebar { min-width:0; position:static; height:auto; padding:16px; }
   .desk-sidebar nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
   .desk-main { padding-top:20px; }
   .desk-card { padding:14px; }
@@ -99,7 +99,7 @@
 
 /* Officer queues share a single reading grid. */
 .desk-shell { --desk-accent:#236354; --desk-border:#dde3d8; color:#182923; background:#f7f5ee; }
-.desk-shell .desk-sidebar { background:#e5f0e8; color:#182923; border-inline-end:1px solid var(--desk-border); }
+.desk-shell .desk-sidebar { min-width:0; background:#e5f0e8; color:#182923; border-inline-end:1px solid var(--desk-border); }
 .desk-shell .desk-role { background:transparent; border-color:var(--desk-border); }
 .desk-shell .desk-role span,.desk-shell .desk-sidebar nav a { color:#53665e; }
 .desk-shell .desk-sidebar nav a:hover { background:#e5f0e8; }

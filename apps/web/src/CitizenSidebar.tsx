@@ -25,7 +25,7 @@ const logsUrl =
   import.meta.env.VITE_PUBLIC_LOGS_URL ||
   (/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
     ? "http://127.0.0.1:5174/public/ai-logs"
-    : "/public/ai-logs");
+    : "https://d397u3xd8kh7nq.cloudfront.net/public/ai-logs");
 
 export default function CitizenSidebar({
   account,
