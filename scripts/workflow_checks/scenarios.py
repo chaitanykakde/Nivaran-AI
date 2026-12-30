@@ -887,3 +887,59 @@ def visual_confirmation_workflow(lab):
         "Visual model PASS stays advisory: actual work submission waits for Addressal confirmation and cannot auto-close",
         grievance_id=gid,
     )
+    approval = "/api/officer/incidents/" + parent["incident_code"] + "/approve-resolve"
+    lab.call(
+        "POST",
+        approval,
+        403,
+        headers=staff,
+        json={
+            "completion_note": "Department account must not approve its own visual resolution."
+        },
+    )
+    # Explicit synthetic HUMAN approval fixture tests permissions and transitions,
+    # not the authenticity of the deliberately mismatched demo images.
+    note = "Synthetic human approval fixture: Addressal recorded independent field verification for this test."
+    if lab.browser:
+        import json
+        import subprocess
+
+        payload = {
+            "api": lab.url,
+            "admin": lab.frontend_urls["admin"],
+            "password": lab.password,
+            "code": parent["incident_code"],
+            "note": note,
+        }
+        subprocess.run(
+            ["node", str(ROOT / "scripts/workflow_checks/approve_visual.mjs")],
+            input=json.dumps(payload),
+            text=True,
+            check=True,
+            cwd=ROOT,
+            env=lab.env,
+        )
+    else:
+        lab.call("POST", approval, headers=lab.central, json={"completion_note": note})
+    private = {"receipt_token": receipt["receipt_token"]}
+    assert (
+        lab.call("POST", f"/api/grievances/{gid}/private-status", json=private)[
+            "status"
+        ]
+        == "RESOLVED_PENDING_ACK"
+    )
+    lab.call(
+        "POST",
+        f"/api/grievances/{gid}/feedback",
+        json={**private, "decision": "CONFIRM"},
+    )
+    assert (
+        lab.call("POST", f"/api/grievances/{gid}/private-status", json=private)[
+            "status"
+        ]
+        == "CLOSED"
+    )
+    lab.check(
+        "Judge visual recommendation→Addressal-only approval→citizen confirmation; department self-approval denied",
+        grievance_id=gid,
+    )

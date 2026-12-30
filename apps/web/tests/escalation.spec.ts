@@ -45,10 +45,10 @@ test("private citizen tracking shows service and owner deadlines with escalation
     .fill(gid);
   await page.getByRole("button", { name: "Look up", exact: true }).click();
   const panel = page.getByRole("region", { name: "Escalation ownership" });
-  await expect(panel).toContainText("senior officer");
+  await expect(panel).toContainText("Addressal Officer");
   await expect(panel).toContainText("Service deadline");
   await expect(panel).toContainText("Officer’s response due");
-  await expect(panel).toContainText("An officer needs to review this now");
+  await expect(panel).toContainText("Addressal Officer needs to review this now");
   await expect(panel).toContainText("1 updates are available");
 });
 
@@ -141,7 +141,7 @@ test("officer inbox shows delivered notifications and failed delivery without in
     page.getByText("Sample senior officer — Road Inspection Cell"),
   ).toBeVisible();
   await expect(
-    page.getByText("The senior officer’s deadline has passed.", {
+    page.getByText("The Senior Officer’s deadline has passed.", {
       exact: false,
     }),
   ).toBeVisible();

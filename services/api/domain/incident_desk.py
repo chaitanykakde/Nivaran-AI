@@ -30,7 +30,7 @@ def central(principal: OfficerPrincipal, *, write: bool = False) -> None:
 
 def department(principal: OfficerPrincipal) -> None:
     if principal.role != "OFFICER" or not principal.department_id:
-        raise HTTPException(403, "Department Resolver Officer access required")
+        raise HTTPException(403, "Duty Officer, Supervisor or Senior Officer access required")
 
 
 def incident(db, code: str, *, lock: bool = False):

@@ -1,3 +1,4 @@
+import { departmentRoleLabel } from '../lib/officerLabels'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import clsx from 'clsx'
@@ -96,7 +97,7 @@ function UserCard() {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3 w-3" />
-            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Addressal Officer (Central Desk)' : t.live.officer}
+            {isSuperAdmin ? `${t.live.superAdmin}${isReadOnly ? ` · ${t.live.readOnly}` : ''}` : session?.role === 'RESOLVING_OFFICER' ? 'Addressal Officer (Central Desk)' : departmentRoleLabel(session?.department_level)}
           </div>
         </div>
       </div>

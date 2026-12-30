@@ -17,6 +17,9 @@ try {
     for(const route of routes){
       await page.goto(config.admin+route);
       await page.locator('.desk-role').waitFor();
+      const expected=session.role==='OFFICER'?{DUTY:'Duty Officer',SUPERVISOR:'Supervisor',SENIOR:'Senior Officer'}[session.department_level||'DUTY']:'Addressal Officer';
+      if((await page.locator('.desk-role strong').innerText())!==expected)throw Error('Incorrect role label');
+      if(/Department (Resolver )?Officer/i.test(await page.locator('body').innerText()))throw Error('Legacy role label displayed');
       if(route.endsWith('/policies')){
         await page.waitForFunction(v=>Array.from(document.querySelectorAll('.release-stats strong')).some(e=>e.textContent===v),config.version);
         if(config.version==='V2'){

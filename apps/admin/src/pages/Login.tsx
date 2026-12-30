@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DEPARTMENT_LEVELS } from '../lib/officerLabels'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { LogIn, Loader2, AlertCircle } from 'lucide-react'
 import { useAuth } from '../lib/auth'
@@ -77,13 +78,13 @@ export default function Login() {
               <option value="superadmin">Super Admin</option>
               <option value="superadmin_readonly">Super Admin (view only)</option>
               <option value="resolver">Addressal Officer (Central Desk)</option>
-              <optgroup label="Department Resolver Officers">
+              {DEPARTMENT_LEVELS.map(({level,label,prefix}) => <optgroup key={level} label={label}>
                 {departments.map(({ department_id, department_name }) => (
-                  <option key={department_id} value={`officer.${department_id.toLowerCase()}`}>
-                    {department_name} · {department_id}
+                  <option key={`${level}-${department_id}`} value={`${prefix}.${department_id.toLowerCase()}`}>
+                    {label} · {department_name} · {department_id}
                   </option>
                 ))}
-              </optgroup>
+              </optgroup>)}
               <option value="custom">Other officer account</option>
             </select>
           </div>

@@ -395,7 +395,7 @@ export default function Track({ lang }: { lang: Lang }) {
       {result?.escalation && (
         <section className="panel" aria-label="Escalation ownership">
           <h2>
-            Responsible now: {result.escalation.level.toLowerCase()} officer
+            Responsible now: {result.escalation.intervention_required ? "Addressal Officer" : ({ DUTY: "Duty Officer", SUPERVISOR: "Supervisor", SENIOR: "Senior Officer" } as Record<string,string>)[result.escalation.level] || "Duty Officer"}
           </h2>
           <p>
             Service deadline:{" "}
@@ -415,7 +415,7 @@ export default function Track({ lang }: { lang: Lang }) {
           )}
           {result.escalation.intervention_required && (
             <p role="status">
-              The senior officer’s deadline has passed. An officer needs to
+              The Senior Officer’s deadline has passed. The Addressal Officer needs to
               review this now.
             </p>
           )}
@@ -425,14 +425,14 @@ export default function Track({ lang }: { lang: Lang }) {
                 {new Date(event.occurred_at).toLocaleString()} ·{" "}
                 {(
                   {
-                    DUTY_ASSIGNED: "Officer assigned",
+                    DUTY_ASSIGNED: "Duty Officer assigned",
                     ADVANCED: "Moved to the next responsible officer",
                     POLICY_UPDATED: "Guidelines updated",
-                    INTERVENTION_REQUIRED: "Senior officer action needed",
+                    INTERVENTION_REQUIRED: "Addressal Officer intervention required",
                     RECONCILED: "Earlier deadline recorded",
                   } as Record<string, string>
                 )[event.kind] || "Update recorded"}{" "}
-                · {event.to_level.toLowerCase()}
+                · {event.kind === "INTERVENTION_REQUIRED" ? "Addressal Officer" : ({ DUTY: "Duty Officer", SUPERVISOR: "Supervisor", SENIOR: "Senior Officer" } as Record<string,string>)[event.to_level] || event.to_level}
               </li>
             ))}
           </ol>

@@ -95,3 +95,19 @@ for (const role of ["RESOLVING_OFFICER", "OFFICER", "SUPER_ADMIN"])
     });
     expect(errors).toEqual([]);
   });
+
+for (const [level,label] of [['DUTY','Duty Officer'],['SUPERVISOR','Supervisor'],['SENIOR','Senior Officer']]) {
+  test(`department workspace displays ${label} exactly`, async ({page})=>{
+    await apiFixtures(page);
+    await page.addInitScript(({level})=>sessionStorage.setItem('nivaran-officer-session',JSON.stringify({token:'synthetic-role',role:'OFFICER',department_level:level,username:level.toLowerCase()+'.d002',department_id:'D002',taluka_scope:null})),{level});
+    await page.goto(base+'/resolver/work-orders');
+    await expect(page.locator('.desk-role strong')).toHaveText(label);
+    await expect(page.locator('body')).not.toContainText(/Department (Resolver )?Officer/i);
+    await page.getByRole('link',{name:'Switch account',exact:true}).click();
+    const account=page.getByLabel('Role or department');
+    for(const name of ['Duty Officer','Supervisor','Senior Officer']) {
+      // The reference fixture has no departments; verify role groups still exist.
+      await expect(account.locator(`optgroup[label="${name}"]`)).toHaveCount(1);
+    }
+  });
+}
