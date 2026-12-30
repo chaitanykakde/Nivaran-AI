@@ -38,7 +38,7 @@ test("officer login and public logs share green palette", async ({ page }) => {
   ).toBeVisible();
   await expect(page.locator(".public-transparency")).toHaveCSS(
     "background-color",
-    "rgb(247, 245, 238)",
+    "rgb(250, 251, 252)",
   );
   await expect(page.getByRole("button", { name: "Find trace" })).toHaveCSS(
     "background-color",
@@ -86,7 +86,7 @@ for (const role of ["RESOLVING_OFFICER", "OFFICER", "SUPER_ADMIN"])
     } else {
       await expect(page.locator("body")).toHaveCSS(
         "background-color",
-        "rgb(247, 245, 238)",
+        "rgb(250, 251, 252)",
       );
     }
     await page.screenshot({

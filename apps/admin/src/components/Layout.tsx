@@ -215,7 +215,7 @@ function LangMenu() {
   )
 }
 
-function Topbar({ onMenu }: { onMenu: () => void }) {
+function Topbar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boolean }) {
   const { theme, toggle } = useTheme()
   const { t } = useI18n()
   const navigate = useNavigate()
@@ -243,6 +243,9 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
         onClick={onMenu}
         className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 lg:hidden"
         aria-label="Menu"
+        aria-haspopup="dialog"
+        aria-expanded={menuOpen}
+        aria-controls="console-mobile-navigation"
       >
         <Menu className="h-5 w-5" />
       </button>
@@ -287,9 +290,26 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const { pathname } = useLocation()
+  const mobileDialog = useRef<HTMLDialogElement>(null)
+  const menuTrigger = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    const dialog = mobileDialog.current
+    dialog?.showModal()
+    const desktop = window.matchMedia('(min-width: 1024px)')
+    const closeOnDesktop = () => { if (desktop.matches) setMobileOpen(false) }
+    desktop.addEventListener('change', closeOnDesktop)
+    return () => {
+      desktop.removeEventListener('change', closeOnDesktop)
+      dialog?.close()
+      menuTrigger.current?.focus()
+    }
+  }, [mobileOpen])
 
   return (
     <div className="console-shell flex h-full">
+      <a href="#console-main" className="console-skip-link">Skip to content</a>
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:block">
         <Sidebar />
@@ -297,12 +317,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div
-            className="absolute inset-0 bg-zinc-900/35"
-            onClick={() => setMobileOpen(false)}
-          />
-          <aside className="absolute left-0 top-0 h-full w-72 border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <dialog ref={mobileDialog} id="console-mobile-navigation" className="console-mobile-drawer" aria-label="Navigation"
+          onCancel={(event) => { event.preventDefault(); setMobileOpen(false) }}
+          onClick={(event) => { if (event.target === event.currentTarget) setMobileOpen(false) }}>
+          <aside className="relative">
             <button
               onClick={() => setMobileOpen(false)}
               className="absolute right-3 top-3 rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -312,12 +330,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </button>
             <Sidebar onNavigate={() => setMobileOpen(false)} />
           </aside>
-        </div>
+        </dialog>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar onMenu={() => setMobileOpen(true)} />
-        <main className="flex-1 overflow-y-auto">
+        <Topbar menuOpen={mobileOpen} onMenu={() => { menuTrigger.current = document.activeElement as HTMLElement; setMobileOpen(true) }} />
+        <main id="console-main" tabIndex={-1} className="flex-1 overflow-y-auto">
           <div
             key={pathname}
             className="mx-auto w-full max-w-[1400px] animate-fade-in p-4 sm:p-6 lg:p-8"

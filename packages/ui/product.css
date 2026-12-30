@@ -1,0 +1,32 @@
+/* Shared product foundations for the citizen portal and officer consoles. */
+:root {
+  --ui-canvas: #fafbfc;
+  --ui-surface: #ffffff;
+  --ui-subtle: #f3f5f4;
+  --ui-line: #e1e6e3;
+  --ui-ink: #172420;
+  --ui-muted: #606d68;
+  --ui-accent: #236354;
+  --ui-selected: #eaf1ed;
+  --ui-radius: 10px;
+  --ui-fast: 150ms;
+  --ui-enter: 220ms;
+  --ui-ease: cubic-bezier(.2,.7,.2,1);
+}
+html.dark {
+  --ui-canvas: #111917;
+  --ui-surface: #18231f;
+  --ui-subtle: #202d27;
+  --ui-line: #34443b;
+  --ui-ink: #e8efea;
+  --ui-muted: #a6b7ac;
+  --ui-accent: #8cc4ab;
+  --ui-selected: #263e32;
+}
+@keyframes product-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --ui-fast: 0ms; --ui-enter: 0ms; }
+}

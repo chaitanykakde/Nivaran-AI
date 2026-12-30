@@ -80,8 +80,11 @@ export function Image({
 }
 export function Comparison({ id, lang }: { id: string; lang: Lang }) {
   const [reveal, setReveal] = useState(50);
+  const [imageFailed, setImageFailed] = useState(false);
   const { ref: box, near } = useNearViewport();
   const story = content.stories.find((s) => s.id === id)!;
+  const comparisonImage =
+    id === "water" ? "/images/impact-water-v2.png" : `/images/impact-${id}.jpg`;
   const t = (key: keyof typeof content.words) =>
     content.words[key]?.[lang] || "";
   function drag(x: number) {
@@ -109,12 +112,13 @@ export function Comparison({ id, lang }: { id: string; lang: Lang }) {
           {near && (
             <img
               {...imageProps(
-                `/images/impact-${id}.jpg`,
+                comparisonImage,
                 "(max-width: 700px) 200vw, 1100px",
               )}
               alt={story.after[lang]}
               loading="lazy"
               decoding="async"
+              onError={() => setImageFailed(true)}
             />
           )}
         </div>
@@ -126,16 +130,27 @@ export function Comparison({ id, lang }: { id: string; lang: Lang }) {
             {near && (
               <img
                 {...imageProps(
-                  `/images/impact-${id}.jpg`,
+                  comparisonImage,
                   "(max-width: 700px) 200vw, 1100px",
                 )}
                 alt={story.before[lang]}
                 loading="lazy"
                 decoding="async"
+                onError={() => setImageFailed(true)}
               />
             )}
           </div>
         </div>
+        {imageFailed && (
+          <p className="comparison-fallback" role="status">
+            {local(
+              lang,
+              "This illustration could not load. Refresh the page to try again.",
+              "यह उदाहरण लोड नहीं हो सका। फिर कोशिश करने के लिए पेज रीफ़्रेश करें।",
+              "हे उदाहरण लोड होऊ शकले नाही. पुन्हा प्रयत्न करण्यासाठी पृष्ठ रिफ्रेश करा.",
+            )}
+          </p>
+        )}
         <span className="image-label before-label">{t("before")}</span>
         <span className="image-label after-label">{t("after")}</span>
         <div className="reveal-line" style={{ left: `${reveal}%` }}>
@@ -149,6 +164,7 @@ export function Comparison({ id, lang }: { id: string; lang: Lang }) {
             min="0"
             max="100"
             value={reveal}
+            disabled={imageFailed}
             onChange={(e) => setReveal(Number(e.target.value))}
             aria-label={`${story.title[lang]} — ${t("slider")}`}
             aria-valuetext={`${reveal}% ${t("before")}`}
@@ -241,20 +257,29 @@ export default function Landing({
         <div className="hero-photo">
           <Image
             priority
-            src="/images/nwcmc-official-building.jpg"
-            alt="Nanded City Municipal Corporation office"
+            src="/images/civic-before-after-overview.png"
+            alt={c(
+              "Illustration of the same neighbourhood before and after a leaking water pipe is repaired",
+              "पानी की पाइप की मरम्मत से पहले और बाद में एक ही मोहल्ले का उदाहरण",
+              "पाण्याच्या नळाची दुरुस्ती करण्यापूर्वी आणि नंतरच्या एकाच परिसराचे उदाहरण",
+            )}
           />
           <div className="photo-caption">
             <Landmark />
             <h2>
-              {c("Nanded", "नांदेड़", "नांदेड")}
-              {" "}
               {c(
-                "City Municipal Corporation",
-                "शहर महानगरपालिका",
-                "शहर महानगरपालिका",
+                "An everyday issue. A visible improvement.",
+                "रोज़ की समस्या। दिखने वाला सुधार।",
+                "रोजची समस्या. दिसणारी सुधारणा.",
               )}
             </h2>
+            <small className="illustration-credit">
+              {c(
+                "AI-generated illustration · Before / after, not a completed project",
+                "AI-निर्मित उदाहरण · पहले / बाद में, पूर्ण परियोजना का प्रमाण नहीं",
+                "AI-निर्मित उदाहरण · आधी / नंतर, पूर्ण झालेल्या प्रकल्पाचा पुरावा नाही",
+              )}
+            </small>
             <p>
               {c(
                 "Working together for our city.",

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import {
   BaseEdge, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow,
   type Edge, type EdgeProps, type Node, type NodeProps,
@@ -38,7 +39,8 @@ function ComponentNode({ data }: NodeProps<DiagramNode>) {
     <Handle type="target" position={Position.Top} isConnectable={false} />
     {data.id === 'router' && <Handle type="target" id="dispute" position={Position.Right} isConnectable={false} />}
     {data.id === 'department' && <Handle type="target" id="revision" position={Position.Left} isConnectable={false} />}
-    <button type="button" className={'telemetry-node ' + data.state}
+    <button type="button" className={'telemetry-node nodrag nopan ' + data.state}
+      style={{ '--step-delay': `${Math.round(definition.y / 2)}ms` } as CSSProperties}
       aria-pressed={data.selected} aria-current={data.state === 'active' ? 'step' : undefined}
       onClick={() => data.onSelect(stage)}>
       <span className="telemetry-node-icon">{data.locked ? <Lock size={18} /> : <Icon size={18} />}</span>
@@ -94,7 +96,7 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
   }, [])
 
   const mainWidth = Math.min(218, width - 80)
-  const laneWidth = Math.min(166, (width - 80) / 2)
+  const laneWidth = Math.min(180, (width - 72) / 2)
   const nodes: DiagramNode[] = (Object.keys(nodesById) as NodeId[]).map(id => {
     const { stage, y } = nodesById[id]
     const branch = id === 'planner' || id === 'officer' || id === 'approval'
@@ -142,9 +144,9 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
     forward('router', 'planner', lane === 'AI'), forward('router', 'officer', lane === 'HUMAN'),
     forward('planner', 'department', lane === 'AI' && !noticeResolution), forward('officer', 'department', lane === 'HUMAN'),
     forward('department', 'judge'),
-    ...(addressalReview || humanApproved
-      ? [forward('judge', 'approval'), forward('approval', 'citizen')]
-      : [forward('judge', 'citizen', !noticeResolution)]),
+    forward('judge', 'approval', addressalReview || humanApproved),
+    forward('approval', 'citizen', addressalReview || humanApproved),
+    ...(!addressalReview && !humanApproved ? [forward('judge', 'citizen', !noticeResolution)] : []),
     ...(noticeResolution ? [forward('planner', 'citizen')] : []),
     forward('citizen', 'closed'),
     loop('judge', 'department', 'revision', 'Retry work', 21, revision),
@@ -159,6 +161,11 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
         minZoom={1} maxZoom={1} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
         panOnDrag={false} zoomOnScroll={false} zoomOnDoubleClick={false} zoomOnPinch={false}
         proOptions={{ hideAttribution: true }} />}
+    </div>
+    <div className="telemetry-graph-legend" aria-label="Workflow key">
+      <span><i className="legend-current" aria-hidden="true" />Current step</span>
+      <span><i className="legend-recorded" aria-hidden="true" />Recorded</span>
+      <span><i className="legend-waiting" aria-hidden="true" />Not recorded</span>
     </div>
   </section>
 }

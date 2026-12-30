@@ -20,7 +20,7 @@ export function CountUp({ value, className }: { value: number; className?: strin
       prev.current = end
       return
     }
-    const dur = 650
+    const dur = 220
     const t0 = performance.now()
     let raf = 0
     const tick = (t: number) => {
@@ -122,7 +122,7 @@ export function ErrorState({
   retryLabel?: string
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+    <div role="alert" className="console-error-state flex flex-col items-center justify-center gap-3 py-16 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-500 dark:bg-red-500/10 dark:text-red-400">
         <AlertCircle className="h-6 w-6" />
       </div>
@@ -141,7 +141,7 @@ export function ErrorState({
 
 export function Spinner({ label }: { label: string }) {
   return (
-    <div className="flex items-center justify-center gap-3 py-16 text-sm text-zinc-500">
+    <div role="status" aria-live="polite" className="console-loading-state flex items-center justify-center gap-3 py-16 text-sm text-zinc-500">
       <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-300 border-t-brand-600" />
       {label}
     </div>

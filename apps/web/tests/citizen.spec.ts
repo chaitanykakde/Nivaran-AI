@@ -285,7 +285,7 @@ for (const width of [320, 390, 1440])
     expect(await page.evaluate(() => (window as any).__speechStarts)).toBe(0);
     await page.locator(".language select").selectOption("mr");
     await expect(
-      page.getByRole("heading", { name: "नागरिक सहाय्य" }),
+      page.getByRole("heading", { name: "नागरी समस्येची तक्रार" }),
     ).toBeVisible();
     expect(
       await page.evaluate(
@@ -722,7 +722,8 @@ test("mobile loads responsive WebP images and can scroll with hidden scrollbars"
   await fixtures(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.locator(".hero-photo")).not.toBeVisible();
+  await expect(page.locator(".hero-photo")).toBeVisible();
+  await expect.poll(() => page.locator(".hero-photo img").evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await page.locator(".landing-detail").last().locator("summary").click();
   const hero = page.locator(".municipal img").first();
   await hero.scrollIntoViewIfNeeded();

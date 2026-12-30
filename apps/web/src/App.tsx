@@ -8,7 +8,14 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { Menu, X, ArrowUpRight, LogOut } from "lucide-react";
+import {
+  Menu,
+  X,
+  ArrowUpRight,
+  LogOut,
+  UserRound,
+  ChevronRight,
+} from "lucide-react";
 import { api, Account as Session, Receipt } from "./api";
 import Landing from "./Landing";
 import { imageProps } from "./images";
@@ -156,7 +163,7 @@ export default function App() {
         Skip to content
       </a>
       <header
-        className={`site-header wrap ${workspace ? "intake-site-header" : ""}`}
+        className={`site-header wrap ${workspace ? "intake-site-header" : ""} ${workspace && location.pathname === "/report" ? "report-site-header" : ""}`}
       >
         <Link to="/" className="brand" aria-label="Nanded citizen portal home">
           <img
@@ -176,6 +183,24 @@ export default function App() {
             )}
           </span>
         </Link>
+        {workspace && (
+          <div
+            className="workspace-topbar-context"
+            aria-label={local(lang, "Current page", "वर्तमान पेज", "सध्याचे पृष्ठ")}
+          >
+            <span>
+              {local(lang, "Citizen services", "नागरिक सेवाएँ", "नागरिक सेवा")}
+            </span>
+            <ChevronRight size={14} aria-hidden="true" />
+            <strong>
+              {location.pathname === "/report"
+                ? local(lang, "New report", "नई शिकायत", "नवीन तक्रार")
+                : location.pathname === "/track"
+                  ? t("track")
+                  : t("cases")}
+            </strong>
+          </div>
+        )}
         <div className="header-controls">
           <label className="language">
             <span className="sr-only">{t("language")}</span>
@@ -183,11 +208,21 @@ export default function App() {
               value={lang}
               onChange={(e) => setLang(e.target.value as Lang)}
             >
-              <option value="en">EN</option>
+              <option value="en">English</option>
               <option value="hi">हिन्दी</option>
               <option value="mr">मराठी</option>
             </select>
           </label>
+          {workspace && (
+            <Link
+              className="header-account"
+              to={account ? "/cases" : "/signin"}
+              aria-label={account ? t("cases") : t("signIn")}
+            >
+              <UserRound size={18} aria-hidden="true" />
+              <span>{account ? t("cases") : t("signIn")}</span>
+            </Link>
+          )}
           <button
             className="menu-toggle"
             aria-label="Toggle navigation"
@@ -206,9 +241,7 @@ export default function App() {
           <NavLink to="/" end>
             {t("home")}
           </NavLink>
-          <NavLink to={account || entered ? "/report" : "/signin"}>
-            {t("file")}
-          </NavLink>
+          <NavLink to="/report">{t("file")}</NavLink>
           <NavLink to="/track">{t("track")}</NavLink>
           {account ? (
             <>
@@ -240,7 +273,11 @@ export default function App() {
       )}
       <div
         id="main-content"
-        className={workspace ? "intake-layout" : undefined}
+        className={
+          workspace
+            ? `intake-layout ${location.pathname === "/report" ? "report-layout" : ""}`
+            : undefined
+        }
         tabIndex={-1}
       >
         {workspace && (

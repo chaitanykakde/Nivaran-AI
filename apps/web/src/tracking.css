@@ -1,0 +1,365 @@
+/* Tracking keeps the current outcome above its supporting evidence. */
+.tracking-workspace {
+  max-width: 920px;
+  padding-block: 40px;
+}
+.tracking-workspace .tracking-intro {
+  margin-bottom: 32px;
+  gap: 0;
+}
+.tracking-workspace .tracking-intro .eyebrow {
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.tracking-workspace .tracking-intro h1 {
+  font-size: clamp(26px, 3vw, 32px);
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  margin: 12px 0;
+}
+.tracking-workspace .tracking-intro > div > p:last-child {
+  font-size: 15px;
+  line-height: 1.7;
+  max-width: 62ch;
+}
+.tracking-workspace .tracking-search {
+  padding: 24px;
+  border-radius: 12px;
+  border-color: var(--ui-line);
+  box-shadow: none;
+}
+.tracking-workspace .tracking-form {
+  gap: 24px;
+}
+.tracking-workspace .tracking-row {
+  gap: 12px;
+}
+.tracking-workspace .tracking-row label {
+  margin: 0;
+  font-weight: 500;
+  font-size: 13px;
+}
+.tracking-workspace .tracking-row input {
+  border-radius: 8px;
+  min-height: 48px;
+  font-size: 15px;
+}
+.tracking-workspace .tracking-row .button {
+  min-height: 48px;
+  margin: 0;
+}
+.tracking-workspace .token-box {
+  padding: 20px 0 0;
+  border: 0;
+  border-top: 1px solid var(--ui-line);
+  border-radius: 0;
+  background: transparent;
+  gap: 12px;
+}
+.tracking-workspace .token-icon {
+  background: transparent;
+  width: 24px;
+  flex-basis: 24px;
+  height: 24px;
+  color: var(--ui-muted);
+}
+.tracking-workspace .token-heading label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tracking-workspace .token-tag {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 0;
+  background: var(--ui-subtle);
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.tracking-workspace .token-body p {
+  font-size: 12px;
+  line-height: 1.6;
+  margin-block: 8px 12px;
+}
+.tracking-workspace .token-input input {
+  min-height: 48px;
+  border-radius: 8px;
+}
+.tracking-workspace .token-input button {
+  min-height: 44px;
+  border-radius: 8px;
+}
+.tracking-workspace .tracking-security {
+  font-size: 12px;
+  line-height: 1.65;
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.tracking-workspace .tracking-empty {
+  text-align: left;
+  max-width: none;
+  margin: 32px 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.tracking-workspace .tracking-empty > svg {
+  display: none;
+}
+.tracking-workspace .tracking-empty h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.tracking-workspace .tracking-empty p {
+  font-size: 14px;
+  max-width: 62ch;
+  line-height: 1.7;
+}
+.tracking-workspace .status-panel {
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  padding: 32px;
+  box-shadow: none;
+}
+.tracking-case-id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--ui-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tracking-case-id button {
+  width: 36px;
+  min-height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  border-radius: 6px;
+}
+.tracking-case-id button:hover {
+  background: var(--ui-subtle);
+}
+.tracking-workspace .current-status {
+  font-size: clamp(21px, 2.6vw, 27px);
+  line-height: 1.35;
+  font-weight: 600;
+  margin-block: 8px 0;
+}
+.tracking-workspace .current-status > span {
+  display: none;
+}
+.tracking-workspace .status-next-step {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  margin: 20px 0 16px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--ui-ink);
+}
+.tracking-workspace .status-summary {
+  font-size: 14px;
+  color: var(--ui-muted);
+  margin-bottom: 24px;
+}
+.tracking-workspace .details-grid {
+  padding-block: 20px;
+  margin: 0 0 24px;
+  gap: 24px;
+  border-block: 1px solid var(--ui-line);
+}
+.tracking-workspace .details-grid > div:last-child {
+  grid-column: auto;
+}
+.tracking-workspace .details-grid dt {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ui-muted);
+}
+.tracking-workspace .details-grid dd {
+  font-size: 14px;
+}
+.tracking-workspace .tracking-journey {
+  border: 0;
+  margin-top: 32px;
+  padding-top: 0;
+}
+.tracking-workspace .tracking-journey .eyebrow {
+  display: none;
+}
+.tracking-workspace .tracking-journey .badge {
+  font-size: 12px;
+  font-weight: 400;
+  background: transparent;
+  color: var(--ui-muted);
+  padding: 0;
+}
+.tracking-workspace .journey-progress {
+  height: 4px;
+  border-radius: 4px;
+}
+.tracking-workspace .journey-caption {
+  font-size: 12px;
+  color: var(--ui-muted);
+  line-height: 1.65;
+}
+.tracking-workspace .stage-content {
+  padding: 16px;
+  border-radius: 8px;
+}
+.tracking-workspace .state-current .stage-content {
+  background: var(--ui-subtle);
+  border-color: var(--ui-line);
+}
+.tracking-workspace .stage-state {
+  font-size: 11px;
+  border-radius: 4px;
+  background: var(--ui-subtle);
+  color: var(--ui-muted);
+}
+.tracking-workspace .stage-state.current {
+  background: var(--ui-selected);
+  color: var(--deep);
+}
+.tracking-workspace .stage-state.done {
+  background: transparent;
+  color: var(--ui-muted);
+}
+.tracking-workspace .stage-metadata {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.tracking-workspace .stage-detail {
+  border: 0;
+  padding-left: 0;
+}
+.tracking-workspace .stage-title h3 {
+  font-size: 15px;
+}
+.tracking-workspace .proof-grid {
+  gap: 16px;
+}
+.tracking-workspace .proof-grid figure {
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+}
+.tracking-workspace .proof-grid figcaption {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 8px 0;
+}
+.tracking-workspace .feedback {
+  border: 0;
+  border-top: 1px solid var(--ui-line);
+  border-radius: 0;
+  background: transparent;
+  padding: 24px 0 0;
+  margin-top: 32px;
+}
+.tracking-workspace .feedback h3 {
+  font-size: 18px;
+}
+.tracking-workspace .feedback p {
+  font-size: 14px;
+  line-height: 1.7;
+  max-width: 60ch;
+}
+.tracking-workspace .feedback textarea {
+  background: #fff;
+  border-radius: 8px;
+}
+.tracking-workspace .feedback .actions {
+  gap: 12px;
+}
+.tracking-workspace .escalation-summary {
+  padding: 0 0 24px;
+  margin: 24px 0;
+  border: 0;
+  border-bottom: 1px solid var(--ui-line);
+  background: transparent;
+}
+.tracking-workspace .escalation-summary h3 {
+  font-size: 17px;
+  line-height: 1.5;
+}
+.tracking-workspace .escalation-summary p,
+.tracking-workspace .escalation-summary li {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.tracking-refresh-status {
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+.tracking-workspace > .section > h2 {
+  font-size: 18px;
+}
+.tracking-workspace .case-row {
+  min-height: 64px;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-line);
+  box-shadow: none;
+  gap: 12px;
+}
+.tracking-workspace .case-row:hover:not(:disabled) {
+  background: var(--ui-subtle);
+  border-color: #acbdb0;
+}
+@media (max-width: 600px) {
+  .tracking-workspace {
+    padding-block: 24px;
+  }
+  .tracking-workspace .tracking-intro {
+    margin-bottom: 24px;
+  }
+  .tracking-workspace .tracking-search,
+  .tracking-workspace .status-panel {
+    padding: 20px;
+  }
+  .tracking-workspace .tracking-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tracking-workspace .status-panel > .section-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .tracking-workspace .details-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .tracking-workspace .stage-title {
+    align-items: flex-start;
+  }
+  .tracking-workspace .stage-metadata {
+    font-size: 11px;
+  }
+  .tracking-workspace .tracking-journey > .section-heading {
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .tracking-workspace .feedback .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .tracking-workspace .feedback .button {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tracking-workspace .status-panel {
+    animation: product-enter var(--ui-enter) var(--ui-ease) both;
+  }
+}

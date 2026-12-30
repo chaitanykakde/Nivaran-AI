@@ -1,4 +1,8 @@
 {
+  "/images/civic-before-after-overview.png": {
+    "src": "/images/optimized/civic-before-after-overview-1280-d92fd75183f0.webp",
+    "srcSet": "/images/optimized/civic-before-after-overview-640-d9e33275054c.webp 640w, /images/optimized/civic-before-after-overview-1280-d92fd75183f0.webp 1280w"
+  },
   "/images/impact-drain.jpg": {
     "src": "/images/optimized/impact-drain-1920-213765bdfeab.webp",
     "srcSet": "/images/optimized/impact-drain-640-9c5a5f311e65.webp 640w, /images/optimized/impact-drain-1280-7bae22cd46af.webp 1280w, /images/optimized/impact-drain-1920-213765bdfeab.webp 1920w"
@@ -14,6 +18,10 @@
   "/images/impact-waste.jpg": {
     "src": "/images/optimized/impact-waste-1920-aff4747b6817.webp",
     "srcSet": "/images/optimized/impact-waste-640-6df2c74fa75f.webp 640w, /images/optimized/impact-waste-1280-8d1ef02d5a72.webp 1280w, /images/optimized/impact-waste-1920-aff4747b6817.webp 1920w"
+  },
+  "/images/impact-water-v2.png": {
+    "src": "/images/optimized/impact-water-v2-1920-2f9938584ae3.webp",
+    "srcSet": "/images/optimized/impact-water-v2-640-e22ce17cf0f2.webp 640w, /images/optimized/impact-water-v2-1280-4cb455566388.webp 1280w, /images/optimized/impact-water-v2-1920-2f9938584ae3.webp 1920w"
   },
   "/images/impact-water.jpg": {
     "src": "/images/optimized/impact-water-1920-b520a966cf56.webp",
