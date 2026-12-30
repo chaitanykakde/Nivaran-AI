@@ -89,7 +89,8 @@ def main():
         raise SystemExit('A migrated, seeded loopback PostgreSQL database is required.')
     # Build an explicit environment: never inherit production credentials/settings.
     env = {key:os.environ[key] for key in ('PATH','HOME','TMPDIR','LANG') if key in os.environ}
-    env.update(DATABASE_URL=dsn,NIVARAN_DB_PERSIST='1',NIVARAN_ALLOW_INMEMORY='0',
+    # Local synthetic/browser verification shares one loopback client IP.
+    env.update(RATE_LIMIT_PER_MIN='1000000',DATABASE_URL=dsn,NIVARAN_DB_PERSIST='1',NIVARAN_ALLOW_INMEMORY='0',
         NIVARAN_WORKFLOW_REVIEW='1',NIVARAN_DURABLE_INTAKE='1',NIVARAN_ESCALATION='1',NIVARAN_POLICY_RUNTIME='1',NIVARAN_POLICY_UPDATES='1',NIVARAN_USE_AGENT='1',LLM_PROVIDER='mock',
         EMBEDDING_PROVIDER='mock',NIVARAN_INCIDENT_DESKS='1',NIVARAN_AGENT_WORKFLOW='1',
         NIVARAN_LOCAL_SUBMISSION_OUTBOX='1',WORKER_SQS_ENABLED='0',CITIZEN_EMAIL_ENABLED='0',

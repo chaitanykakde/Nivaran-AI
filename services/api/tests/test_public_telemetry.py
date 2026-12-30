@@ -88,7 +88,7 @@ def api(monkeypatch):
                    idempotency_key text UNIQUE,aggregate_type text);
                 CREATE TABLE incident_work_orders(id uuid,incident_id uuid,created_at timestamptz DEFAULT now(),is_redacted bool DEFAULT false,
                    department_id text DEFAULT 'D002',taluka_id text,work_round int DEFAULT 1,
-                   status text DEFAULT 'ASSIGNED',due_at timestamptz,updated_at timestamptz DEFAULT now(),completion_note text);
+                   superseded_by uuid,status text DEFAULT 'ASSIGNED',due_at timestamptz,updated_at timestamptz DEFAULT now(),completion_note text);
                 CREATE TABLE sla_alert_log(work_order_id uuid,deadline_version timestamptz,tier text,
                    audience_key text,created_at timestamptz);
             """)

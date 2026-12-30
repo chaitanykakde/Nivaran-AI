@@ -64,3 +64,53 @@ def test_forward_once_scopes_inbox_and_preserves_work_orders(lab,monkeypatch):
     central={'Authorization':'Bearer '+issue_token(OfficerPrincipal('central','resolver','RESOLVING_OFFICER',None,None,False))}
     notices=client.get(root,headers=central).json()['notifications']
     assert any(n['kind']=='INTERVENTION_REQUIRED' and n['grievance_id']==gid for n in notices)
+
+
+@pytest.mark.parametrize('level',['DUTY','SUPERVISOR','SENIOR'])
+def test_each_level_can_work_but_cannot_cross_department_or_change_central_assignment(lab,monkeypatch,level):
+    from main import app
+    from test_workflow_strengthening import orders
+    monkeypatch.setenv('OFFICER_JWT_SECRET','synthetic-roles-secret')
+    monkeypatch.setenv('NIVARAN_AGENT_WORKFLOW','1')
+    monkeypatch.setenv('NIVARAN_INCIDENT_DESKS','1')
+    with lab() as db:
+        gid,parent,source,other=orders(db)
+        db.execute("UPDATE incident_work_orders SET status='ASSIGNED' WHERE id=%s",(source['id'],))
+        work_id=str(source['id']);dept=source['department_id']
+    client=TestClient(app)
+    endpoint=f'/api/officer/work-orders/{work_id}'
+    assert client.post(endpoint+'/accept',json={},headers=headers(level,'D002')).status_code==403
+    valid=headers(level,dept)
+    result=client.post(endpoint+'/accept',json={'assigned_crew_note':'Inspect the site with the assigned crew'},headers=valid)
+    assert result.status_code==200,result.text
+    assert result.json()['status']=='IN_PROGRESS'
+    result=client.post(endpoint+'/interim-relief',json={'interim_relief_note':'Barricaded the damaged section while repair is arranged'},headers=valid)
+    assert result.status_code==200,result.text
+    result=client.post(f"/api/officer/incidents/{parent['incident_code']}/joint-work-order",
+                       json={'departments':['D001','D002'],'instructions':'Should remain central only'},headers=valid)
+    assert result.status_code==403,result.text
+    with lab() as db:
+        assert db.execute('SELECT status FROM incident_work_orders WHERE id=%s',(other['id'],)).fetchone()['status']=='VERIFIED_PASS'
+        assert db.execute('SELECT count(*) n FROM incident_work_orders WHERE incident_id=%s',(parent['incident_id'],)).fetchone()['n']==2
+
+
+def test_forward_preserves_existing_department_work_and_rejects_stale_or_protected_requests(lab,monkeypatch):
+    from main import app
+    from test_workflow_strengthening import orders
+    from uuid import uuid4
+    monkeypatch.setenv('OFFICER_JWT_SECRET','synthetic-roles-secret')
+    with lab() as db:
+        gid,parent,source,other=orders(db)
+        expected=db.execute('SELECT id,status,task_key FROM incident_work_orders ORDER BY id').fetchall()
+        # This fixture's V4 local route may differ from the work order's team.
+        dept=state(db,gid)['department_id']
+    client=TestClient(app);endpoint=f'/api/officer/escalations/{gid}/forward'
+    payload={'request_id':str(uuid4()),'from_level':'DUTY','reason':'The deadline needs supervisor coordination'}
+    result=client.post(endpoint,json=payload,headers=headers('DUTY',dept));assert result.status_code==200,result.text
+    payload['request_id']=str(uuid4())
+    assert client.post(endpoint,json=payload,headers=headers('DUTY',dept)).status_code==409
+    with lab() as db:
+        assert expected==db.execute('SELECT id,status,task_key FROM incident_work_orders ORDER BY id').fetchall()
+        db.execute('UPDATE grievances SET identity_hiding=true WHERE grievance_id=%s',(gid,))
+    payload['from_level']='SUPERVISOR'
+    assert client.post(endpoint,json=payload,headers=headers('SUPERVISOR',dept)).status_code==403

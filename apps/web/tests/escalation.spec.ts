@@ -147,3 +147,38 @@ test("officer inbox shows delivered notifications and failed delivery without in
   ).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+for (const level of ["DUTY", "SUPERVISOR", "SENIOR"]) {
+  test(`${level} uses the department portal and forwards without mobile overflow`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.addInitScript((department_level) => sessionStorage.setItem("nivaran-officer-session", JSON.stringify({
+      token: "synthetic-role-session", role: "OFFICER", department_level,
+      department_id: "D002", taluka_scope: null, username: department_level.toLowerCase()+".d002",
+    })), level);
+    let forwarded: any = null;
+    await page.route("**/api/**", async route => {
+      const path = new URL(route.request().url()).pathname;
+      if(path.endsWith("/forward")) { forwarded=route.request().postDataJSON(); return route.fulfill({json:{forwarded:true}}); }
+      if(path.includes("/reference/")) return route.fulfill({json:{categories:[],departments:[],talukas:[]}});
+      if(path.endsWith("/notifications")) return route.fulfill({json:{notifications:[{
+        notification_id:"notice",grievance_id:gid,department_id:"D002",level,
+        kind:"ADVANCED",level_due_at:event.level_due_at,delivered_at:event.occurred_at,
+      }]}});
+      if(path.includes("/escalations/")) return route.fulfill({json:{
+        grievance_id:gid,display_name:level.toLowerCase()+".d002",level,
+        service_due_at:event.level_due_at,level_due_at:event.level_due_at,
+        policy_version:"V4",intervention_required:false,history:[],
+      }});
+      return route.fulfill({json:{incidents:[],orders:[]}});
+    });
+    await page.goto((process.env.ADMIN_TEST_URL || "http://127.0.0.1:5174")+"/resolver/escalations");
+    await page.getByRole("button",{name:gid,exact:true}).click();
+    const label=level==="SENIOR"?"Request Addressal Officer intervention":"Forward to "+(level==="DUTY"?"Supervisor":"Senior Officer");
+    await expect(page.getByRole("button",{name:label,exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    page.once("dialog",dialog=>dialog.accept("Need the next officer to coordinate pending field repairs"));
+    await page.getByRole("button",{name:label,exact:true}).click();
+    await expect.poll(()=>forwarded?.from_level).toBe(level);
+    expect(forwarded.request_id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+}

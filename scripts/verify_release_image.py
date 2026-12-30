@@ -38,6 +38,7 @@ def main():
         import loader
         from nivaran_catalog.policy_snapshots import validate_directory
         from nivaran_db import policy_store
+        from services.tools.department_staffing import provision
         from services.tools.policy_runtime import apply_active
         with psycopg.connect(target,row_factory=dict_row) as db:
             previous=None
@@ -48,6 +49,9 @@ def main():
                 policy_store.activate_snapshot(db,version,result['checksum'],previous,'release-verifier')
                 apply_active(db);previous=version
             assert db.execute('SELECT count(*) n FROM category_master').fetchone()['n']==60
+            issued=provision(db,'D002')
+            assert len(issued)==3 and provision(db,'D002')==[]
+            assert db.execute("SELECT count(*) n FROM escalation_owners WHERE department_id='D002' AND user_id IS NOT NULL").fetchone()['n']==3
         from domain.pg_repository import PostgresRepository
         from domain.draft_service import DraftService
         from domain.publisher import InMemoryPublisher
