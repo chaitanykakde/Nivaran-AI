@@ -11,7 +11,7 @@ for (const width of [390, 1440]) {
       return route.fulfill({ status: 404, json: { detail: 'Not published' } });
     });
     await page.goto((process.env.ADMIN_TEST_URL || 'http://127.0.0.1:5174') + '/public/telemetry');
-    const input = page.getByRole('textbox', { name: 'Grievance or incident number' });
+    const input = page.getByLabel('Grievance or incident number', {exact:true});
     await input.fill('invalid');
     await page.getByRole('button', { name: 'Open workflow', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Enter a complaint or incident number');
@@ -47,7 +47,8 @@ test('workflow displays policy checks, department roles and required Addressal a
     } });
   });
   await page.goto((process.env.ADMIN_TEST_URL || 'http://127.0.0.1:5174') + '/public/telemetry/' + id);
-  await expect(page.getByRole('region', { name: 'Current system architecture' })).toContainText('Supervisor → Senior Officer');
+  await page.locator('details.telemetry-architecture summary').click();
+  await expect(page.locator('details.telemetry-architecture')).toContainText('Supervisor → Senior Officer');
   const graph = page.getByRole('region', { name: 'Grievance workflow' });
   await expect(graph.getByRole('button', { name: /Policy checks/ })).toBeVisible();
   await expect(graph.getByRole('button', { name: 'Duty Officer', exact: true })).toBeVisible();

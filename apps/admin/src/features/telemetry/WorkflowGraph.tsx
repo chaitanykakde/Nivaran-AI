@@ -97,7 +97,7 @@ export function WorkflowGraph({ activeStage, visited, flag, lane, revision, reop
   const laneWidth = Math.min(166, (width - 80) / 2)
   const nodes: DiagramNode[] = (Object.keys(nodesById) as NodeId[]).map(id => {
     const { stage, y } = nodesById[id]
-    const branch = id === 'planner' || id === 'officer'
+    const branch = id === 'planner' || id === 'officer' || id === 'approval'
     const matchesLane = id === 'planner' ? lane === 'AI' : lane === 'HUMAN'
     const nodeWidth = branch ? laneWidth : mainWidth
     const x = (width - nodeWidth) / 2 + (branch ? (laneWidth + 18) / 2 * (id === 'planner' ? -1 : 1) : 0)

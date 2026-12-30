@@ -62,8 +62,8 @@ export default function EvaluatorTelemetry() {
     setReplay({ id: selected, cursor: position, playing: false })
   }
   return <main className="telemetry-shell"><div className="telemetry-layout">
-    <TelemetryStrip recent={recent} context={entry?.context} selected={selected} following={following}
-      onFollow={follow} onSelect={select} status={currentReplay ? 'Replay' : selected ? status : 'Ready'} />
+    <TelemetryStrip context={entry?.context} following={following}
+      onFollow={follow} status={currentReplay ? 'Replay' : selected ? status : 'Ready'} />
     <form className="telemetry-search" aria-label="Find a workflow" onSubmit={event => {
       event.preventDefault()
       const value = query.trim().replace(/^#/, '').toUpperCase()
@@ -75,21 +75,21 @@ export default function EvaluatorTelemetry() {
       select(value)
     }}>
       <label htmlFor="telemetry-search">Grievance or incident number</label>
-      <div><input id="telemetry-search" value={query} maxLength={32} placeholder="GRV-2026-000076"
+      <div><input list="telemetry-published-cases" id="telemetry-search" value={query} maxLength={32} placeholder="GRV-2026-000076"
         aria-describedby="telemetry-search-help" aria-invalid={!!searchError}
         onChange={event => { setQuery(event.target.value); setSearchError('') }} />
         <button type="submit"><Search size={16} /> Open workflow</button></div>
+      <datalist id="telemetry-published-cases">{[...new Set(recent?.cases.flatMap(item => item.incident_id ? [item.id,item.incident_id] : [item.id]))].map(value => <option key={value} value={value} />)}</datalist>
       <small id="telemetry-search-help">Only cases published for public viewing are available here.</small>
       {searchError && <p role="alert" className="telemetry-error">{searchError}</p>}
     </form>
     {recentError && <p role="status" className="telemetry-error">{recentError}</p>}
     {error && <div role="alert" className="telemetry-error">{error} <button onClick={retry}>Retry</button></div>}
     {!selected && <p className="telemetry-empty" role="status">{recent ? 'No cases are published yet. The diagram below shows the available workflow; select a published case to see its actual progress.' : 'Loading published cases…'}</p>}
-    <section className="telemetry-architecture" aria-label="Current system architecture">
-      <article><h2>Policy-aware intake</h2><p>The selected guidelines control questions, department routing, deadlines, privacy and proof requirements.</p></article>
-      <article><h2>Officer responsibility</h2><p>Duty Officer → Supervisor → Senior Officer → Addressal Officer. Responsibility moves when a deadline is missed or an officer forwards the case.</p></article>
-      <article><h2>Safe resolution</h2><p>Agent 1 can answer from an eligible official notice. Field work goes through the completion Judge; visual passes need Addressal approval, then citizen confirmation.</p></article>
-    </section>
+    <details className="telemetry-architecture" aria-label="Current system architecture">
+      <summary>How this workflow works <span>Intake → policy checks → work → review → citizen</span></summary>
+      <p>Current guidelines set questions, routing, deadlines and privacy. Officer responsibility moves Duty Officer → Supervisor → Senior Officer → Addressal Officer when needed. Agent 1 may answer from an approved notice; field-work proof goes to the Judge, with Addressal approval for visual passes.</p>
+    </details>
     {!entry && <WorkflowGraph {...flow} confirmed={false} filterStage={filterStage} onFilter={filterByStage} />}
     {entry && <>
       {count > 0 && <div className="telemetry-replay" aria-label="Replay controls">

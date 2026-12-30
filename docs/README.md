@@ -19,3 +19,5 @@ Operating notes and design records for Nivaran AI Part 1.
 | [SOURCE_CHANNELS_AND_PUBLIC_UI.md](SOURCE_CHANNELS_AND_PUBLIC_UI.md) | Automatic source tags, reply defaults, public search, themed editor and adapter activation |
 
 Keep architecture PDFs in `architecture/` when they exist. New decisions go in `adr/` with the next unused number.
+
+Current outstanding work: [REMAINING_TASKS.md](REMAINING_TASKS.md).

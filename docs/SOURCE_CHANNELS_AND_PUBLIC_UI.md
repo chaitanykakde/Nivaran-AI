@@ -67,3 +67,30 @@ external adapter has been restarted or activated.
 
 See [current workflow](CURRENT_SYSTEM_WORKFLOW.md) and
 [SLA/speed release](SLA_SPEED_RELEASE.md) for related behavior and verification.
+
+## Verified cloud activation
+
+Backend and all eight workers serve source-aware release `bca4ef0`. Its exact
+image passed deterministic policy/source/SLA/workflow gates, and its full
+real-model batch passed all scenarios with 20 successful provider calls. Actual
+public WEB intake returned in about 4.57 seconds with C003 and reply=portal,
+asking for recurring status rather than submission source. The updated deployed
+MCP service reached the public API, saved MCP on a synthetic anonymous draft and
+returned in about 3.03 seconds without filing it. CloudFront's MCP route now uses
+the new adapter; unauthenticated /mcp returns 401 and OAuth discovery returns 200.
+Interactive citizen OAuth login was not exercised by that service-level check.
+
+Email/Telegram source files are installed at the running services' paths, but
+the existing polling processes were not restarted during active sessions. The
+new voice adapter candidate image was built without restarting the active
+in-memory bridge. Those activation steps remain explicitly listed in
+[remaining tasks](REMAINING_TASKS.md).
+
+Final compact-interface pass: all 44 React browser tests passed again, and both
+production builds passed. The duplicate top case picker was removed; the single
+search includes published-case suggestions. The architecture guide is collapsed
+by default. Landing filing actions are grouped and the intake welcome prompt is
+subordinate to the page heading. The second public rollout sample recorded
+449 successful requests out of 450 over about 1,087 seconds; one officer-site
+connection attempt failed, followed by successful reads. No backend downtime
+was observed by those samples, but uninterrupted availability is not proven.

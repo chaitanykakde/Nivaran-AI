@@ -17,10 +17,10 @@
 .telemetry-search > div { display: flex; gap: 10px; flex-wrap: wrap; }
 .telemetry-search input { flex: 1 1 220px; width: 100%; min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid var(--telemetry-line); border-radius: 8px; color: var(--telemetry-ink); background: white; }
 .telemetry-search small { display: block; margin-top: 8px; color: var(--telemetry-muted); }
-.telemetry-architecture { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-bottom: 20px; }
-.telemetry-architecture article { min-width: 0; padding: 16px; border: 1px solid var(--telemetry-line); border-radius: 12px; background: var(--telemetry-surface); }
-.telemetry-architecture h2 { font-size: 15px; margin: 0 0 6px; }
-.telemetry-architecture p { font-size: 13px; color: var(--telemetry-muted); margin: 0; line-height: 1.6; }
+.telemetry-architecture { margin: 0 0 16px; padding: 10px 14px; background: var(--telemetry-soft); border: 1px solid var(--telemetry-line); border-radius: 9px; font-size: 13px; }
+.telemetry-architecture summary { cursor: pointer; font-weight: 650; }
+.telemetry-architecture summary span { display: inline-block; margin-left: 12px; color: var(--telemetry-muted); font-weight: 400; }
+.telemetry-architecture p { margin: 10px 0 0; color: var(--telemetry-muted); line-height: 1.6; }
 .telemetry-page-header, .telemetry-brand, .telemetry-controls, .telemetry-replay, .telemetry-filters { display: flex; align-items: center; gap: 12px; }
 .telemetry-page-header { justify-content: space-between; flex-wrap: wrap; padding: 0 0 20px; }
 .telemetry-brand { flex: 0 0 auto; gap: 11px; }

@@ -201,11 +201,12 @@ export default function Landing({
           </h1>
           <p className="hero-description">
             {c(
-              "Report a civic problem in your neighbourhood. Share its location and photos, review your details, and follow the department’s response — all in one place.",
+              "Report a civic problem in your neighbourhood. Share where it happened, add optional photos, and review your details before you submit.",
               "अपने मोहल्ले की समस्या बताएँ। स्थान और तस्वीरें जोड़ें, विवरण जाँचें और विभाग की कार्रवाई की प्रगति देखें।",
               "आपल्या परिसरातील समस्या कळवा. ठिकाण व फोटो जोडा, तपशील तपासा आणि विभागाच्या कार्यवाहीची प्रगती पाहा.",
             )}
           </p>
+          <div className="hero-actions">
           <Link className="button gold" to="/signin">
             <ArrowRight size={19} />
             {t("signIn")} · {t("file")}
@@ -214,6 +215,7 @@ export default function Landing({
             <ShieldCheck size={19} />
             {t("anonymous")}
           </button>
+          </div>
           <small>
             {c(
               "No account needed for anonymous reports. Save your receipt to track progress.",
