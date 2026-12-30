@@ -94,3 +94,10 @@ subordinate to the page heading. The second public rollout sample recorded
 449 successful requests out of 450 over about 1,087 seconds; one officer-site
 connection attempt failed, followed by successful reads. No backend downtime
 was observed by those samples, but uninterrupted availability is not proven.
+
+Final published-interface verification: frontend commit `de38acd` was published
+to both CloudFront sites; both distributions reported Deployed. A real browser
+confirmed one graph search, no duplicate picker, a collapsed architecture guide,
+mobile layout, grouped landing actions and the citizen public-log link. The
+public API returned 200 and build `bca4ef03b302309bd25a38f3c29ce6d0cea045f1`.
+UI-only commits do not require replacing the already verified backend image.
