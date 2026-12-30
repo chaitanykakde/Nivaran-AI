@@ -11,10 +11,16 @@ original = LiveGoalLLM.complete
 
 def measured(self, *args, **kwargs):
     began = time.perf_counter()
-    record = {"stage": "intake", "passed": False}
+    record = {
+        "stage": "intake",
+        "passed": False,
+        "prompt_characters": len(args[0]) if args else 0,
+    }
     try:
         result = original(self, *args, **kwargs)
-        record.update(passed=True, model=self.model)
+        record.update(
+            passed=True, model=self.model, tool_calls=len(result.get("tool_calls", []))
+        )
         return result
     finally:
         record["milliseconds"] = round((time.perf_counter() - began) * 1000, 2)

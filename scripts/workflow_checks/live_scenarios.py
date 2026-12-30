@@ -33,7 +33,21 @@ def observe_models(lab):
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
             )
+            if stage == "planner":
+                data["notice_candidates"] = (
+                    len(args[1].get("official_notices", [])) if len(args) > 1 else None
+                )
+                data["disposition"] = [item.tool for item in result.tool_calls]
+                data["reason_code"] = result.reason_code
             return result, usage
+        except Exception as exc:
+            data["error_type"] = type(exc).__name__
+            if hasattr(exc, "errors"):
+                data["validation_fields"] = [
+                    {"path": ".".join(map(str, e["loc"])), "type": e["type"]}
+                    for e in exc.errors(include_input=False, include_url=False)
+                ]
+            raise
         finally:
             data["milliseconds"] = round((time.perf_counter() - began) * 1000, 2)
             record(lab, data)
@@ -51,6 +65,8 @@ def read_case(lab, gid):
 
 def run_live_workflows(lab):
     observe_models(lab)
+    from .cloud_scenarios import dynamic_questions
+
     # A real intake conversation under V2, then deterministic V3/V4 reevaluation.
     staged = upload(lab, "V2")
     lab.call(
@@ -59,6 +75,7 @@ def run_live_workflows(lab):
         headers=lab.admin,
         json={"checksum": staged["checksum"], "expected_active_version": None},
     )
+    dynamic_questions(lab, "V2")
     road = start(
         lab,
         "I want to file a new civic complaint. A large pothole on the public road at Municipal School main entrance in Nanded taluka is damaging vehicles.",
@@ -96,6 +113,7 @@ def run_live_workflows(lab):
             json={"receipt_token": receipt["receipt_token"], "policy_answers": answers},
         )
         assert not status["field_errors"]
+        dynamic_questions(lab, version)
     lab.check(
         "Real LLM intake under V2; existing complaint SLA/questions updated under V3/V4 with zero activation model calls",
         grievance_id=gid,

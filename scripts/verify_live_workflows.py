@@ -8,6 +8,7 @@ import argparse
 import os
 from pathlib import Path
 
+from workflow_checks.cloud_scenarios import notice_workflows
 from workflow_checks.environment import LocalWorkflowLab
 from workflow_checks.live_scenarios import run_live_workflows
 
@@ -16,6 +17,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database-url", default=None)
     parser.add_argument("--remote-disposable-schema", action="store_true")
+    parser.add_argument(
+        "--notice-only",
+        action="store_true",
+        help="Run only the uploaded-notice live scenarios under V4",
+    )
     parser.add_argument("--output", type=Path, default=Path(".local/live-workflows"))
     args = parser.parse_args()
     dsn = args.database_url or os.getenv("DATABASE_URL")
@@ -28,7 +34,28 @@ def main():
         browser=False,
         live_models=True,
     ) as lab:
-        run_live_workflows(lab)
+        if args.notice_only:
+            from workflow_checks.scenarios import upload
+
+            previous = None
+            for version in ["V2", "V3", "V4"]:
+                checked = upload(lab, version)
+                lab.call(
+                    "POST",
+                    f"/api/officer/policies/{version}/activate",
+                    headers=lab.admin,
+                    json={
+                        "checksum": checked["checksum"],
+                        "expected_active_version": previous,
+                    },
+                )
+                previous = version
+            from workflow_checks.live_scenarios import observe_models
+
+            observe_models(lab)
+        else:
+            run_live_workflows(lab)
+        notice_workflows(lab)
         lab.report()
     print(
         "Live workflows passed; isolated schema removed. No live citizen cases created."
