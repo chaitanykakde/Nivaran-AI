@@ -31,6 +31,11 @@ echo 'Checking image in a disposable database schema.'
 docker run --rm --env-file "$ROOT/.env" -e PGBOUNCER=0 -e NIVARAN_ALLOW_RELEASE_VERIFY=1 \
   "$IMAGE" python scripts/verify_release_image.py
 
+echo 'Checking HTTP policy shifts and real worker workflows in a disposable schema; live models disabled.'
+docker run --rm --env-file "$ROOT/.env" -e PGBOUNCER=0 -e NIVARAN_ALLOW_REMOTE_ACCEPTANCE=1 \
+  "$IMAGE" python scripts/verify_policy_workflows.py --remote-disposable-schema --skip-browser \
+  --output /tmp/nivaran-release-acceptance
+
 COMPOSE=(docker compose -f "$BASE" -f "$OVERRIDE" --profile incident-agents)
 echo 'Pausing application workers for the schema and policy transition.'
 "${COMPOSE[@]}" stop api worker routing outbox reembed sla resolution planner judge

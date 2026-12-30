@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from .verification import Confidence, Contract
+from .policy import CategoryId, DepartmentId
 
 NoticeType = Literal["OUTAGE_NOTICE", "SCHEDULE_ROUTINE", "POLICY_CHANGE", "FRAUD_ALERT"]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -31,8 +32,8 @@ def official_url(value: str) -> bool:
 class NoticeSummary(Contract):
     is_citizen_relevant: bool
     notice_type: NoticeType | None = None
-    department_ids: list[Annotated[str, Field(pattern=r"^D0(?:0[1-9]|1[0-9]|20)$")]] = Field(default_factory=list, max_length=20)
-    category_ids: list[Annotated[str, Field(pattern=r"^C0(?:0[1-9]|[12][0-9]|30)$")]] = Field(default_factory=list, max_length=30)
+    department_ids: list[DepartmentId] = Field(default_factory=list, max_length=28)
+    category_ids: list[CategoryId] = Field(default_factory=list, max_length=60)
     taluka_scope: list[Annotated[str, Field(pattern=r"^(ALL|T0(?:0[1-9]|1[0-6]))$")]] = Field(default_factory=list, max_length=16)
     title: ShortText
     summary_en: Summary | None = None
