@@ -101,6 +101,7 @@ Use `flutter test` in `apps/mobile` and `npm run build` in `apps/admin`. The [ba
 
 | I want to… | Start here |
 | --- | --- |
+| See what changed in the latest release | [December 30–31 release notes](docs/README-2026-12-30-31.md) |
 | Understand the full case lifecycle and role boundaries | [Component workflow and review scenarios](docs/COMPONENT_WORKFLOW_PLAN.md) |
 | Understand the officer portal and assignment model | [Officer console architecture](docs/ADMIN_DASHBOARD_ARCHITECTURE.md) |
 | Integrate with the system | [API integration](docs/API_INTEGRATION.md) · [Intake API notes](docs/api/README.md) |
