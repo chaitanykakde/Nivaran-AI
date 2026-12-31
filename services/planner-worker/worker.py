@@ -44,6 +44,7 @@ def run_once(*, fixture=None):
             """SELECT submitted_at,scrubbed_summary,intake_confidence,category_id,responsible_department_id,secondary_category_ids,precedent_ids,
                       taluka_id, sensitive OR identity_hiding OR is_compound OR disputed_at IS NOT NULL AS notice_blocked,
                       COALESCE(NULLIF(complaint_text, ''), scrubbed_summary) AS notice_question,
+                      ext_metadata->>'addressal_planner_department' AS addressal_planner_department,
                       priority,broad_location_taluka,broad_location_locality,address,nearby_landmark,
                       latitude IS NOT NULL AND longitude IS NOT NULL AS has_gps_pin
                FROM grievances WHERE incident_id=%s AND NOT is_historical ORDER BY grievance_id LIMIT 20""",
@@ -62,6 +63,15 @@ def run_once(*, fixture=None):
         effective = effective_catalog(db,members)
         if effective is not None:
             catalog=effective
+        if len(members) == 1:
+            member = members[0]
+            if member.get("addressal_planner_department") == member["responsible_department_id"]:
+                corrected = db.execute(
+                    "SELECT department_id,department_name FROM department_directory WHERE department_id=%s",
+                    (member["responsible_department_id"],),
+                ).fetchone()
+                if corrected:
+                    catalog = [{**row, **corrected} for row in catalog if row["category_id"] == member["category_id"]][:1]
         incident_context = db.execute(
             "SELECT enrichment_snapshot,recurrence_count,sla_deadline::text FROM incidents WHERE incident_id=%s",
             (event.incident_id,),
@@ -99,6 +109,7 @@ def run_once(*, fixture=None):
         for member in members:
             member.pop("notice_question")
             member.pop("notice_blocked")
+            member.pop("addressal_planner_department", None)
         if incident_context:
             incident_context["enrichment_snapshot"] = snapshot
         # URLs are delivered from database evidence after execution, never through the model.

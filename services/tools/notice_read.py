@@ -22,7 +22,7 @@ WHERE s.enabled AND n.status='ACTIVE' AND n.effective_from<=now() AND n.valid_un
   AND NOT EXISTS (SELECT 1 FROM official_dept_notices next
                   WHERE next.source_id=n.source_id AND next.item_key=n.item_key
                     AND next.revision>n.revision AND next.status IN ('PENDING_REVIEW','NEEDS_MANUAL_SUMMARY','REVOKED'))
-  AND n.department_ids @> ARRAY[%s]::text[] AND n.category_ids @> ARRAY[%s]::text[]
+  AND n.department_ids @> ARRAY[%s]::text[]
   AND n.taluka_scope && ARRAY[%s,'ALL']::text[]
   AND {NOTICE_TOPIC_MATCH}
 ORDER BY (cardinality(n.match_terms)>0) DESC,(n.taluka_scope @> ARRAY[%s]::text[]) DESC,n.effective_from DESC,n.notice_id
@@ -51,7 +51,7 @@ def read_official_notices(department, category, taluka, question="", *, fresh=Fa
         with connect() as db:
             db.row_factory = dict_row
             db.execute("SET LOCAL statement_timeout='150ms'")
-            rows = db.execute(_NOTICE_SQL, (*key, taluka)).fetchall()
+            rows = db.execute(_NOTICE_SQL, (department, taluka, question, taluka)).fetchall()
     except Exception:
         return []
     if fresh:

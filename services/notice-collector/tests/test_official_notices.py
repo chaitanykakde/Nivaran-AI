@@ -108,7 +108,7 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
     summary = {
         "is_citizen_relevant": True, "confidence": 1, "title": f"Synthetic lighting schedule {suffix[:8]}",
         "notice_type": "OUTAGE_NOTICE", "summary_en": "A synthetic test of lighting maintenance.",
-        "department_ids": ["D005"], "category_ids": ["C009"], "taluka_scope": ["T015"],
+        "department_ids": ["D005"], "taluka_scope": ["T015"],
         "effective_from": day, "valid_until": day, "citizen_next_steps": ["Check the schedule."],
     }
     payload = {
@@ -205,6 +205,88 @@ def case(db, category="C004", department="D002", *, text="When is the published 
     db.execute("INSERT INTO receipt_tokens(grievance_id,token_hash,expires_at) VALUES (%s,%s,now()+interval '1 day')",
                (gid,hash_token(receipt)))
     return gid,receipt,incident
+
+
+def test_addressal_retry_matches_category_free_outage_notice(db, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from guards.officer_auth import OfficerPrincipal, issue_token
+    from routers.incident_desks import router as desks
+    from routers.official_notices import router as notices
+
+    monkeypatch.setenv("OFFICER_JWT_SECRET", "local-notice-retry-fixture")
+    monkeypatch.setenv("NIVARAN_INCIDENT_DESKS", "1")
+    monkeypatch.setenv("NIVARAN_AGENT_WORKFLOW", "1")
+    monkeypatch.setenv("NIVARAN_POLICY_RUNTIME", "0")
+    app = FastAPI()
+    app.include_router(desks)
+    app.include_router(notices)
+
+    def headers(role, dept=None):
+        return {"Authorization": "Bearer " + issue_token(OfficerPrincipal(
+            "notice-retry-fixture", "notice-retry-fixture", role, dept, None, False,
+        ))}
+
+    marker = f"fixture{uuid4().hex[:8]} outage"
+    question = f"When will electricity return during the scheduled {marker} in Nanded?"
+    gid, _, i = case(db, "C015", "D007", text=question)
+    db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE' WHERE incident_id=%s", (i["incident_id"],))
+    db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',broad_location_taluka='Nanded' WHERE grievance_id=%s", (gid,))
+    db.commit()
+    day = datetime.now(IST).date().isoformat()
+    with TestClient(app) as client:
+        published = client.post("/api/officer/official-notices/department", headers=headers("OFFICER", "D005"), json={
+            "source_url": f"https://www.mahadiscom.in/fixture/{uuid4().hex}", "match_terms": [marker],
+            "summary": {
+                "title": f"Synthetic {marker}", "summary_en": "Power is scheduled to return at 4 p.m.",
+                "notice_type": "OUTAGE_NOTICE", "department_ids": ["D005"], "taluka_scope": ["T015"],
+                "effective_from": day, "valid_until": day, "citizen_next_steps": ["Check after 4 p.m."],
+                "is_citizen_relevant": True, "confidence": 1,
+            },
+        })
+        assert published.status_code == 201, published.text
+        notice_id = published.json()["notice_id"]
+        path = f"/api/officer/incidents/{i['incident_code']}/rerun-planner"
+        payload = {"department_id": "D005", "reason": "Correct the department for the outage enquiry"}
+        assert client.post(path, headers=headers("OFFICER", "D005"), json=payload).status_code == 403
+        queued = client.post(path, headers=headers("RESOLVING_OFFICER"), json=payload)
+        assert queued.status_code == 202, queued.text
+        assert client.post(path, headers=headers("RESOLVING_OFFICER"), json=payload).status_code == 409
+
+    spec = importlib.util.spec_from_file_location("notice_retry_planner", ROOT / "services/planner-worker/worker.py")
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    original_claim = worker.claim
+    monkeypatch.setattr(worker, "claim", lambda conn, kind: original_claim(conn, kind, aggregate_id=str(i["incident_id"])))
+    original_plan = worker.plan
+
+    def plan_with_checks(context, *, fixture):
+        assert context["members"][0]["responsible_department_id"] == "D005"
+        assert context["department_ids"] == ["D005"]
+        assert notice_id in {n["notice_id"] for n in context["official_notices"]}
+        return original_plan(context, fixture=fixture)
+
+    monkeypatch.setattr(worker, "plan", plan_with_checks)
+    fixture = {
+        "plan_summary": "Answer from the published outage notice", "confidence": .99, "reason_code": "NOTICE_CANDIDATE",
+        "tool_calls": [{"tool": "resolve_with_official_notice", "notice_ids": [notice_id],
+                        "resolution_text": "Expected restoration at 4 p.m.", "citizen_next_steps": ["Check after 4 p.m."]}],
+        "verification_brief": None,
+    }
+    assert worker.run_once(fixture=fixture)
+    state = db.execute("SELECT status,responsible_department_id FROM grievances WHERE grievance_id=%s", (gid,)).fetchone()
+    assert state == {"status": "RESOLVED_PENDING_ACK", "responsible_department_id": "D005"}
+    assert not notice_read.read_official_notices("D005", "C015", "T001", question, fresh=True)
+    citation = db.execute(
+        "SELECT citations->0->>'notice_id' AS notice_id FROM official_notice_resolutions WHERE grievance_id=%s", (gid,),
+    ).fetchone()["notice_id"]
+    assert citation == notice_id
+
+    _, _, physical = case(db, "C009", "D005", text=f"Power is still off after the published {marker}. When will it return?")
+    action = NoticeResolution.model_validate(fixture["tool_calls"][0])
+    assert resolve_notice(db, physical, action, .99, {
+        "official_notices": [{"notice_id": notice_id, "revision": 1}],
+    }) == "NOTICE_PHYSICAL_WORK_REQUIRED"
 
 
 def action_and_context(db):
@@ -332,7 +414,7 @@ def test_lookup_warm_latency(db):
     sql=[]
     for _ in range(100):
         start=perf_counter()
-        assert db.execute(_NOTICE_SQL,("D002","C004","T015","","T015")).fetchone()
+        assert db.execute(_NOTICE_SQL,("D002","T015","","T015")).fetchone()
         sql.append((perf_counter()-start)*1000)
     print(f"Planner warm indexed SQL p95: {sorted(sql)[94]:.4f} ms (100 samples)")
 

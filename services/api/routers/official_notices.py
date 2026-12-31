@@ -53,7 +53,7 @@ def notice_scope(db, data, source, *, department_id=None, taluka_id=None, depart
     ).fetchall()
     if ((not source["enabled"] and not department_publication) or not data.is_citizen_relevant or not data.notice_type or not data.summary_en
             or not departments or not scope or not start or not end or end <= datetime.now(timezone.utc)
-            or ("ALL" in scope and len(scope) != 1) or not catalog
+            or ("ALL" in scope and len(scope) != 1)
             or len(catalog) != len(set(data.category_ids))
             or any(row["responsible_department_id"] not in departments for row in catalog)
             or (source["source_kind"] != "UPLOAD" and not departments <= set(source["allowed_departments"]))
@@ -104,7 +104,7 @@ def list_notices(p: Principal):
 class DepartmentNotice(Contract):
     summary: NoticeSummary
     source_url: Annotated[str, Field(max_length=2048)] | None = None
-    match_terms: list[ShortText] = Field(min_length=1, max_length=12)
+    match_terms: list[ShortText] = Field(default_factory=list, max_length=12)
 
 
 def require_department_publisher(principal):

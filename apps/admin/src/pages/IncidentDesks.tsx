@@ -757,6 +757,11 @@ function IncidentWorkspace() {
           : <p className="desk-muted">The department returned this case without a photo.</p>}
       </section>}
       <Evidence data={data} token={token}/>
+      {centralReview && !i.protected && !i.disputed && data.orders.length === 0 && i.receipts.length === 1 &&
+        ['OPEN','IN_REVIEW'].includes(i.status) && <button onClick={()=>action('rerun-planner','Correct department and rerun Agent 1','Send to Agent 1',<>
+          {deptField()}
+          <TextField label="Reason for the department correction"/>
+        </>,f=>({department_id:str(f,'department'),reason:str(f,'note')}))}>Correct department and rerun Agent 1</button>}
       {centralReview && <button onClick={()=>action('triage','Triage incident','Save correction',<>
         <label className="desk-field">Taluka<select name="taluka"><option value="">Keep current</option>{talukas.map(t=><option key={t.taluka_id} value={t.taluka_id}>{t.taluka_name}</option>)}</select></label>
         <label className="desk-field">Category<select name="category"><option value="">Keep current</option>{categories.map(c=><option key={c.category_id} value={c.category_id}>{c.label}</option>)}</select></label>

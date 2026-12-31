@@ -57,6 +57,10 @@ class Triage(BaseModel):
     priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None
 
 
+class PlannerRetry(Reason):
+    department_id: str
+
+
 class Split(Reason):
     grievance_id: str
 
@@ -533,6 +537,50 @@ def triage(code: str, req: Triage, p: P):
         refresh_incident(db,i["incident_id"])
         desk.audit(db,i,p,"incident_triage",**req.model_dump(exclude_none=True))
         return {"updated":True}
+
+
+@router.post("/api/officer/incidents/{code}/rerun-planner", status_code=202)
+def rerun_planner(code: str, req: PlannerRetry, p: P):
+    from services.tools.policy import route
+
+    with _connect() as db:
+        i = desk.central_incident(db, code, p, write=True)
+        iid = i["incident_id"]
+        if (os.getenv("NIVARAN_AGENT_WORKFLOW") != "1"
+                or i["status"] not in {"OPEN", "IN_REVIEW"} or i["routing_lane"] != "HUMAN_QUEUE"
+                or desk.protected(db, i) or i["ai_taken_over_at"]):
+            raise HTTPException(409, "Only routine cases awaiting Addressal review can be sent back to Agent 1")
+        members = db.execute(
+            """SELECT grievance_id,status,disputed_at,dispute_count,is_compound FROM grievances
+               WHERE incident_id=%s AND NOT is_historical FOR UPDATE""", (iid,),
+        ).fetchall()
+        if (len(members) != 1 or members[0]["status"] not in {"SUBMITTED", "IN_REVIEW"}
+                or members[0]["disputed_at"] or members[0]["dispute_count"] or members[0]["is_compound"]
+                or desk.work_orders(db, iid, i["work_round"])):
+            raise HTTPException(409, "This case requires Addressal review or already has a work order")
+        if req.department_id == "D020" or not db.execute(
+            "SELECT 1 FROM department_directory WHERE department_id=%s", (req.department_id,),
+        ).fetchone():
+            raise HTTPException(422, "Select a service department")
+        corrected = db.execute(
+            """UPDATE incidents SET department_id=%s,workflow_version=workflow_version+1,
+                      updated_at=now() WHERE incident_id=%s RETURNING *""", (req.department_id, iid),
+        ).fetchone()
+        db.execute(
+            """UPDATE grievances SET responsible_department_id=%s, updated_at=now(),
+                      ext_metadata=jsonb_set(coalesce(ext_metadata,'{}'::jsonb),
+                                             '{addressal_planner_department}',to_jsonb(%s::text))
+               WHERE grievance_id=%s""", (req.department_id, req.department_id, members[0]["grievance_id"]),
+        )
+        # Re-use the current policy admission checks. A blocked route rolls back the correction and retry.
+        if not route(db, {**corrected, "routing_lane": "AI_LANE"}) or db.execute(
+            "SELECT routing_lane FROM incidents WHERE incident_id=%s", (iid,),
+        ).fetchone()["routing_lane"] != "AI_LANE":
+            raise HTTPException(409, "Current policy requires information or human review")
+        desk.audit(db, i, p, "incident_rerun_planner", previous_department_id=i["department_id"],
+                   department_id=req.department_id, reason=scrub_text(req.reason),
+                   workflow_version=corrected["workflow_version"])
+        return {"lane": "AI_LANE", "department_id": req.department_id}
 
 
 @router.post("/api/officer/incidents/{code}/dispatch")

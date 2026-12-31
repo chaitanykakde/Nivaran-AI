@@ -143,9 +143,8 @@ async function fillPublication(page: Page) {
   await page
     .getByLabel("Citizen next steps, one per line")
     .fill("Use the published supply hours.");
-  await page.getByRole("listbox", { name: /^Categories/ }).selectOption("C004");
   await page
-    .getByLabel("Matching phrases, separated by commas")
+    .getByLabel(/^Matching phrases/)
     .fill("water supply hours");
   await page.getByLabel("Effective date", { exact: true }).fill("2027-01-01");
   await page.getByLabel("Last valid date", { exact: true }).fill("2027-01-31");
@@ -163,8 +162,7 @@ for (const width of [1440, 390]) {
     await expect(
       page.getByRole("main").getByText("Nanded", { exact: true }),
     ).toBeVisible();
-    const choices = page.getByRole("listbox", { name: /^Categories/ });
-    await expect(choices.locator("option")).toHaveText(["Water supply"]);
+    await expect(page.getByRole("listbox", { name: /^Categories/ })).toHaveCount(0);
     await expect(page.getByRole("listbox", { name: /^Areas/ })).toHaveCount(0);
     await expect(
       page.getByText(/Category IDs|Taluka IDs|Department IDs/),
@@ -180,7 +178,6 @@ for (const width of [1440, 390]) {
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0].body.summary).toMatchObject({
       department_ids: ["D002"],
-      category_ids: ["C004"],
       taluka_scope: ["T015"],
     });
     expect(
@@ -229,18 +226,8 @@ for (const width of [1440, 390]) {
       ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Review", exact: true }).click();
-    await expect(
-      page.getByRole("listbox", { name: /^Categories/ }),
-    ).toHaveValues(["C004"]);
-    await page
-      .getByRole("listbox", { name: /^Departments/ })
-      .selectOption("D028");
-    const choices = page.getByRole("listbox", { name: /^Categories/ });
-    await expect(choices.locator("option")).toHaveText([
-      "New V4 public service",
-    ]);
-    await expect(choices).toHaveValues([]);
-    await choices.selectOption("C060");
+    await expect(page.getByRole("listbox", { name: /^Categories/ })).toHaveCount(0);
+    await page.getByRole("listbox", { name: /^Departments/ }).selectOption("D028");
     const areas = page.getByRole("listbox", { name: /^Areas/ });
     await areas.selectOption("ALL");
     await expect(areas).toHaveValues(["ALL"]);
@@ -260,7 +247,6 @@ for (const width of [1440, 390]) {
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0].body.summary).toMatchObject({
       department_ids: ["D028"],
-      category_ids: ["C060"],
       taluka_scope: ["T015", "T001"],
     });
     expect(

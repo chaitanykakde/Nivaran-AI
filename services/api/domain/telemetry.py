@@ -33,6 +33,7 @@ ACTIONS = {
     "judge.evidence_precheck": ("JUDGE", "Evidence checks requested a revised submission."),
     "judge.degraded": ("JUDGE", "Automated verification was unavailable. The work requires officer review."),
     "officer.incident_takeover": ("OPERATIONS", "An officer took ownership of the incident."),
+    "officer.incident_rerun_planner": ("POLICY", "Addressal confirmed the department and queued Agent 1 again."),
     "officer.work_order_in_progress": ("OPERATIONS", "The department started work."),
     "outbox.dispatched": ("OPERATIONS", "The outbox recorded a dispatch outcome."),
     "officer.atr_proof_uploaded": ("OPERATIONS", "The department submitted proof."),

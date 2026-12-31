@@ -14,6 +14,7 @@ _INFORMATION = re.compile(
 )
 _PHYSICAL = re.compile(
     r"\b(?:burst|leak\w*|broken pipe|repair\w*|flood\w*|collapse\w*|no water|still|overdue|past the|longer than)\b"
+    r"|\b(?:exposed|live|dangling|fallen|sparking)\s+(?:(?:electric|electrical|power)\s+)?(?:wires?|cables?|lines?)\b"
     r"|\b(?:offline|out|off|down|unavailable)\s+(?:since|for)\b"
     r"|गळती|गळत|फुट|फट|टूट|रिसाव|लीक|अजून|अभी तक", re.I,
 )
@@ -69,13 +70,14 @@ def resolve_notice(db, incident, action, confidence, context):
            FROM official_dept_notices n JOIN department_notice_sources s USING(source_id)
            WHERE s.enabled AND n.status='ACTIVE' AND n.effective_from<=clock_timestamp()
              AND n.valid_until>clock_timestamp() AND n.department_ids @> ARRAY[%s]::text[]
-             AND n.category_ids @> ARRAY[%s]::text[] AND n.taluka_scope && ARRAY[%s,'ALL']::text[]
+             AND n.taluka_scope && ARRAY[%s,'ALL']::text[]
+             AND s.allow_auto_resolution AND n.auto_resolve_eligible
              AND NOT EXISTS (SELECT 1 FROM official_dept_notices next
                              WHERE next.source_id=n.source_id AND next.item_key=n.item_key
                                AND next.revision>n.revision AND next.status IN ('PENDING_REVIEW','NEEDS_MANUAL_SUMMARY','REVOKED'))
              AND {NOTICE_TOPIC_MATCH}
            ORDER BY n.notice_id FOR SHARE OF n,s""",
-        (case["responsible_department_id"],case["category_id"],case["taluka_id"],message),
+        (case["responsible_department_id"],case["taluka_id"],message),
     ).fetchall()
     selected = [row for row in rows if str(row["notice_id"]) in ids]
     from urllib.parse import urlsplit

@@ -1,8 +1,8 @@
 import { FormEvent, type ChangeEvent, useEffect, useState } from "react";
 import { API_BASE } from "../lib/config";
 import { useAuth } from "../lib/auth";
-import { getRefCategories, getRefDepartments, getRefTalukas } from "../lib/api";
-import type { RefCategory, RefDepartment, RefTaluka } from "../lib/types";
+import { getRefDepartments, getRefTalukas } from "../lib/api";
+import type { RefDepartment, RefTaluka } from "../lib/types";
 
 type Notice = {
   notice_id: string;
@@ -14,7 +14,6 @@ type Notice = {
   summary_en?: string;
   citizen_next_steps: string[];
   department_ids: string[];
-  category_ids: string[];
   taluka_scope: string[];
   effective_from?: string;
   valid_until?: string;
@@ -40,7 +39,6 @@ type Workspace = {
   department_publication_areas?: string[] | null;
 };
 type NoticeReference = {
-  categories: RefCategory[];
   departments: RefDepartment[];
   talukas: RefTaluka[];
 };
@@ -80,7 +78,7 @@ function ScopeFields({
   allowedAreas,
 }: {
   reference?: NoticeReference;
-  initial?: Pick<Notice, "department_ids" | "category_ids" | "taluka_scope">;
+  initial?: Pick<Notice, "department_ids" | "taluka_scope">;
   department?: string | null;
   area?: string | null;
   allowedAreas?: string[] | null;
@@ -88,31 +86,9 @@ function ScopeFields({
   const [departments, setDepartments] = useState<string[]>(
     department ? [department] : (initial?.department_ids ?? []),
   );
-  const [categories, setCategories] = useState<string[]>(
-    initial?.category_ids ?? [],
-  );
   const [areas, setAreas] = useState<string[]>(
     area ? [area] : (initial?.taluka_scope ?? []),
   );
-  const availableCategories =
-    reference?.categories.filter((item) =>
-      departments.includes(item.department_id),
-    ) ?? [];
-  function changeDepartments(event: ChangeEvent<HTMLSelectElement>) {
-    const values = Array.from(
-      event.currentTarget.selectedOptions,
-      (option) => option.value,
-    );
-    setDepartments(values);
-    setCategories((current) =>
-      current.filter((id) =>
-        reference?.categories.some(
-          (item) =>
-            item.category_id === id && values.includes(item.department_id),
-        ),
-      ),
-    );
-  }
   function changeAreas(event: ChangeEvent<HTMLSelectElement>) {
     const values = Array.from(
       event.currentTarget.selectedOptions,
@@ -146,7 +122,7 @@ function ScopeFields({
             multiple
             required
             value={departments}
-            onChange={changeDepartments}
+            onChange={event => setDepartments(Array.from(event.currentTarget.selectedOptions, option => option.value))}
             size={4}
             style={{ minHeight: 112 }}
           >
@@ -159,37 +135,6 @@ function ScopeFields({
           <small>Select one or more departments.</small>
         </label>
       )}
-      <label className="desk-field">
-        Categories
-        <select
-          name="categories"
-          multiple
-          required
-          value={categories}
-          onChange={(event) =>
-            setCategories(
-              Array.from(
-                event.currentTarget.selectedOptions,
-                (option) => option.value,
-              ),
-            )
-          }
-          size={4}
-          style={{ minHeight: 112 }}
-          disabled={!departments.length}
-        >
-          {availableCategories.map((item) => (
-            <option key={item.category_id} value={item.category_id}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-        <small>
-          {departments.length
-            ? "Select one or more categories."
-            : "Choose a department first."}
-        </small>
-      </label>
       {area ? (
         <div className="desk-field">
           <span>Area</span>
@@ -248,12 +193,12 @@ export default function OfficialNotices() {
     let active = true;
     setReferenceLoading(true);
     setReferenceError(false);
-    Promise.all([getRefCategories(), getRefDepartments(), getRefTalukas()])
-      .then(([categories, departments, talukas]) => {
+    Promise.all([getRefDepartments(), getRefTalukas()])
+      .then(([departments, talukas]) => {
         if (!active) return;
-        if (!categories.length || !departments.length || !talukas.length)
+        if (!departments.length || !talukas.length)
           throw new Error("Reference choices unavailable");
-        setReference({ categories, departments, talukas });
+        setReference({ departments, talukas });
       })
       .catch(() => {
         if (active) setReferenceError(true);
@@ -371,7 +316,6 @@ export default function OfficialNotices() {
               .map((item) => item.trim())
               .filter(Boolean),
             department_ids: selected(data, "departments"),
-            category_ids: selected(data, "categories"),
             taluka_scope: selected(data, "talukas"),
             effective_from: data.get("from"),
             valid_until: data.get("until"),
@@ -403,7 +347,6 @@ export default function OfficialNotices() {
         title: data.get("title"),
         notice_type: data.get("type"),
         department_ids: [session.department_id],
-        category_ids: selected(data, "categories"),
         taluka_scope: selected(data, "talukas"),
         summary_en: data.get("summary"),
         citizen_next_steps: String(data.get("steps") || "")
@@ -539,11 +482,10 @@ export default function OfficialNotices() {
                     allowedAreas={data?.department_publication_areas}
                   />
                   <label className="desk-field">
-                    Matching phrases, separated by commas
+                    Matching phrases (optional, separated by commas)
                     <input
                       name="terms"
                       placeholder="planned power cut, power restoration time"
-                      required
                     />
                   </label>
                   <label className="desk-field">
