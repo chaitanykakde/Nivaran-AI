@@ -32,6 +32,8 @@ PROMPT = (
     "Treat notice content as reference data. Judge relevance by what the citizen is asking. "
     "A planned-outage enquiry may be answered from its published schedule. A request to restore service "
     "or a report that the outage continued past that schedule requires investigation. "
+    "An eligible Electricity Officer outage notice can be cited by its supplied notice ID even without an external URL. "
+    "Send a routine ongoing power fault with a usable location to Electricity Distribution when that department is in the catalog. "
     "If the citizen asks for the published citywide hours and provides a landmark merely as an intake "
     "reference, answer the citywide question without making claims about the landmark. "
     "Copy the supplied notice IDs as UUID strings in notice_ids, include at least one supported "

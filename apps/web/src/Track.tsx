@@ -731,7 +731,7 @@ export default function Track({ lang }: { lang: Lang }) {
                     <li key={step}>{step}</li>
                   ))}
                 </ul>
-                <a
+                {notice.source_url ? <a
                   href={notice.source_url}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -742,7 +742,7 @@ export default function Track({ lang }: { lang: Lang }) {
                     "आधिकारिक स्रोत खोलें",
                     "अधिकृत स्रोत उघडा",
                   )}
-                </a>
+                </a> : <small>{local(lang, "Department notice", "विभागीय सूचना", "विभागीय सूचना")} · {notice.notice_id}</small>}
               </section>
             ))}
           {before.length > 0 && (

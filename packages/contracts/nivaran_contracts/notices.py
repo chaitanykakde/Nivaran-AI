@@ -75,11 +75,11 @@ class VerifiedNotice(Contract):
     title: ShortText
     summary_en: Summary
     citizen_next_steps: list[ShortText]
-    source_url: str
+    source_url: str | None
 
     @field_validator("source_url")
     @classmethod
     def approved_url(cls, value):
-        if not official_url(value):
+        if value is not None and not official_url(value):
             raise ValueError("Expected an official HTTPS URL")
         return value

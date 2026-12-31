@@ -16,7 +16,7 @@ from domain.incident_desk import central, department
 from guards.officer_auth import OfficerPrincipal, require_officer, require_officer_write
 from nivaran_contracts.notices import ADVISORY_DEPARTMENTS, LOCKED_CATEGORIES, NoticeSummary, ShortText, official_url
 from nivaran_contracts.verification import Contract
-from services.tools.notice_read import invalidate_notice_cache
+from services.tools.notice_read import OFFICER_OUTAGE_AUTHORITY, invalidate_notice_cache
 from security import scrub_text
 from .officer import _connect
 
@@ -24,9 +24,9 @@ router = APIRouter(prefix="/api/officer/official-notices",tags=["official notice
 Principal = Annotated[OfficerPrincipal,Depends(require_officer)]
 UPLOAD_LIMIT = 5*1024*1024
 DEPARTMENT_OWNERSHIP = """
-    department_ids = ARRAY[%s]::text[]
-    AND starts_with(item_key, 'department:' || %s || ':')
-    AND (%s::text IS NULL OR taluka_scope = ARRAY[%s]::text[])
+    n.department_ids = ARRAY[%s]::text[]
+    AND starts_with(n.item_key, 'department:' || %s || ':')
+    AND (%s::text IS NULL OR n.taluka_scope = ARRAY[%s]::text[])
 """
 
 
@@ -74,20 +74,20 @@ def list_notices(p: Principal):
     else:
         access(p)
     with _connect() as db:
-        notices = db.execute(f"""SELECT notice_id,run_id,source_id,title,notice_type,summary_en,citizen_next_steps,
-                                    department_ids,category_ids,taluka_scope,effective_from,valid_until,source_url,
+        notices = db.execute(f"""SELECT n.notice_id,n.run_id,n.source_id,n.title,n.notice_type,n.summary_en,n.citizen_next_steps,
+                                    n.department_ids,n.category_ids,n.taluka_scope,n.effective_from,n.valid_until,n.source_url,
                                     (%s AND status='ACTIVE' AND valid_until>now()
                                         AND ({DEPARTMENT_OWNERSHIP})) AS can_delete,
-                                    match_terms, auto_resolve_eligible AND status='ACTIVE'
+                                    match_terms, (n.auto_resolve_eligible OR {OFFICER_OUTAGE_AUTHORITY}) AND status='ACTIVE'
                                         AND effective_from<=now() AND valid_until>now() AS auto_resolve_eligible,
                                     CASE WHEN status='ACTIVE' AND valid_until<=now() THEN 'EXPIRED'
                                          WHEN status='ACTIVE' AND effective_from>now() THEN 'SCHEDULED'
                                          ELSE status END AS status
-                             FROM official_dept_notices
-                             WHERE (NOT %s OR (department_ids @> ARRAY[%s]::text[]
+                             FROM official_dept_notices n JOIN department_notice_sources s USING(source_id)
+                             WHERE (NOT %s OR (n.department_ids @> ARRAY[%s]::text[]
                                     AND status IN ('ACTIVE','EXPIRED','REVOKED','SUPERSEDED')))
-                               AND (%s::text IS NULL OR taluka_scope && ARRAY[%s,'ALL']::text[])
-                             ORDER BY created_at DESC LIMIT 100""",
+                               AND (%s::text IS NULL OR n.taluka_scope && ARRAY[%s,'ALL']::text[])
+                             ORDER BY n.created_at DESC LIMIT 100""",
                              (scoped, p.department_id, p.department_id, p.taluka_scope, p.taluka_scope,
                               scoped, p.department_id, p.taluka_scope if scoped else None, p.taluka_scope)).fetchall()
         runs = [] if scoped else db.execute("""SELECT run_id,trigger,status,summary,created_at,finished_at,upload_body IS NOT NULL AS has_upload
@@ -143,7 +143,7 @@ def delete_department_notice(notice_id: UUID, p: Principal):
                       WHERE n.notice_id=%s FOR UPDATE OF s""", (notice_id,))
         notice = db.execute(
             f"""SELECT status,valid_until>now() AS current
-                FROM official_dept_notices WHERE notice_id=%s AND ({DEPARTMENT_OWNERSHIP}) FOR UPDATE""",
+                FROM official_dept_notices n WHERE notice_id=%s AND ({DEPARTMENT_OWNERSHIP}) FOR UPDATE""",
             (notice_id, p.department_id, p.department_id, p.taluka_scope, p.taluka_scope),
         ).fetchone()
         if not notice:
@@ -192,7 +192,7 @@ def publish_department_notice(request, p, body=None):
     key = f"department:{p.department_id}:{url or digest}"
     with _connect() as db:
         if not url:
-            # Keep officer announcements out of the collector and Agent 1 lookup.
+            # This source stays out of the collector. Agent 1 checks publication provenance.
             db.execute(
                 """INSERT INTO department_notice_sources
                    (source_id,issuer,department_ids,enabled,source_kind)
@@ -229,7 +229,10 @@ def publish_department_notice(request, p, body=None):
                VALUES ('UPLOAD',%s,'COMPLETE',now(),now(),%s,%s) RETURNING run_id""",
             (p.username,scrub_text(summary.title),body),
         ).fetchone()
-        eligible = bool(url and source["allow_auto_resolution"] and summary.citizen_next_steps
+        authority = source["allow_auto_resolution"] if url else (
+            p.department_id == "D005" and summary.notice_type == "OUTAGE_NOTICE"
+        )
+        eligible = bool(authority and summary.citizen_next_steps
                         and summary.notice_type != "FRAUD_ALERT"
                         and not ADVISORY_DEPARTMENTS.intersection(summary.department_ids)
                         and not LOCKED_CATEGORIES.intersection(summary.category_ids))

@@ -451,7 +451,7 @@ export default function OfficialNotices() {
                   <label className="desk-field">
                     Official notice link (optional)
                     <input name="source" type="url" />
-                    <small>Leave blank to publish without an AI citation.</small>
+                    <small>Electricity outage notices can answer matching schedule enquiries using the notice ID.</small>
                   </label>
                   <label className="desk-field">
                     Circular (optional)

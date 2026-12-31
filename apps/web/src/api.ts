@@ -87,7 +87,7 @@ export type CaseStatus = PolicyDraftMetadata & {
     title: string;
     summary_en: string;
     citizen_next_steps: string[];
-    source_url: string;
+    source_url: string | null;
   }[];
   resolution_attachments?: Attachment[];
   attachments?: Attachment[];

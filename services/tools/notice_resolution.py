@@ -3,7 +3,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from services.tools.notice_read import NOTICE_TOPIC_MATCH
+from services.tools.notice_read import NOTICE_TOPIC_MATCH, OFFICER_OUTAGE_AUTHORITY, scheduled_outage_enquiry
 
 from nivaran_contracts.notices import ADVISORY_DEPARTMENTS, LOCKED_CATEGORIES, VerifiedNotice, official_url
 
@@ -66,28 +66,29 @@ def resolve_notice(db, incident, action, confidence, context):
     revisions = {item["notice_id"]: item["revision"] for item in context.get("official_notices",[])}
     ids = [str(notice_id) for notice_id in action.notice_ids]
     rows = db.execute(
-        f"""SELECT n.*,s.source_kind,s.allow_auto_resolution,s.allowed_hosts
+        f"""SELECT n.*,s.source_kind,s.allow_auto_resolution,s.allowed_hosts,
+                   {OFFICER_OUTAGE_AUTHORITY} AS officer_outage_authority
            FROM official_dept_notices n JOIN department_notice_sources s USING(source_id)
-           WHERE s.enabled AND n.status='ACTIVE' AND n.effective_from<=clock_timestamp()
+           WHERE n.status='ACTIVE' AND n.effective_from<=clock_timestamp()
              AND n.valid_until>clock_timestamp() AND n.department_ids @> ARRAY[%s]::text[]
              AND n.taluka_scope && ARRAY[%s,'ALL']::text[]
-             AND s.allow_auto_resolution AND n.auto_resolve_eligible
              AND NOT EXISTS (SELECT 1 FROM official_dept_notices next
                              WHERE next.source_id=n.source_id AND next.item_key=n.item_key
                                AND next.revision>n.revision AND next.status IN ('PENDING_REVIEW','NEEDS_MANUAL_SUMMARY','REVOKED'))
-             AND {NOTICE_TOPIC_MATCH}
+             AND ((s.enabled AND s.allow_auto_resolution AND n.auto_resolve_eligible AND {NOTICE_TOPIC_MATCH})
+                  OR (%s AND {OFFICER_OUTAGE_AUTHORITY}))
            ORDER BY n.notice_id FOR SHARE OF n,s""",
-        (case["responsible_department_id"],case["taluka_id"],message),
+        (case["responsible_department_id"],case["taluka_id"],message,scheduled_outage_enquiry(message)),
     ).fetchall()
     selected = [row for row in rows if str(row["notice_id"]) in ids]
     from urllib.parse import urlsplit
     if len(selected) != len(ids) or any(
-        row["revision"] != revisions.get(str(row["notice_id"])) or not row["auto_resolve_eligible"]
-        or not row["allow_auto_resolution"] or row["notice_type"] == "FRAUD_ALERT"
+        row["revision"] != revisions.get(str(row["notice_id"])) or row["notice_type"] == "FRAUD_ALERT"
         or ADVISORY_DEPARTMENTS.intersection(row["department_ids"])
         or LOCKED_CATEGORIES.intersection(row["category_ids"])
-        or not row["source_url"] or not official_url(row["source_url"])
-        or urlsplit(row["source_url"]).hostname not in row["allowed_hosts"]
+        or (not row["officer_outage_authority"] and (
+            not row["source_url"] or not official_url(row["source_url"])
+            or urlsplit(row["source_url"]).hostname not in row["allowed_hosts"]))
         for row in selected
     ):
         return review("NOTICE_EVIDENCE_UNAVAILABLE")

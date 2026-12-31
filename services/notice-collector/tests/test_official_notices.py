@@ -130,12 +130,15 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
         unlinked = {"summary": summary, "match_terms": [match]}
         response = client.post(base + "/department", headers=electricity, json=unlinked)
         assert response.status_code == 201, response.text
-        assert response.json()["status"] == "ACTIVE" and not response.json()["auto_resolve_eligible"]
+        assert response.json()["status"] == "ACTIVE" and response.json()["auto_resolve_eligible"]
         unlinked_id = response.json()["notice_id"]
         assert client.post(base + "/department", headers=electricity,
                            json={**unlinked, "source_url": " "}).json()["notice_id"] == unlinked_id
         assert unlinked_id not in {item["notice_id"] for item in notice_read.read_official_notices(
             "D005", "C009", "T015", f"When is the {match}?", fresh=True,
+        )}
+        assert unlinked_id in {item["notice_id"] for item in notice_read.read_official_notices(
+            "D005", "C009", "T015", "When will power return during the scheduled outage?", fresh=True,
         )}
 
         uploaded = client.post(base + "/uploads", headers=central, data={"title": "Synthetic central circular"},
@@ -185,6 +188,10 @@ def test_department_publishes_and_sees_addressal_approved_notices(db, monkeypatc
                WHERE action='notice.department_revoke' AND metadata->>'notice_id'=%s""",
             (published["notice_id"],),
         ).fetchone()["count"] == 1
+        assert client.delete(f"{base}/department/{unlinked_id}", headers=electricity).status_code == 200
+        assert unlinked_id not in {item["notice_id"] for item in notice_read.read_official_notices(
+            "D005", "C009", "T015", "When will power return during the scheduled outage?", fresh=True,
+        )}
 
 
 def case(db, category="C004", department="D002", *, text="When is the published water rationing schedule in Nanded taluka?", sensitive=False):
@@ -240,7 +247,6 @@ def test_addressal_retry_matches_category_free_outage_notice(db, monkeypatch):
     day = datetime.now(IST).date().isoformat()
     with TestClient(app) as client:
         published = client.post("/api/officer/official-notices/department", headers=headers("OFFICER", "D005"), json={
-            "source_url": f"https://www.mahadiscom.in/fixture/{uuid4().hex}", "match_terms": [marker],
             "summary": {
                 "title": f"Synthetic {marker}", "summary_en": "Power is scheduled to return at 4 p.m.",
                 "notice_type": "OUTAGE_NOTICE", "department_ids": ["D005"], "taluka_scope": ["T015"],
@@ -249,6 +255,7 @@ def test_addressal_retry_matches_category_free_outage_notice(db, monkeypatch):
             },
         })
         assert published.status_code == 201, published.text
+        assert published.json()["auto_resolve_eligible"]
         notice_id = published.json()["notice_id"]
         path = f"/api/officer/incidents/{i['incident_code']}/rerun-planner"
         payload = {"department_id": "D005", "reason": "Correct the department for the outage enquiry"}
@@ -287,15 +294,18 @@ def test_addressal_retry_matches_category_free_outage_notice(db, monkeypatch):
     assert [row["brief_version"] for row in versions] == [1, 2]
     assert not notice_read.read_official_notices("D005", "C015", "T001", question, fresh=True)
     citation = db.execute(
-        "SELECT citations->0->>'notice_id' AS notice_id FROM official_notice_resolutions WHERE grievance_id=%s", (gid,),
-    ).fetchone()["notice_id"]
-    assert citation == notice_id
+        "SELECT citations->0 AS citation FROM official_notice_resolutions WHERE grievance_id=%s", (gid,),
+    ).fetchone()["citation"]
+    assert citation["notice_id"] == notice_id and citation["source_url"] is None
 
     _, _, physical = case(db, "C009", "D005", text=f"Power is still off after the published {marker}. When will it return?")
     action = NoticeResolution.model_validate(fixture["tool_calls"][0])
     assert resolve_notice(db, physical, action, .99, {
         "official_notices": [{"notice_id": notice_id, "revision": 1}],
     }) == "NOTICE_PHYSICAL_WORK_REQUIRED"
+    with TestClient(app) as client:
+        assert client.delete(f"/api/officer/official-notices/department/{notice_id}",
+                             headers=headers("OFFICER", "D005")).status_code == 200
 
 
 def action_and_context(db):
@@ -423,7 +433,7 @@ def test_lookup_warm_latency(db):
     sql=[]
     for _ in range(100):
         start=perf_counter()
-        assert db.execute(_NOTICE_SQL,("D002","T015","","T015")).fetchone()
+        assert db.execute(_NOTICE_SQL,("D002","T015","",False,"T015")).fetchone()
         sql.append((perf_counter()-start)*1000)
     print(f"Planner warm indexed SQL p95: {sorted(sql)[94]:.4f} ms (100 samples)")
 

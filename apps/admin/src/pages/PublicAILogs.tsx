@@ -9,7 +9,7 @@ type Case = {
   created_at: string | null; category_name: string | null; taluka_name: string | null; is_privacy_shielded: boolean; total_pipeline_ms: number | null
 }
 type Trace = { grievance: Case; stages: {name:string; [key:string]:unknown}[];
-  official_notices?: {notice_id:string; revision:number; title:string; source_url:string}[];
+  official_notices?: {notice_id:string; revision:number; title:string; source_url:string | null}[];
   audit: {actor_type:string; action:string; stage:string; agent_explanation?:string[]; rationale?:string; proposed_action?:string; intake_decision?:string; intake_reply?:string; model?:string; confidence?:number; created_at:string}[];
   sla_alerts: {tier:string}[]; judge_decisions: {verdict:string|null;reason_code:string; confidence:number|null;verification_attempts:number;explanation:string}[]; planner_summary:string; work_orders:{department_id:string;status:string;proof_required:boolean;depends_on:string[]}[]; advisory:string }
 const readable = (text:unknown) => typeof text === 'string' && text ? text.replace(/_/g,' ') : 'Not recorded'
@@ -69,7 +69,8 @@ export default function PublicAILogs(){
           {!!trace.data.official_notices?.length && <article className="desk-card">
             <h2>Verified notice citations</h2>
             {trace.data.official_notices.map(notice => <p key={notice.notice_id}>
-              <a href={notice.source_url} target="_blank" rel="noopener noreferrer">{notice.title}</a> · Revision {notice.revision}
+              {notice.source_url ? <a href={notice.source_url} target="_blank" rel="noopener noreferrer">{notice.title}</a>
+                : <>{notice.title} · Department notice {notice.notice_id}</>} · Revision {notice.revision}
             </p>)}
           </article>}
           {trace.data.stages.map(stage=><article className="desk-card" key={stage.name}><h2>{stage.name}</h2>

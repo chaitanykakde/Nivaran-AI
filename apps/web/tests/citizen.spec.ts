@@ -19,6 +19,8 @@ async function fixtures(page: Page) {
     missingLocation: false,
     locationReview: false,
     stages: null as any[] | null,
+    officialNotices: [] as { notice_id: string; revision: number; title: string; summary_en: string;
+      citizen_next_steps: string[]; source_url: string | null }[],
   };
   await page.addInitScript(() => {
     (window as any).__speechStarts = 0;
@@ -201,6 +203,7 @@ async function fixtures(page: Page) {
         scrubbed_summary: "Water leak repaired",
         responsible_department_id: "D002",
         resolution_text: "Repair completed.",
+        official_notices: state.officialNotices,
         resolution_photos: [
           { id: "proof-1", preview_url: "/api/attachments/proof-1" },
         ],
@@ -792,6 +795,20 @@ for (const width of [320, 1440])
       fullPage: true,
     });
   });
+
+test("tracking displays an officer notice citation without a source link", async ({ page }) => {
+  const state = await fixtures(page);
+  state.officialNotices = [{
+    notice_id: "a3e812f1-4a87-4ef5-9d95-4417d2fea210", revision: 1, title: "Scheduled electricity outage",
+    summary_en: "Power is scheduled to return at 4 p.m.",
+    citizen_next_steps: ["Check your supply after 4 p.m."], source_url: null,
+  }];
+  await page.goto("/track?id=" + gid);
+  const notice = page.locator(".official-notice");
+  await expect(notice.getByRole("heading", { name: "Scheduled electricity outage" })).toBeVisible();
+  await expect(notice).toContainText(state.officialNotices[0].notice_id);
+  await expect(notice.getByRole("link")).toHaveCount(0);
+});
 
 test("Flutter-style timeline shows every supplied step, due dates and pending states", async ({
   page,
