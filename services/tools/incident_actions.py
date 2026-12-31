@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from nivaran_contracts.agent_tools import Chronic, Dispatch, Handoff, Informational, Joint
 from nivaran_contracts.notices import NoticeResolution
 from services.tools.work_orders import dependencies
+from services.tools.proof_policy import next_brief_version
 from services.tools.outbox import publish
 from domain.incident_desk import add_orders
 from guards.officer_auth import OfficerPrincipal
@@ -132,8 +133,9 @@ def apply_plan(db, incident, plan, usage, context):
                            (by_dept[predecessor],by_dept[task.department_id]))
     db.execute(
         """INSERT INTO incident_agent_memory(incident_id,work_round,brief_version,verification_brief,planner_result,model)
-           VALUES (%s,%s,1,%s,%s,%s)""",
-        (iid,incident["work_round"],Jsonb(plan.verification_brief.model_dump()) if plan.verification_brief else None,
+           VALUES (%s,%s,%s,%s,%s,%s)""",
+        (iid,incident["work_round"],next_brief_version(db,iid,incident["work_round"]),
+         Jsonb(plan.verification_brief.model_dump()) if plan.verification_brief else None,
          Jsonb({"reason_code":plan.reason_code,"confidence":plan.confidence}),usage.model),
     )
     audit(db,iid,"planner.apply",usage,plan.confidence,plan.plan_summary,decision=action.tool,public_explanation=plan.public_explanation)

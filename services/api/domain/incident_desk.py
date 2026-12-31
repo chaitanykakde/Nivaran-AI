@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from guards.officer_auth import OfficerPrincipal, require_officer_write
 from security import scrub_text
-from services.tools.proof_policy import proof_context, requires_proof, verification_brief
+from services.tools.proof_policy import next_brief_version, proof_context, requires_proof, verification_brief
 
 
 def enabled() -> bool:
@@ -180,7 +180,7 @@ def add_orders(db, row, principal, departments, instructions, redacted, *, autom
         db.execute(
             """INSERT INTO incident_agent_memory(incident_id,work_round,brief_version,verification_brief)
                VALUES (%s,%s,%s,%s)""",
-            (row["incident_id"], row["work_round"], latest["brief_version"] + 1 if latest else 1, Jsonb(brief)),
+            (row["incident_id"], row["work_round"], next_brief_version(db,row["incident_id"],row["work_round"]), Jsonb(brief)),
         )
     return work_orders(db, row["incident_id"], row["work_round"])
 

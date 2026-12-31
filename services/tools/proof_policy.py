@@ -39,6 +39,14 @@ def verification_brief(db, incident_id, work_round):
     ).fetchone()
 
 
+def next_brief_version(db, incident_id, work_round):
+    """Call with the parent incident locked, including after plans without a brief."""
+    return db.execute(
+        """SELECT coalesce(max(brief_version),0)+1 AS version FROM incident_agent_memory
+           WHERE incident_id=%s AND work_round=%s""", (incident_id, work_round),
+    ).fetchone()["version"]
+
+
 def available_proof(db, order_id, disputed_at):
     return db.execute(
         """SELECT a.id,a.image_sha256,a.normalized_pixel_sha256

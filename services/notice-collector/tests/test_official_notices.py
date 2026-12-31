@@ -232,6 +232,10 @@ def test_addressal_retry_matches_category_free_outage_notice(db, monkeypatch):
     gid, _, i = case(db, "C015", "D007", text=question)
     db.execute("UPDATE incidents SET routing_lane='HUMAN_QUEUE' WHERE incident_id=%s", (i["incident_id"],))
     db.execute("UPDATE grievances SET routing_lane='HUMAN_QUEUE',broad_location_taluka='Nanded' WHERE grievance_id=%s", (gid,))
+    db.execute(
+        """INSERT INTO incident_agent_memory(incident_id,work_round,brief_version,planner_result)
+           VALUES (%s,%s,1,'{"reason_code":"FIRST_HANDOFF"}')""", (i["incident_id"],i["work_round"]),
+    )
     db.commit()
     day = datetime.now(IST).date().isoformat()
     with TestClient(app) as client:
@@ -276,6 +280,11 @@ def test_addressal_retry_matches_category_free_outage_notice(db, monkeypatch):
     assert worker.run_once(fixture=fixture)
     state = db.execute("SELECT status,responsible_department_id FROM grievances WHERE grievance_id=%s", (gid,)).fetchone()
     assert state == {"status": "RESOLVED_PENDING_ACK", "responsible_department_id": "D005"}
+    versions = db.execute(
+        "SELECT brief_version FROM incident_agent_memory WHERE incident_id=%s ORDER BY brief_version",
+        (i["incident_id"],),
+    ).fetchall()
+    assert [row["brief_version"] for row in versions] == [1, 2]
     assert not notice_read.read_official_notices("D005", "C015", "T001", question, fresh=True)
     citation = db.execute(
         "SELECT citations->0->>'notice_id' AS notice_id FROM official_notice_resolutions WHERE grievance_id=%s", (gid,),
